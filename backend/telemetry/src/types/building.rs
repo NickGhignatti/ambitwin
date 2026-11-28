@@ -1,16 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Room {
     pub id: String,
     pub name: String,
-}
-
-impl PartialEq for Room {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,19 +37,6 @@ impl RegisteredBuilding {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_room_eq() {
-        let room1 = Room {
-            id: "room1".to_string(),
-            name: "Room 1".to_string(),
-        };
-        let room2 = Room {
-            id: "room1".to_string(),
-            name: "Room 2".to_string(),
-        };
-        assert_eq!(room1, room2);
-    }
 
     #[test]
     fn a_buildings_names_key_each_room_by_its_id() {

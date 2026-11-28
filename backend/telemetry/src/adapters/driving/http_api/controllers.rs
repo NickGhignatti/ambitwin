@@ -307,7 +307,7 @@ pub async fn building_sensors(
 ) -> Result<Json<Value>, DomainError> {
     read(&state, &claims, &building_id).await?;
     let sensors = state.sensors.by_building(&building_id).await?;
-    let data = state.with_actions(&sensors).await;
+    let data = state.with_actions(&sensors);
     Ok(Json(json!({ "data": data })))
 }
 
@@ -389,7 +389,7 @@ pub async fn room_sensors(
 ) -> Result<Json<Value>, DomainError> {
     read(&state, &claims, &building_id).await?;
     let sensors = state.sensors.by_room(&building_id, &room_id).await?;
-    let data = state.with_actions(&sensors).await;
+    let data = state.with_actions(&sensors);
     Ok(Json(json!({ "data": data })))
 }
 

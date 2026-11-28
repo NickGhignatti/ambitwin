@@ -133,7 +133,7 @@ impl AppState {
         }
     }
 
-    pub async fn with_actions(&self, sensors: &[Sensor]) -> Vec<Value> {
+    pub fn with_actions(&self, sensors: &[Sensor]) -> Vec<Value> {
         sensors
             .iter()
             .map(|sensor| {

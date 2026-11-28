@@ -71,10 +71,6 @@ pub async fn ensure_topics(brokers: &str) {
     }
 }
 
-pub fn alert_key(alert: &AlertPayload) -> String {
-    alert.partition_key()
-}
-
 pub fn alert_json(alert: &AlertPayload) -> Value {
     serde_json::to_value(alert).expect("an alert always serialises")
 }
@@ -124,7 +120,7 @@ impl Alerts for KafkaEvents {
     async fn publish_breach(&self, alert: &AlertPayload) {
         metrics::record_breach(&alert.metric, alert.direction.wire_name());
 
-        let key = alert_key(alert);
+        let key = alert.partition_key();
         let payload = alert_json(alert).to_string();
         let record = FutureRecord::to(ALERTS_TOPIC).key(&key).payload(&payload);
 
@@ -199,7 +195,7 @@ mod tests {
     #[test]
     fn every_room_keys_its_alerts_so_a_partition_keeps_their_order() {
         assert_eq!(
-            alert_key(&alert("temperature", 26.0, BoundDirection::Above, 25.0)),
+            alert("temperature", 26.0, BoundDirection::Above, 25.0).partition_key(),
             "b1:r1"
         );
     }

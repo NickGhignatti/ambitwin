@@ -19,7 +19,6 @@ impl IntoResponse for DomainError {
             DomainError::NotFound(m) => (StatusCode::NOT_FOUND, "Not Found Error", m),
             DomainError::Unauthorized(m) => (StatusCode::UNAUTHORIZED, "Unauthorized Error", m),
             DomainError::Forbidden(m) => (StatusCode::FORBIDDEN, "Forbidden Error", m),
-            DomainError::Conflict(m) => (StatusCode::CONFLICT, "Conflict Error", m),
             DomainError::BadGateway(m) => (StatusCode::BAD_GATEWAY, "Bad Gateway Error", m),
             DomainError::Internal(e) => {
                 log::error!("{e:?}");

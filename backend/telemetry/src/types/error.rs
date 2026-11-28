@@ -12,7 +12,6 @@ pub enum DomainError {
     Validation(String),
     Rejected(Vec<ItemError>),
     NotFound(String),
-    Conflict(String),
     Unauthorized(String),
     Forbidden(String),
     BadGateway(String),
@@ -24,7 +23,6 @@ impl std::fmt::Display for DomainError {
         match self {
             DomainError::Validation(message)
             | DomainError::NotFound(message)
-            | DomainError::Conflict(message)
             | DomainError::Unauthorized(message)
             | DomainError::Forbidden(message)
             | DomainError::BadGateway(message) => write!(f, "{message}"),

@@ -13,7 +13,3 @@ use chrono::{DateTime, Utc};
 pub fn to_timestamp(ms: i64) -> DateTime<Utc> {
     DateTime::from_timestamp_millis(ms).unwrap_or_default()
 }
-
-pub fn to_millis(ts: DateTime<Utc>) -> i64 {
-    ts.timestamp_millis()
-}
