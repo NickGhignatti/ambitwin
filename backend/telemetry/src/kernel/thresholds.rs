@@ -1,7 +1,6 @@
 use crate::kernel::ports::ThresholdStore;
 use crate::kernel::registry::PluginRegistry;
 use crate::types::error::DomainError;
-use crate::types::plugin::Metric;
 use crate::types::threshold::{Bounds, TemperatureLimits};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,14 +11,8 @@ pub struct Thresholds {
 }
 
 impl Thresholds {
-    fn plugin(&self, metric: &str) -> Result<&Metric, DomainError> {
-        self.registry
-            .get(metric)
-            .ok_or_else(|| DomainError::NotFound(format!("unknown sensor type: {metric}")))
-    }
-
     fn check(&self, metric: &str, patch: &Bounds) -> Result<(), DomainError> {
-        let plugin = self.plugin(metric)?;
+        let plugin = self.registry.require(metric)?;
         for (key, value) in patch {
             if !plugin.descriptor.limit.has(key) {
                 return Err(DomainError::Validation(format!(
@@ -40,7 +33,7 @@ impl Thresholds {
         metric: &str,
         building_id: &str,
     ) -> Result<Option<Bounds>, DomainError> {
-        self.plugin(metric)?;
+        self.registry.require(metric)?;
         Ok(self.store.building_bounds(building_id, metric).await?)
     }
 

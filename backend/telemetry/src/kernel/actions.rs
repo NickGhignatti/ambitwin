@@ -13,10 +13,7 @@ pub struct Actions {
 
 impl Actions {
     pub fn catalog(&self, metric: &str) -> Result<&'static [ActionSpec], DomainError> {
-        self.registry
-            .get(metric)
-            .map(|plugin| plugin.actions)
-            .ok_or_else(|| DomainError::NotFound(format!("unknown sensor type: {metric}")))
+        Ok(self.registry.require(metric)?.actions)
     }
 
     pub async fn execute(&self, command: &Command) -> Result<(), DomainError> {

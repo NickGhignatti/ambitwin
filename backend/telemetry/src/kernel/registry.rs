@@ -1,3 +1,4 @@
+use crate::types::error::DomainError;
 use crate::types::plugin::Metric;
 
 pub struct PluginRegistry {
@@ -16,6 +17,12 @@ impl PluginRegistry {
 
     pub fn get(&self, key: &str) -> Option<&Metric> {
         self.plugins.iter().find(|p| p.key() == key)
+    }
+
+    /// Like `get`, but an unknown key is the `NotFound` every endpoint answers with.
+    pub fn require(&self, key: &str) -> Result<&Metric, DomainError> {
+        self.get(key)
+            .ok_or_else(|| DomainError::NotFound(format!("unknown sensor type: {key}")))
     }
 
     pub fn all(&self) -> &[Metric] {
