@@ -111,7 +111,7 @@ Every call a tick goes through, from the sensor batch to the browser. Names are 
         participant B as Browser
         G->>I: POST /telemetry/ingest {buildingId, readings[]}
         Note over I: check every reading, store them all
-        I->>F: publish_telemetry(events)
+        I->>F: publish_telemetry(building, now, readings)
         F->>F: telemetry_batch_json(events)
         loop each event
             F->>F: telemetry_json(event) gives one TelemetryReading
@@ -135,7 +135,7 @@ Example: building `b1`, one temperature reading of 21.5 °C in room `r1`.
 | Step | Holder | Data |
 |---|---|---|
 | 1 | Sensor gateway | `{"buildingId":"b1","readings":[{"type":"temperature","roomId":"r1","timestamp":1700000000000,"value":21.5}]}` |
-| 2 | `TelemetryEvent` in `telemetry` | building `b1`, room `r1`, metric `temperature`, `ts_ms` 1700000000000, value 21.5, ingested at 1700000000500 |
+| 2 | `Reading` in `telemetry` | building `b1`, room `r1`, metric `temperature`, `ts_ms` 1700000000000, value 21.5; the tick is ingested at 1700000000500 |
 | 4 | `TelemetryReading` | `{"type":"temperature","roomId":"r1","timestamp":1700000000000,"value":21.5}`: the building is left off, so it is not said twice |
 | 5 | Text on `telemetry:raw` | `{"buildingId":"b1","ingestedAt":1700000000500,"readings":[…step 4…]}` |
 | 7 | `TelemetryEnvelope` in `dashboard` | `building_id` `b1`, `ingested_at_ms` 1700000000500, `readings` one JSON value, **plus the original text kept aside** |
@@ -149,9 +149,9 @@ Fan-out latency for this tick: `dashboard` reads the clock right after step 10, 
 
 `adapters/driven/redis_fanout.rs`, after a batch is stored:
 
-1. No events in the batch: publish nothing and stop.
-2. Take `buildingId` and `ingestedAt` from the first event. Every event of one batch has the same building: the ingest check refuses a reading that names another one.
-3. For each event, build a `TelemetryReading` from `metric`, `room_id`, `ts_ms` and `value`. The building stays on the envelope.
+1. No readings in the batch: publish nothing and stop.
+2. `buildingId` and `ingestedAt` arrive once per tick, from `Ingest::accept`: the batch's building and the clock at publish time. The ingest check refuses a reading that names another building.
+3. For each reading, build a `TelemetryReading` from `metric`, `room_id`, `ts_ms` and `value`. The building stays on the envelope.
 4. Put the readings in one `TelemetryEnvelope` and serialise it.
 5. Publish it on `RAW_CHANNEL` (`telemetry:raw`).
 6. A failed publish is logged and counted, never returned as an error. The readings are already stored, so the batch stays accepted.

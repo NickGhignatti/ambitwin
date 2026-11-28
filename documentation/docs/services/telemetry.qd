@@ -638,10 +638,8 @@ Each breach becomes **its own** alert, with the building and room names from the
 ### Step 4: the live tick
 
 ```rust
-let now_ms = self.clock.now_ms();
-let events: Vec<TelemetryEvent> = readings.iter().map(|reading| TelemetryEvent::from_reading(reading, now_ms)).collect();
-self.fanout.publish_telemetry(&events).await;
-Ok(events.len())
+self.fanout.publish_telemetry(building_id, self.clock.now_ms(), &readings).await;
+Ok(readings.len())
 ```
 
 All the readings become **one** tick on `telemetry:raw`. The answer is `202 {"accepted":true,"readings":40}`.

@@ -3,7 +3,8 @@ use std::sync::Mutex;
 use telemetry::kernel::ports::{
     Alerts, BuildingDirectory, Clock, Fanout, ObservationEvents, RegistrationEvents,
 };
-use telemetry::types::event::{AlertPayload, TelemetryEvent};
+use telemetry::types::event::AlertPayload;
+use telemetry::types::reading::Reading;
 
 pub struct StubDirectory {
     pub domains: Vec<String>,
@@ -18,18 +19,23 @@ impl BuildingDirectory for StubDirectory {
 
 #[derive(Default)]
 pub struct StubFanout {
-    pub published: Mutex<Vec<TelemetryEvent>>,
-    pub batches: Mutex<Vec<Vec<TelemetryEvent>>>,
+    pub published: Mutex<Vec<Reading>>,
+    pub batches: Mutex<Vec<Vec<Reading>>>,
 }
 
 #[async_trait]
 impl Fanout for StubFanout {
-    async fn publish_telemetry(&self, events: &[TelemetryEvent]) {
-        self.batches.lock().unwrap().push(events.to_vec());
+    async fn publish_telemetry(
+        &self,
+        _building_id: &str,
+        _ingested_at_ms: i64,
+        readings: &[Reading],
+    ) {
+        self.batches.lock().unwrap().push(readings.to_vec());
         self.published
             .lock()
             .unwrap()
-            .extend(events.iter().cloned());
+            .extend(readings.iter().cloned());
     }
 }
 

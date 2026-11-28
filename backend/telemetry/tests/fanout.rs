@@ -3,7 +3,7 @@ mod support;
 use futures::StreamExt;
 use telemetry::adapters::driven::redis_fanout::RedisFanout;
 use telemetry::kernel::ports::Fanout;
-use telemetry::types::event::TelemetryEvent;
+use telemetry::types::reading::Reading;
 use telemetry_schema::RAW_CHANNEL;
 
 fn redis_url() -> String {
@@ -35,14 +35,17 @@ async fn a_telemetry_event_reaches_the_raw_channel() {
     let fanout = RedisFanout::connect(&redis_url()).await.unwrap();
 
     fanout
-        .publish_telemetry(&[TelemetryEvent {
-            metric: "temperature".to_owned(),
-            building_id: "b1".to_owned(),
-            room_id: "r1".to_owned(),
-            ts_ms: 1_699_999_000_000,
-            value: 21.5,
-            ingested_at_ms: 1_700_000_000_000,
-        }])
+        .publish_telemetry(
+            "b1",
+            1_700_000_000_000,
+            &[Reading {
+                metric: "temperature".to_owned(),
+                building_id: "b1".to_owned(),
+                room_id: "r1".to_owned(),
+                ts_ms: 1_699_999_000_000,
+                value: 21.5,
+            }],
+        )
         .await;
 
     let body = next_message(&mut pubsub).await;

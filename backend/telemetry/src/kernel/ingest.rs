@@ -1,7 +1,7 @@
 use crate::kernel::ports::{Alerts, BuildingStore, Clock, Fanout, ReadingStore, ThresholdStore};
 use crate::kernel::registry::PluginRegistry;
 use crate::types::error::DomainError;
-use crate::types::event::{AlertPayload, TelemetryEvent};
+use crate::types::event::AlertPayload;
 use crate::types::reading::Reading;
 use crate::types::threshold::{Bounds, breach};
 use serde_json::{Map, Value};
@@ -65,14 +65,11 @@ impl Ingest {
             self.raise_breach(reading, bounds).await;
         }
 
-        let now_ms = self.clock.now_ms();
-        let events: Vec<TelemetryEvent> = readings
-            .iter()
-            .map(|reading| TelemetryEvent::from_reading(reading, now_ms))
-            .collect();
-        self.fanout.publish_telemetry(&events).await;
+        self.fanout
+            .publish_telemetry(building_id, self.clock.now_ms(), &readings)
+            .await;
 
-        Ok(events.len())
+        Ok(readings.len())
     }
 
     fn reading_from(&self, building_id: &str, item: &Value) -> Result<Reading, String> {
@@ -353,7 +350,10 @@ mod tests {
         let published = h.fanout.published.lock().unwrap();
         assert_eq!(published.len(), 1);
         assert_eq!(published[0].value, 21.5);
-        assert_eq!(published[0].ingested_at_ms, 1_700_000_000_000);
+        assert_eq!(
+            *h.fanout.ingested_at_ms.lock().unwrap(),
+            Some(1_700_000_000_000)
+        );
     }
 
     #[tokio::test]

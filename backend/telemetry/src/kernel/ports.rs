@@ -1,5 +1,5 @@
 use crate::types::building::{BuildingNames, RegisteredBuilding};
-use crate::types::event::{AlertPayload, TelemetryEvent};
+use crate::types::event::AlertPayload;
 use crate::types::query::Bucket;
 use crate::types::reading::{BuildingTotal, Reading};
 use crate::types::sensor::{Command, Sensor, SensorChanges};
@@ -145,7 +145,8 @@ pub trait ObservationEvents: Send + Sync {
 
 #[async_trait]
 pub trait Fanout: Send + Sync {
-    async fn publish_telemetry(&self, events: &[TelemetryEvent]);
+    /// Publishes one building's tick as one message, stamped with its ingest time.
+    async fn publish_telemetry(&self, building_id: &str, ingested_at_ms: i64, readings: &[Reading]);
 }
 
 #[async_trait]
