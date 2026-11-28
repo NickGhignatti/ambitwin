@@ -1,98 +1,54 @@
+use crate::adapters::driving::kafka_loop::{self, Disposition, MessageHandler};
 use crate::adapters::metrics::record_occupancy;
 use crate::adapters::topics::ESTIMATED_OCCUPANCY_TOPIC;
 use crate::kernel::occupancy::Occupancy;
 use crate::types::error::DomainError;
-use futures::StreamExt;
+use async_trait::async_trait;
 use rdkafka::ClientConfig;
-use rdkafka::consumer::{CommitMode, Consumer, StreamConsumer};
-use rdkafka::message::Message;
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::task::JoinHandle;
 use twin_schema::EstimatedOccupancy;
 
 pub const GROUP_ID: &str = "estimated-occupancy";
-const RECONNECT_DELAY: Duration = Duration::from_secs(5);
-
-#[derive(Debug, PartialEq)]
-enum Disposition {
-    Settled,
-    Retry,
-}
 
 pub fn spawn(brokers: &str, occupancy: Arc<Occupancy>) -> JoinHandle<()> {
-    let brokers = brokers.to_owned();
-    tokio::spawn(async move {
-        loop {
-            match consume(&brokers, &occupancy).await {
-                Ok(()) => log::warn!("occupancy stream ended, reconnecting"),
-                Err(error) => log::error!("occupancy consumer failed: {error}"),
-            }
-            tokio::time::sleep(RECONNECT_DELAY).await;
-        }
-    })
-}
-
-async fn consume(brokers: &str, occupancy: &Occupancy) -> anyhow::Result<()> {
-    let consumer: StreamConsumer = ClientConfig::new()
+    let mut config = ClientConfig::new();
+    config
         .set("bootstrap.servers", brokers)
         .set("group.id", GROUP_ID)
-        // Counts are history: after an outage, store what the topic still holds.
+        // counts are history: after an outage, store what the topic still holds
         .set("auto.offset.reset", "earliest")
-        .set("enable.auto.commit", "false")
-        // Twin creates the topic; until then a subscription sees it only on a metadata refresh.
-        .set("topic.metadata.refresh.interval.ms", "10000")
-        .create()?;
-    consumer.subscribe(&[ESTIMATED_OCCUPANCY_TOPIC])?;
-
-    let mut stream = consumer.stream();
-    while let Some(message) = stream.next().await {
-        let message = match message {
-            Ok(message) => message,
-            Err(error) => {
-                log::error!("occupancy consumer error: {error}");
-                continue;
-            }
-        };
-        // Reconnecting rewinds to the last commit; a repeated reading is dropped on insert.
-        if handle(occupancy, message.payload()).await == Disposition::Retry {
-            anyhow::bail!(
-                "room counts at offset {} unstored, rereading",
-                message.offset()
-            );
-        }
-        if let Err(error) = consumer.commit_message(&message, CommitMode::Async) {
-            log::error!(
-                "failed to commit occupancy offset {}: {error}",
-                message.offset()
-            );
-        }
-    }
-    Ok(())
+        // twin creates the topic; until then only a metadata refresh shows it
+        .set("topic.metadata.refresh.interval.ms", "10000");
+    kafka_loop::spawn(ESTIMATED_OCCUPANCY_TOPIC, config, occupancy)
 }
 
-/// Stores one message; one that can never be stored is dropped, a store failure is retried.
-async fn handle(occupancy: &Occupancy, payload: Option<&[u8]>) -> Disposition {
-    let parsed = payload.map(serde_json::from_slice::<EstimatedOccupancy>);
-    let Some(Ok(counts)) = parsed else {
-        log::error!("unreadable room counts dropped");
-        record_occupancy("invalid");
-        return Disposition::Settled;
-    };
-    match occupancy.accept(&counts).await {
-        Ok(_) => {
-            record_occupancy("stored");
-            Disposition::Settled
-        }
-        Err(error @ (DomainError::Validation(_) | DomainError::Rejected(_))) => {
-            log::error!("room counts of {} refused: {error}", counts.building_id);
+#[async_trait]
+impl MessageHandler for Occupancy {
+    /// Stores one message; one that can never be stored is dropped, a store failure is retried.
+    /// A retry is safe: a reading read twice is dropped on insert.
+    async fn handle(&self, payload: Option<&[u8]>) -> Disposition {
+        let parsed = payload.map(serde_json::from_slice::<EstimatedOccupancy>);
+        let Some(Ok(counts)) = parsed else {
+            log::error!("unreadable room counts dropped");
             record_occupancy("invalid");
-            Disposition::Settled
-        }
-        Err(error) => {
-            log::error!("room counts of {} not stored: {error}", counts.building_id);
-            record_occupancy("retried");
-            Disposition::Retry
+            return Disposition::Settled;
+        };
+        match self.accept(&counts).await {
+            Ok(_) => {
+                record_occupancy("stored");
+                Disposition::Settled
+            }
+            Err(error @ (DomainError::Validation(_) | DomainError::Rejected(_))) => {
+                log::error!("room counts of {} refused: {error}", counts.building_id);
+                record_occupancy("invalid");
+                Disposition::Settled
+            }
+            Err(error) => {
+                log::error!("room counts of {} not stored: {error}", counts.building_id);
+                record_occupancy("retried");
+                Disposition::Retry
+            }
         }
     }
 }
@@ -145,7 +101,7 @@ mod tests {
         let (occupancy, readings) = occupancy(FakeReadings::default());
 
         for body in bodies("cases") {
-            assert_eq!(handle(&occupancy, Some(&body)).await, Disposition::Settled);
+            assert_eq!(occupancy.handle(Some(&body)).await, Disposition::Settled);
         }
         assert_eq!(readings.inserted.lock().unwrap().len(), 2);
     }
@@ -156,9 +112,9 @@ mod tests {
         let (occupancy, readings) = occupancy(FakeReadings::default());
 
         for body in bodies("rejected") {
-            assert_eq!(handle(&occupancy, Some(&body)).await, Disposition::Settled);
+            assert_eq!(occupancy.handle(Some(&body)).await, Disposition::Settled);
         }
-        assert_eq!(handle(&occupancy, None).await, Disposition::Settled);
+        assert_eq!(occupancy.handle(None).await, Disposition::Settled);
         assert!(readings.inserted.lock().unwrap().is_empty());
     }
 
@@ -170,6 +126,6 @@ mod tests {
         });
 
         let body = &bodies("cases")[0];
-        assert_eq!(handle(&occupancy, Some(body)).await, Disposition::Retry);
+        assert_eq!(occupancy.handle(Some(body)).await, Disposition::Retry);
     }
 }

@@ -58,7 +58,7 @@ Ports and adapters around a **microkernel**. `tests/architecture.rs` fails the b
 | `src/kernel/` | The use cases: `ingest`, `observations`, `occupancy`, `readings`, `thresholds`, `sensors`, `actions`, `registration`, `simulation`, `devices`, `authz`, `registry`, plus `ports.rs` | `plugins`, `adapters`, IO crates |
 | `src/plugins/` | `temperature`, `people_count`, `co2`, `indoor_aqi`, `humidity`, `device_count` | `kernel`, `adapters`, IO crates, **another plugin** |
 | `src/adapters/driven/` | `postgres/`, `redis_fanout`, `kafka_producer`, `twin_directory`, `dispatch`, `simulators`, `threshold_cache`, `building_cache` | |
-| `src/adapters/driving/` | `http_api/` (`controllers`, `claims`, `exceptions`), `kafka_consumer`, `occupancy_consumer` | `driven` |
+| `src/adapters/driving/` | `http_api/` (`controllers`, `claims`, `exceptions`), `kafka_consumer`, `occupancy_consumer`, `kafka_loop` (the read-handle-commit loop both share) | `driven` |
 | `src/adapters/ingest_auth.rs` | Signature checks, device keys | |
 | `src/lib.rs`, `src/main.rs` | The router. Start-up: picks the real adapters | |
 | `src/state.rs` | `AppState::new`: wires every use case, for `main.rs` and the API tests alike | |
@@ -814,6 +814,7 @@ Each room becomes an `estimated_occupancy` reading and goes through the same `In
 
 - Group `estimated-occupancy`, starts at the earliest offset, commits by hand. After an outage the missed counts are read from the topic.
 - An unreadable or refused message is dropped and committed. A store failure is not committed: the consumer reconnects after 5 s and reads it again.
+- The loop is `kafka_loop::spawn`, shared with the registration consumer. Each consumer only gives its settings and a `MessageHandler`, which answers `Settled` or `Retry` per message.
 - `estimated_occupancy` has no limit and never alerts.
 
 .mermaid
