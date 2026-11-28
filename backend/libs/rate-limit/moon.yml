@@ -1,3 +1,0 @@
-language: 'rust'
-
-# build / test / lint are inherited from .moon/tasks/rust.yml
