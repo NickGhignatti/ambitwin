@@ -56,32 +56,15 @@ impl MessageHandler for Occupancy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::fakes::{
-        FakeAlerts, FakeBuildings, FakeFanout, FakeReadings, FakeThresholds, FixedClock,
-        fake_metric,
-    };
-    use crate::kernel::ingest::Ingest;
-    use crate::kernel::ports::{
-        Alerts, BuildingStore, Clock, Fanout, ReadingStore, ThresholdStore,
-    };
-    use crate::kernel::registry::PluginRegistry;
+    use crate::kernel::fakes::{FakeReadings, fake_ingest};
     use serde_json::Value;
 
     const FIXTURE: &str = include_str!("../../../../../schemas/fixtures/estimated-occupancy.json");
 
     fn occupancy(readings: FakeReadings) -> (Occupancy, Arc<FakeReadings>) {
         let readings = Arc::new(readings);
-        let registry = PluginRegistry::new(vec![fake_metric("estimated_occupancy")]).unwrap();
         let occupancy = Occupancy {
-            ingest: Arc::new(Ingest {
-                registry: Arc::new(registry),
-                readings: readings.clone() as Arc<dyn ReadingStore>,
-                thresholds: Arc::new(FakeThresholds::default()) as Arc<dyn ThresholdStore>,
-                fanout: Arc::new(FakeFanout::default()) as Arc<dyn Fanout>,
-                alerts: Arc::new(FakeAlerts::default()) as Arc<dyn Alerts>,
-                buildings: Arc::new(FakeBuildings::default()) as Arc<dyn BuildingStore>,
-                clock: Arc::new(FixedClock::default()) as Arc<dyn Clock>,
-            }),
+            ingest: Arc::new(fake_ingest(&["estimated_occupancy"], readings.clone())),
         };
         (occupancy, readings)
     }

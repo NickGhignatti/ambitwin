@@ -88,14 +88,7 @@ fn room_readings(tick: &WifiObservations, sensors: &[Sensor]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::fakes::{
-        FakeAlerts, FakeBuildings, FakeFanout, FakeObservationEvents, FakeReadings, FakeSensors,
-        FakeThresholds, FixedClock, fake_metric,
-    };
-    use crate::kernel::ports::{
-        Alerts, BuildingStore, Clock, Fanout, ReadingStore, ThresholdStore,
-    };
-    use crate::kernel::registry::PluginRegistry;
+    use crate::kernel::fakes::{FakeObservationEvents, FakeReadings, FakeSensors, fake_ingest};
 
     const FIXTURE: &str = include_str!("../../../../schemas/fixtures/wifi-observations.json");
     const A: &str = "aaaaaaaaaaaaaaaa";
@@ -120,20 +113,7 @@ mod tests {
     ) -> Harness {
         let events = Arc::new(events);
         let readings = Arc::new(readings);
-        let registry = PluginRegistry::new(vec![
-            fake_metric(TOTAL_DEVICE_COUNT),
-            fake_metric(RATIO_DEVICE_COUNT),
-        ])
-        .unwrap();
-        let ingest = Ingest {
-            registry: Arc::new(registry),
-            readings: readings.clone() as Arc<dyn ReadingStore>,
-            thresholds: Arc::new(FakeThresholds::default()) as Arc<dyn ThresholdStore>,
-            fanout: Arc::new(FakeFanout::default()) as Arc<dyn Fanout>,
-            alerts: Arc::new(FakeAlerts::default()) as Arc<dyn Alerts>,
-            buildings: Arc::new(FakeBuildings::default()) as Arc<dyn BuildingStore>,
-            clock: Arc::new(FixedClock::default()) as Arc<dyn Clock>,
-        };
+        let ingest = fake_ingest(&[TOTAL_DEVICE_COUNT, RATIO_DEVICE_COUNT], readings.clone());
         let observations = Observations {
             events: events.clone() as Arc<dyn ObservationEvents>,
             sensors: Arc::new(sensors) as Arc<dyn SensorStore>,

@@ -1,8 +1,10 @@
+use crate::kernel::ingest::Ingest;
 use crate::kernel::ports::{
     ActionDispatch, Alerts, BuildingDirectory, BuildingStore, Clock, DeviceKeyStore, DispatchError,
     Fanout, ObservationEvents, ReadingStore, RegistrationEvents, SensorStore, SimulatorControl,
     ThresholdStore,
 };
+use crate::kernel::registry::PluginRegistry;
 use crate::types::building::RegisteredBuilding;
 use crate::types::event::AlertPayload;
 use crate::types::plugin::{
@@ -16,7 +18,7 @@ use crate::types::threshold::{self, Bounds, RoomTemperatureLimit, TemperatureLim
 use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 const FAKE_DESCRIPTOR: MetricDescriptor = MetricDescriptor {
     key: "fake",
@@ -32,6 +34,20 @@ const FAKE_DESCRIPTOR: MetricDescriptor = MetricDescriptor {
 };
 
 /// A metric with every limit end and two actions, under any key.
+/// An `Ingest` over these metrics and this readings store; every other port is a default fake.
+pub fn fake_ingest(metric_keys: &[&'static str], readings: Arc<FakeReadings>) -> Ingest {
+    let metrics = metric_keys.iter().map(|&key| fake_metric(key)).collect();
+    Ingest {
+        registry: Arc::new(PluginRegistry::new(metrics).unwrap()),
+        readings,
+        thresholds: Arc::new(FakeThresholds::default()),
+        fanout: Arc::new(FakeFanout::default()),
+        alerts: Arc::new(FakeAlerts::default()),
+        buildings: Arc::new(FakeBuildings::default()),
+        clock: Arc::new(FixedClock::default()),
+    }
+}
+
 pub fn fake_metric(key: &'static str) -> Metric {
     Metric {
         descriptor: MetricDescriptor {

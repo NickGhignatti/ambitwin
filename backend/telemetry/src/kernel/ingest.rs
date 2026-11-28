@@ -150,14 +150,14 @@ impl Ingest {
 mod tests {
     use super::*;
     use crate::kernel::fakes::{
-        FakeAlerts, FakeBuildings, FakeReadings, FakeThresholds, FixedClock, fake_metric,
+        FakeAlerts, FakeBuildings, FakeFanout, FakeReadings, FakeThresholds, fake_ingest,
     };
     use crate::types::building::{RegisteredBuilding, Room};
     use serde_json::json;
 
     struct Harness {
         readings: Arc<FakeReadings>,
-        fanout: Arc<crate::kernel::fakes::FakeFanout>,
+        fanout: Arc<FakeFanout>,
         alerts: Arc<FakeAlerts>,
         ingest: Ingest,
     }
@@ -186,17 +186,14 @@ mod tests {
         buildings: FakeBuildings,
     ) -> Harness {
         let readings = Arc::new(readings);
-        let fanout = Arc::new(crate::kernel::fakes::FakeFanout::default());
+        let fanout = Arc::new(FakeFanout::default());
         let alerts = Arc::new(FakeAlerts::default());
-        let registry = Arc::new(PluginRegistry::new(vec![fake_metric("fake")]).unwrap());
         let ingest = Ingest {
-            registry,
-            readings: readings.clone() as Arc<dyn ReadingStore>,
-            thresholds: Arc::new(thresholds) as Arc<dyn ThresholdStore>,
-            fanout: fanout.clone() as Arc<dyn Fanout>,
-            alerts: alerts.clone() as Arc<dyn Alerts>,
-            buildings: Arc::new(buildings) as Arc<dyn BuildingStore>,
-            clock: Arc::new(FixedClock::default()) as Arc<dyn Clock>,
+            thresholds: Arc::new(thresholds),
+            fanout: fanout.clone(),
+            alerts: alerts.clone(),
+            buildings: Arc::new(buildings),
+            ..fake_ingest(&["fake"], readings.clone())
         };
         Harness {
             readings,
