@@ -15,21 +15,11 @@ use telemetry::adapters::driven::simulators::HttpSimulators;
 use telemetry::adapters::ingest_auth::{
     DeviceKeys, IngestKey, SIGNATURE_HEADER, TIMESTAMP_HEADER, collector_message,
 };
-use telemetry::kernel::actions::Actions;
 use telemetry::kernel::devices::DeviceCatalog;
-use telemetry::kernel::ingest::Ingest;
-use telemetry::kernel::observations::Observations;
-use telemetry::kernel::ports::{
-    Alerts, BuildingDirectory, BuildingStore, Clock, DeviceKeyStore, Fanout, ObservationEvents,
-    ReadingStore, SensorStore, SimulatorControl, ThresholdStore,
-};
-use telemetry::kernel::readings::Readings;
-use telemetry::kernel::registration::Registration;
+use telemetry::kernel::ports::SensorStore;
 use telemetry::kernel::registry::PluginRegistry;
-use telemetry::kernel::sensors::Sensors;
 use telemetry::kernel::simulation::Simulation;
-use telemetry::kernel::thresholds::Thresholds;
-use telemetry::state::AppState;
+use telemetry::state::{AppState, Dependencies};
 use tower::ServiceExt;
 
 pub struct TestApp {
@@ -64,82 +54,43 @@ pub async fn test_app_with_simulators(
     let registry = Arc::new(PluginRegistry::new(telemetry::plugins::all()).unwrap());
 
     let devices = Arc::new(DeviceCatalog::new(telemetry::plugins::devices(), &registry).unwrap());
-    let readings_store = Arc::new(PgReadings::new(pool.clone()));
-    let thresholds_store = Arc::new(PgThresholds::new(pool.clone()));
-    let sensors_store = Arc::new(PgSensors::new(pool.clone()));
-    let buildings_store = Arc::new(PgBuildings::new(pool.clone()));
-    let dispatch = Arc::new(HttpDispatch::from_json(pool.clone(), BINDINGS).unwrap());
+    let sensors: Arc<dyn SensorStore> = Arc::new(PgSensors::new(pool.clone()));
+    let buildings = Arc::new(PgBuildings::new(pool.clone()));
     let ingest_key = IngestKey::new(INGEST_SECRET).unwrap();
-    let device_keys = DeviceKeys::new(
-        MASTER_KEY,
-        Some(INGEST_SECRET),
-        buildings_store.clone() as Arc<dyn DeviceKeyStore>,
-    )
-    .unwrap();
+    let device_keys = DeviceKeys::new(MASTER_KEY, Some(INGEST_SECRET), buildings.clone()).unwrap();
     let alerts = Arc::new(StubAlerts::default());
     let fanout = Arc::new(StubFanout::default());
     let observations = Arc::new(StubObservations::default());
     let (simulators, simulator_specs) = HttpSimulators::from_json(simulators).unwrap();
     let simulation = Simulation::new(
         simulator_specs,
-        Arc::new(simulators) as Arc<dyn SimulatorControl>,
-        sensors_store.clone() as Arc<dyn SensorStore>,
-        buildings_store.clone() as Arc<dyn BuildingStore>,
+        Arc::new(simulators),
+        sensors.clone(),
+        buildings.clone(),
         &devices,
     )
     .unwrap();
-    let directory = Arc::new(StubDirectory {
-        domains: domains.iter().map(|d| (*d).to_owned()).collect(),
-    });
 
-    let ingest = Arc::new(Ingest {
-        registry: registry.clone(),
-        readings: readings_store.clone() as Arc<dyn ReadingStore>,
-        thresholds: thresholds_store.clone() as Arc<dyn ThresholdStore>,
-        fanout: fanout.clone() as Arc<dyn Fanout>,
-        alerts: alerts.clone() as Arc<dyn Alerts>,
-        buildings: buildings_store.clone() as Arc<dyn BuildingStore>,
-        clock: Arc::new(StubClock::default()) as Arc<dyn Clock>,
-    });
-
-    let state = Arc::new(AppState {
-        registry: registry.clone(),
-        devices: devices.clone(),
+    let state = Arc::new(AppState::new(Dependencies {
+        registry,
+        devices,
         pool: pool.clone(),
-        directory: directory.clone() as Arc<dyn BuildingDirectory>,
-        dispatch: dispatch.clone(),
+        readings: Arc::new(PgReadings::new(pool.clone())),
+        thresholds: Arc::new(PgThresholds::new(pool.clone())),
+        sensors,
+        buildings,
+        fanout: fanout.clone(),
+        alerts: alerts.clone(),
+        registration_events: Arc::new(StubEvents),
+        observation_events: observations.clone(),
+        directory: Arc::new(StubDirectory {
+            domains: domains.iter().map(|d| (*d).to_owned()).collect(),
+        }),
+        dispatch: Arc::new(HttpDispatch::from_json(pool.clone(), BINDINGS).unwrap()),
+        clock: Arc::new(StubClock::default()),
         device_keys,
-        ingest: ingest.clone(),
-        observations: Observations {
-            events: observations.clone() as Arc<dyn ObservationEvents>,
-            sensors: sensors_store.clone() as Arc<dyn SensorStore>,
-            ingest,
-        },
-        readings: Readings {
-            registry: registry.clone(),
-            store: readings_store.clone() as Arc<dyn ReadingStore>,
-            clock: Arc::new(StubClock::default()) as Arc<dyn Clock>,
-        },
-        thresholds: Thresholds {
-            registry: registry.clone(),
-            store: thresholds_store.clone() as Arc<dyn ThresholdStore>,
-        },
-        sensors: Sensors {
-            devices: devices.clone(),
-            store: sensors_store.clone() as Arc<dyn SensorStore>,
-            buildings: buildings_store.clone() as Arc<dyn BuildingStore>,
-        },
-        actions: Actions {
-            registry: registry.clone(),
-            dispatch: dispatch.clone(),
-        },
-        registration: Registration {
-            buildings: buildings_store.clone() as Arc<dyn BuildingStore>,
-            thresholds: thresholds_store.clone() as Arc<dyn ThresholdStore>,
-            events: Arc::new(StubEvents),
-        },
         simulation,
-    });
+    }));
 
     TestApp {
         router: telemetry::router(state),

@@ -56,11 +56,12 @@ Ports and adapters around a **microkernel**. `tests/architecture.rs` fails the b
 |---|---|---|
 | `src/types/` | Plain shapes: `Reading`, `Sensor`, `Bounds`, `LimitSpec`, `MetricDescriptor`, `Metric`, `DomainError` | anything else in the crate, any IO crate |
 | `src/kernel/` | The use cases: `ingest`, `observations`, `occupancy`, `readings`, `thresholds`, `sensors`, `actions`, `registration`, `simulation`, `devices`, `authz`, `registry`, plus `ports.rs` | `plugins`, `adapters`, IO crates |
-| `src/plugins/` | `temperature`, `people_count`, `co2`, `indoor_aqi`, `humidity`, `device_count`, `common` | `kernel`, `adapters`, IO crates, **another plugin** |
+| `src/plugins/` | `temperature`, `people_count`, `co2`, `indoor_aqi`, `humidity`, `device_count` | `kernel`, `adapters`, IO crates, **another plugin** |
 | `src/adapters/driven/` | `postgres/`, `redis_fanout`, `kafka_producer`, `twin_directory`, `dispatch`, `simulators`, `threshold_cache`, `building_cache` | |
 | `src/adapters/driving/` | `http_api/` (`controllers`, `claims`, `exceptions`), `kafka_consumer`, `occupancy_consumer` | `driven` |
 | `src/adapters/ingest_auth.rs` | Signature checks, device keys | |
-| `src/lib.rs`, `src/main.rs` | The router. Start-up wiring | |
+| `src/lib.rs`, `src/main.rs` | The router. Start-up: picks the real adapters | |
+| `src/state.rs` | `AppState::new`: wires every use case, for `main.rs` and the API tests alike | |
 | `migrations/` | `0001` to `0008`, run at start | |
 
 IO crates the kernel may never name: `sqlx`, `redis`, `rdkafka`, `axum`, `reqwest`, `prometheus`. The kernel is pure logic, so its tests run against in-memory fakes.
@@ -225,8 +226,8 @@ pub fn metric() -> Metric {
         M->>R: RedisFanout::connect
         M->>M: HttpSimulators::from_json(SIMULATORS), Simulation::new
         M->>K: KafkaEvents::connect, ensure_topics in the background
-        M->>M: build Ingest, Registration, AppState
-        M->>K: spawn kafka_consumer, group building-registrations
+        M->>M: AppState::new(Dependencies): builds Ingest, Registration and the other use cases
+        M->>K: spawn kafka_consumer with AppState's Registration, group building-registrations
         M->>K: spawn occupancy_consumer, group estimated-occupancy
         M->>M: bind 0.0.0.0:PORT, serve telemetry::router
 
