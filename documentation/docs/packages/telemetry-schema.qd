@@ -241,8 +241,8 @@ A reading has one value, so an alert has one `value`. It sits under `value`, nev
             I->>K: publish_breach(alert), when a limit broke
         end
         K->>K: record_breach(metric, direction.wire_name())
-        K->>K: alert_key gives partition_key() "b1:r1"
-        K->>K: alert_json: serialise AlertEvent
+        K->>K: partition_key() gives "b1:r1"
+        K->>K: serde_json::to_string(AlertEvent)
         K->>Q: send_result: queue on alerts, key b1:r1, not awaited
         Q->>L: record
         L->>L: handle: bytes to UTF-8 text
