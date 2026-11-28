@@ -93,7 +93,7 @@ impl Readings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::fakes::{FakePlugin, FakeReadings, FixedClock, reading};
+    use crate::kernel::fakes::{FakeReadings, FixedClock, fake_metric, reading};
 
     const NOW: i64 = 1_700_000_000_000;
     const DAY_MS: i64 = 86_400_000;
@@ -105,8 +105,7 @@ mod tests {
 
     fn harness(store: FakeReadings) -> Harness {
         let store = Arc::new(store);
-        let registry =
-            Arc::new(PluginRegistry::new(vec![Box::new(FakePlugin::default())]).unwrap());
+        let registry = Arc::new(PluginRegistry::new(vec![fake_metric("fake")]).unwrap());
         let readings = Readings {
             registry,
             store: store.clone() as Arc<dyn ReadingStore>,

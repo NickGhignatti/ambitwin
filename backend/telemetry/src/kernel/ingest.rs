@@ -131,7 +131,7 @@ impl Ingest {
             .as_ref()
             .and_then(|n| n.rooms.get(&reading.room_id))
             .unwrap_or(&reading.room_id);
-        let descriptor = plugin.descriptor();
+        let descriptor = &plugin.descriptor;
         let alert = AlertPayload {
             metric: reading.metric.clone(),
             building_id: reading.building_id.clone(),
@@ -153,7 +153,7 @@ impl Ingest {
 mod tests {
     use super::*;
     use crate::kernel::fakes::{
-        FakeAlerts, FakeBuildings, FakePlugin, FakeReadings, FakeThresholds, FixedClock,
+        FakeAlerts, FakeBuildings, FakeReadings, FakeThresholds, FixedClock, fake_metric,
     };
     use crate::types::building::{RegisteredBuilding, Room};
     use serde_json::json;
@@ -191,8 +191,7 @@ mod tests {
         let readings = Arc::new(readings);
         let fanout = Arc::new(crate::kernel::fakes::FakeFanout::default());
         let alerts = Arc::new(FakeAlerts::default());
-        let registry =
-            Arc::new(PluginRegistry::new(vec![Box::new(FakePlugin::default())]).unwrap());
+        let registry = Arc::new(PluginRegistry::new(vec![fake_metric("fake")]).unwrap());
         let ingest = Ingest {
             registry,
             readings: readings.clone() as Arc<dyn ReadingStore>,

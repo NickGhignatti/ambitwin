@@ -101,7 +101,8 @@ async fn handle(occupancy: &Occupancy, payload: Option<&[u8]>) -> Disposition {
 mod tests {
     use super::*;
     use crate::kernel::fakes::{
-        FakeAlerts, FakeBuildings, FakeFanout, FakePlugin, FakeReadings, FakeThresholds, FixedClock,
+        FakeAlerts, FakeBuildings, FakeFanout, FakeReadings, FakeThresholds, FixedClock,
+        fake_metric,
     };
     use crate::kernel::ingest::Ingest;
     use crate::kernel::ports::{
@@ -114,10 +115,7 @@ mod tests {
 
     fn occupancy(readings: FakeReadings) -> (Occupancy, Arc<FakeReadings>) {
         let readings = Arc::new(readings);
-        let registry = PluginRegistry::new(vec![Box::new(FakePlugin {
-            key: "estimated_occupancy",
-        })])
-        .unwrap();
+        let registry = PluginRegistry::new(vec![fake_metric("estimated_occupancy")]).unwrap();
         let occupancy = Occupancy {
             ingest: Arc::new(Ingest {
                 registry: Arc::new(registry),

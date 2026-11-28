@@ -54,7 +54,6 @@ fn plugin_names() -> Vec<String> {
     let mut names: Vec<String> = files
         .iter()
         .map(|p| p.file_stem().and_then(|n| n.to_str()).unwrap().to_owned())
-        .filter(|n| n != "common")
         .collect();
     names.sort();
     names

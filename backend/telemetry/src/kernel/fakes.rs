@@ -6,8 +6,7 @@ use crate::kernel::ports::{
 use crate::types::building::RegisteredBuilding;
 use crate::types::event::{AlertPayload, TelemetryEvent};
 use crate::types::plugin::{
-    ActionSpec, Aggregation, FieldKind, FieldSpec, LimitSpec, MAX, MetricDescriptor, SensorPlugin,
-    validate_reading,
+    ActionSpec, Aggregation, FieldKind, FieldSpec, LimitSpec, MAX, Metric, MetricDescriptor,
 };
 use crate::types::query::Bucket;
 use crate::types::reading::{BuildingTotal, Reading};
@@ -19,7 +18,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-static FAKE_DESCRIPTOR: MetricDescriptor = MetricDescriptor {
+const FAKE_DESCRIPTOR: MetricDescriptor = MetricDescriptor {
     key: "fake",
     label: "Fake",
     interface_name: "IFake",
@@ -32,34 +31,14 @@ static FAKE_DESCRIPTOR: MetricDescriptor = MetricDescriptor {
     aggregation: Aggregation::Average,
 };
 
-pub struct FakePlugin {
-    pub key: &'static str,
-}
-
-impl Default for FakePlugin {
-    fn default() -> Self {
-        Self { key: "fake" }
-    }
-}
-
-impl SensorPlugin for FakePlugin {
-    fn key(&self) -> &'static str {
-        self.key
-    }
-
-    fn descriptor(&self) -> &MetricDescriptor {
-        &FAKE_DESCRIPTOR
-    }
-
-    fn validate(&self, payload: &Value) -> Result<Reading, Vec<String>> {
-        validate_reading(&FAKE_DESCRIPTOR, payload).map(|reading| Reading {
-            metric: self.key.to_owned(),
-            ..reading
-        })
-    }
-
-    fn actions(&self) -> &'static [ActionSpec] {
-        FAKE_ACTIONS
+/// A metric with every limit end and two actions, under any key.
+pub fn fake_metric(key: &'static str) -> Metric {
+    Metric {
+        descriptor: MetricDescriptor {
+            key,
+            ..FAKE_DESCRIPTOR
+        },
+        actions: FAKE_ACTIONS,
     }
 }
 

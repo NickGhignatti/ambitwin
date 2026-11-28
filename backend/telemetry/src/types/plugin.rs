@@ -67,21 +67,20 @@ pub struct ActionSpec {
     pub parameters: &'static [FieldSpec],
 }
 
-/// A metric telemetry accepts. Every reading has the same shape, so a plugin is mostly data:
+/// A metric telemetry accepts. Every reading has the same shape, so a metric is data:
 /// its descriptor, and the commands its devices take.
-pub trait SensorPlugin: Send + Sync {
-    fn descriptor(&self) -> &MetricDescriptor;
+pub struct Metric {
+    pub descriptor: MetricDescriptor,
+    pub actions: &'static [ActionSpec],
+}
 
-    fn key(&self) -> &'static str {
-        self.descriptor().key
+impl Metric {
+    pub fn key(&self) -> &'static str {
+        self.descriptor.key
     }
 
-    fn validate(&self, payload: &Value) -> Result<Reading, Vec<String>> {
-        validate_reading(self.descriptor(), payload)
-    }
-
-    fn actions(&self) -> &'static [ActionSpec] {
-        &[]
+    pub fn validate(&self, payload: &Value) -> Result<Reading, Vec<String>> {
+        validate_reading(&self.descriptor, payload)
     }
 }
 

@@ -54,7 +54,7 @@ Ports and adapters around a **microkernel**. `tests/architecture.rs` fails the b
 
 | Path | What it holds | Must not import |
 |---|---|---|
-| `src/types/` | Plain shapes: `Reading`, `Sensor`, `Bounds`, `LimitSpec`, `MetricDescriptor`, `SensorPlugin`, `DomainError` | anything else in the crate, any IO crate |
+| `src/types/` | Plain shapes: `Reading`, `Sensor`, `Bounds`, `LimitSpec`, `MetricDescriptor`, `Metric`, `DomainError` | anything else in the crate, any IO crate |
 | `src/kernel/` | The use cases: `ingest`, `observations`, `occupancy`, `readings`, `thresholds`, `sensors`, `actions`, `registration`, `simulation`, `devices`, `authz`, `registry`, plus `ports.rs` | `plugins`, `adapters`, IO crates |
 | `src/plugins/` | `temperature`, `people_count`, `co2`, `indoor_aqi`, `humidity`, `device_count`, `common` | `kernel`, `adapters`, IO crates, **another plugin** |
 | `src/adapters/driven/` | `postgres/`, `redis_fanout`, `kafka_producer`, `twin_directory`, `dispatch`, `simulators`, `threshold_cache`, `building_cache` | |
@@ -68,7 +68,7 @@ IO crates the kernel may never name: `sqlx`, `redis`, `rdkafka`, `axum`, `reqwes
 .mermaid
     flowchart TD
         H["adapters/driving<br/>HTTP, Kafka consumers"] --> K["kernel<br/>Ingest, Observations, Registration, ..."]
-        K --> T["types<br/>Reading, Bounds, SensorPlugin"]
+        K --> T["types<br/>Reading, Bounds, Metric"]
         K --> P{{"ports"}}
         P -.-> A["adapters/driven<br/>Postgres, Redis, Kafka"]
         M["main.rs"] --> PL["plugins<br/>temperature, co2, ..."]
@@ -81,26 +81,27 @@ The kernel and the plugins **never import each other**. Only `main.rs` brings th
 
 ## Plugins: one file per kind of sensor
 
-A reading is **one metric and one number**, so every plugin checks readings the same way. A plugin is mostly data. The `SensorPlugin` trait is in `types/plugin.rs`:
+A reading is **one metric and one number**, so every plugin checks readings the same way. A plugin is data: one `Metric` struct, in `types/plugin.rs` so the kernel can hold it without importing a plugin:
 
 ```rust
-pub trait SensorPlugin: Send + Sync {
-    fn descriptor(&self) -> &MetricDescriptor;
+pub struct Metric {
+    pub descriptor: MetricDescriptor,
+    pub actions: &'static [ActionSpec],
+}
 
-    fn key(&self) -> &'static str { self.descriptor().key }
+impl Metric {
+    pub fn key(&self) -> &'static str { self.descriptor.key }
 
-    fn validate(&self, payload: &Value) -> Result<Reading, Vec<String>> {
-        validate_reading(self.descriptor(), payload)
+    pub fn validate(&self, payload: &Value) -> Result<Reading, Vec<String>> {
+        validate_reading(&self.descriptor, payload)
     }
-
-    fn actions(&self) -> &'static [ActionSpec] { &[] }
 }
 ```
 
 - `descriptor`: key, label, unit, what kind of number `value` is, and the limit.
-- `key`: its name (`temperature`). This is the `type` a reading carries.
-- `validate`: turn raw JSON into a checked `Reading`, or a list of complaints. The default is the same for every metric.
-- `actions`: which commands a device can get (default: none).
+- `actions`: which commands a device can get; `&[]` for none.
+- `key()`: its name (`temperature`). This is the `type` a reading carries.
+- `validate()`: turn raw JSON into a checked `Reading`, or a list of complaints. The same for every metric.
 
 ### The descriptor
 
@@ -167,7 +168,7 @@ pub fn metric() -> Metric {
 }
 ```
 
-- `Metric` is the one struct in `plugins/common.rs` that every plugin file returns. It holds a descriptor and the actions.
+- Every plugin file returns a `Metric`: a descriptor and the actions.
 - The limit says: both ends can be set, a new building starts at 18 to 27.
 - The actions are `setTarget(target)`, `increase(step?)` and `decrease(step?)`.
 - A metric with no commands, like `people_count`, is the same call with `actions: &[]`.

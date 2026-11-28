@@ -164,7 +164,7 @@ fn all_answered(
 mod tests {
     use super::*;
     use crate::kernel::devices::DeviceCatalog;
-    use crate::kernel::fakes::{FakeBuildings, FakePlugin, FakeSensors, FakeSimulators};
+    use crate::kernel::fakes::{FakeBuildings, FakeSensors, FakeSimulators, fake_metric};
     use crate::kernel::ports::SimulatorControl;
     use crate::kernel::registry::PluginRegistry;
     use crate::types::building::{RegisteredBuilding, Room};
@@ -188,13 +188,8 @@ mod tests {
             "ratio_device_count",
             "estimated_occupancy",
         ];
-        let registry = PluginRegistry::new(
-            metrics
-                .iter()
-                .map(|&key| Box::new(FakePlugin { key }) as Box<_>)
-                .collect(),
-        )
-        .unwrap();
+        let registry =
+            PluginRegistry::new(metrics.iter().map(|&key| fake_metric(key)).collect()).unwrap();
         let device = |key, metrics| DeviceKind {
             key,
             label: key,

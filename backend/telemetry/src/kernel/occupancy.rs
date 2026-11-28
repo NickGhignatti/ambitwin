@@ -38,7 +38,8 @@ impl Occupancy {
 mod tests {
     use super::*;
     use crate::kernel::fakes::{
-        FakeAlerts, FakeBuildings, FakeFanout, FakePlugin, FakeReadings, FakeThresholds, FixedClock,
+        FakeAlerts, FakeBuildings, FakeFanout, FakeReadings, FakeThresholds, FixedClock,
+        fake_metric,
     };
     use crate::kernel::ports::{
         Alerts, BuildingStore, Clock, Fanout, ReadingStore, ThresholdStore,
@@ -49,10 +50,7 @@ mod tests {
     const FIXTURE: &str = include_str!("../../../../schemas/fixtures/estimated-occupancy.json");
 
     fn occupancy(readings: Arc<FakeReadings>) -> Occupancy {
-        let registry = PluginRegistry::new(vec![Box::new(FakePlugin {
-            key: ESTIMATED_OCCUPANCY,
-        })])
-        .unwrap();
+        let registry = PluginRegistry::new(vec![fake_metric(ESTIMATED_OCCUPANCY)]).unwrap();
         Occupancy {
             ingest: Arc::new(Ingest {
                 registry: Arc::new(registry),

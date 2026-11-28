@@ -138,14 +138,14 @@ pub async fn contracts(State(state): State<Arc<AppState>>) -> Json<ServiceMetric
         .all()
         .iter()
         .map(|plugin| {
-            let descriptor = plugin.descriptor();
+            let descriptor = &plugin.descriptor;
             MetricContract {
                 kind: descriptor.key.to_owned(),
                 label: descriptor.label.to_owned(),
                 interface: descriptor.interface_name.to_owned(),
                 unit: descriptor.unit.map(str::to_owned),
                 actions: plugin
-                    .actions()
+                    .actions
                     .iter()
                     .map(|action| ActionContract {
                         name: action.name.to_owned(),

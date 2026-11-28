@@ -1,5 +1,4 @@
-use crate::plugins::common::Metric;
-use crate::types::plugin::{Aggregation, FieldKind, LimitSpec, MetricDescriptor};
+use crate::types::plugin::{Aggregation, FieldKind, LimitSpec, Metric, MetricDescriptor};
 
 /// People in a room. The max has no start: each room's comes from its capacity.
 pub fn metric() -> Metric {

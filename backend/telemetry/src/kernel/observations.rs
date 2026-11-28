@@ -89,8 +89,8 @@ fn room_readings(tick: &WifiObservations, sensors: &[Sensor]) -> Vec<Value> {
 mod tests {
     use super::*;
     use crate::kernel::fakes::{
-        FakeAlerts, FakeBuildings, FakeFanout, FakeObservationEvents, FakePlugin, FakeReadings,
-        FakeSensors, FakeThresholds, FixedClock,
+        FakeAlerts, FakeBuildings, FakeFanout, FakeObservationEvents, FakeReadings, FakeSensors,
+        FakeThresholds, FixedClock, fake_metric,
     };
     use crate::kernel::ports::{
         Alerts, BuildingStore, Clock, Fanout, ReadingStore, ThresholdStore,
@@ -121,12 +121,8 @@ mod tests {
         let events = Arc::new(events);
         let readings = Arc::new(readings);
         let registry = PluginRegistry::new(vec![
-            Box::new(FakePlugin {
-                key: TOTAL_DEVICE_COUNT,
-            }),
-            Box::new(FakePlugin {
-                key: RATIO_DEVICE_COUNT,
-            }),
+            fake_metric(TOTAL_DEVICE_COUNT),
+            fake_metric(RATIO_DEVICE_COUNT),
         ])
         .unwrap();
         let ingest = Ingest {

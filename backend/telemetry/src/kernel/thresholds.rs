@@ -1,7 +1,7 @@
 use crate::kernel::ports::ThresholdStore;
 use crate::kernel::registry::PluginRegistry;
 use crate::types::error::DomainError;
-use crate::types::plugin::SensorPlugin;
+use crate::types::plugin::Metric;
 use crate::types::threshold::{Bounds, TemperatureLimits};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,20 +12,16 @@ pub struct Thresholds {
 }
 
 impl Thresholds {
-    fn plugin(&self, metric: &str) -> Result<&dyn SensorPlugin, DomainError> {
+    fn plugin(&self, metric: &str) -> Result<&Metric, DomainError> {
         self.registry
             .get(metric)
             .ok_or_else(|| DomainError::NotFound(format!("unknown sensor type: {metric}")))
     }
 
-    fn checked<'a>(
-        &'a self,
-        metric: &str,
-        patch: &Bounds,
-    ) -> Result<&'a dyn SensorPlugin, DomainError> {
+    fn checked<'a>(&'a self, metric: &str, patch: &Bounds) -> Result<&'a Metric, DomainError> {
         let plugin = self.plugin(metric)?;
         for (key, value) in patch {
-            if !plugin.descriptor().limit.has(key) {
+            if !plugin.descriptor.limit.has(key) {
                 return Err(DomainError::Validation(format!(
                     "{key}: not an end of {metric}'s limit."
                 )));
@@ -113,7 +109,7 @@ impl Thresholds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::fakes::{FakePlugin, FakeThresholds, row};
+    use crate::kernel::fakes::{FakeThresholds, fake_metric, row};
     use serde_json::json;
 
     struct Harness {
@@ -123,8 +119,7 @@ mod tests {
 
     fn harness(store: FakeThresholds) -> Harness {
         let store = Arc::new(store);
-        let registry =
-            Arc::new(PluginRegistry::new(vec![Box::new(FakePlugin::default())]).unwrap());
+        let registry = Arc::new(PluginRegistry::new(vec![fake_metric("fake")]).unwrap());
         let thresholds = Thresholds {
             registry,
             store: store.clone() as Arc<dyn ThresholdStore>,
