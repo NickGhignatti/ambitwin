@@ -937,7 +937,6 @@ pub const DEFAULT_TITLE: &amp;str = &quot;New chat&quot;;</code></pre><p>A conve
     pub chunk_id: String,
     pub document_id: String,
     pub source: String,
-    #[serde(default)]
     pub section_path: Option&lt;String&gt;,
 }</code></pre><p>A citation keeps the <strong>Python names</strong> of <span class="codespan-content"><code>agent</code></span> (<span class="codespan-content"><code>chunk_id</code></span>, not <span class="codespan-content"><code>chunkId</code></span>). It is stored and returned unchanged, so a blanket rename to camelCase would silently break every citation. A missing <span class="codespan-content"><code>section_path</code></span> is written as <span class="codespan-content"><code>null</code></span>.</p><pre><code class="language-rust">pub struct ChatMessage {
     #[serde(rename = &quot;_id&quot;)]
@@ -1023,7 +1022,7 @@ pub trait AgentClient: Send + Sync {
     self.store
         .find_owned(user_id, id)
         .await?
-        .ok_or_else(DomainError::not_found)
+        .ok_or(DomainError::NotFound)
 }</code></pre><p>A miss is <span class="codespan-content"><code>NotFound</code></span>. <span class="codespan-content"><code>rename</code></span> validates the title first, then calls the store. <span class="codespan-content"><code>delete</code></span> turns &ldquo;deleted nothing&rdquo; into <span class="codespan-content"><code>NotFound</code></span>. <span class="codespan-content"><code>create</code></span> picks the default title or validates the given one.</p><h3 id="sendmessage-before-the-first-token"><span class="codespan-content"><code>send_message</code></span>: before the first token</h3><pre><code class="language-rust">pub async fn send_message(
     &amp;self,
     user_id: &amp;str,
@@ -1059,29 +1058,23 @@ struct Answer {
         return None;
     }
 
-    match self.upstream.next().await {
+    let last = match self.upstream.next().await {
         Some(Ok(AgentEvent::Token(text))) =&gt; {
             self.answer.text.push_str(&amp;text);
-            Some((Ok(ChatEvent::Token(text)), self))
+            return Some((Ok(ChatEvent::Token(text)), self));
         }
         Some(Ok(AgentEvent::Done { answer, citations })) =&gt; {
-            self.finished = true;
             if let Some(answer) = answer {
                 self.answer.text = answer;
             }
-            let persisted = self.answer.persist(citations).await.map(ChatEvent::Done);
-            Some((persisted, self))
+            self.answer.persist(citations).await.map(ChatEvent::Done)
         }
-        Some(Err(_)) =&gt; {
-            self.finished = true;
-            Some((Err(DomainError::BadGateway(&quot;agent stream ended unexpectedly&quot;.to_string())), self))
-        }
-        None =&gt; {
-            self.finished = true;
-            Some((Err(DomainError::BadGateway(&quot;agent returned an invalid response&quot;.to_string())), self))
-        }
-    }
-}</code></pre><p><span class="codespan-content"><code>futures::stream::unfold</code></span> calls <span class="codespan-content"><code>step</code></span> again and again. Each call waits for the next event from <span class="codespan-content"><code>agent</code></span> and produces <strong>one</strong> event for the browser:</p><table><thead><tr><th><span class="codespan-content"><code>agent</code></span> gives</th><th><span class="codespan-content"><code>chat</code></span> does</th></tr></thead><tbody><tr><td><span class="codespan-content"><code>Token(text)</code></span></td><td>Add the text to the answer kept in memory. Pass the token on</td></tr><tr><td><span class="codespan-content"><code>Done {answer, citations}</code></span></td><td>Stop. If <span class="codespan-content"><code>answer</code></span> is there, it <strong>replaces</strong> the joined tokens. Save the exchange. Pass on the stored message</td></tr><tr><td>An unreadable frame, or a broken connection</td><td>Stop with <span class="codespan-content"><code>agent stream ended unexpectedly</code></span></td></tr><tr><td>The stream ends with <strong>no</strong> <span class="codespan-content"><code>Done</code></span></td><td>Stop with <span class="codespan-content"><code>agent returned an invalid response</code></span></td></tr></tbody></table><p>Why does <span class="codespan-content"><code>answer</code></span> win? <span class="codespan-content"><code>agent</code></span> can rewrite what the model wrote: it removes citation marks it cannot back, or text streamed before a tool call. The tokens the browser saw may have those; the stored answer should not. An <span class="codespan-content"><code>agent</code></span> that sends no <span class="codespan-content"><code>answer</code></span> gets the joined tokens stored.</p><p>The last row is the key one. <span class="codespan-content"><code>Done</code></span> is <strong>the only signal that the answer is whole</strong>. Without it there is nothing safe to save.</p><h3 id="saving">Saving</h3><pre><code class="language-rust">async fn persist(&amp;self, citations: Vec&lt;Citation&gt;) -&gt; Result&lt;ChatMessage, DomainError&gt; {
+        Some(Err(_)) =&gt; Err(DomainError::BadGateway(&quot;agent stream ended unexpectedly&quot;.to_string())),
+        None =&gt; Err(DomainError::BadGateway(&quot;agent returned an invalid response&quot;.to_string())),
+    };
+    self.finished = true;
+    Some((last, self))
+}</code></pre><p><span class="codespan-content"><code>futures::stream::unfold</code></span> calls <span class="codespan-content"><code>step</code></span> again and again. Each call waits for the next event from <span class="codespan-content"><code>agent</code></span> and produces <strong>one</strong> event for the browser. A token goes on; anything else is the last event, so <span class="codespan-content"><code>finished</code></span> is set once, at the end:</p><table><thead><tr><th><span class="codespan-content"><code>agent</code></span> gives</th><th><span class="codespan-content"><code>chat</code></span> does</th></tr></thead><tbody><tr><td><span class="codespan-content"><code>Token(text)</code></span></td><td>Add the text to the answer kept in memory. Pass the token on</td></tr><tr><td><span class="codespan-content"><code>Done {answer, citations}</code></span></td><td>Stop. If <span class="codespan-content"><code>answer</code></span> is there, it <strong>replaces</strong> the joined tokens. Save the exchange. Pass on the stored message</td></tr><tr><td>An unreadable frame, or a broken connection</td><td>Stop with <span class="codespan-content"><code>agent stream ended unexpectedly</code></span></td></tr><tr><td>The stream ends with <strong>no</strong> <span class="codespan-content"><code>Done</code></span></td><td>Stop with <span class="codespan-content"><code>agent returned an invalid response</code></span></td></tr></tbody></table><p>Why does <span class="codespan-content"><code>answer</code></span> win? <span class="codespan-content"><code>agent</code></span> can rewrite what the model wrote: it removes citation marks it cannot back, or text streamed before a tool call. The tokens the browser saw may have those; the stored answer should not. An <span class="codespan-content"><code>agent</code></span> that sends no <span class="codespan-content"><code>answer</code></span> gets the joined tokens stored.</p><p>The last row is the key one. <span class="codespan-content"><code>Done</code></span> is <strong>the only signal that the answer is whole</strong>. Without it there is nothing safe to save.</p><h3 id="saving">Saving</h3><pre><code class="language-rust">async fn persist(&amp;self, citations: Vec&lt;Citation&gt;) -&gt; Result&lt;ChatMessage, DomainError&gt; {
     self.store
         .append_exchange(
             &amp;self.user_id,
@@ -1091,7 +1084,7 @@ struct Answer {
             self.new_title.as_deref(),
         )
         .await?
-        .ok_or_else(DomainError::not_found)
+        .ok_or(DomainError::NotFound)
 }</code></pre><p>Both halves, plus the new title if there is one, go in <strong>one</strong> store call. Nothing is written before this. If the conversation was deleted meanwhile, the store returns <span class="codespan-content"><code>None</code></span> and the browser gets a <span class="codespan-content"><code>Conversation not found</code></span> error frame.</p><hr /><h2 id="adaptersdrivenagentrs-talking-to-agent"><span class="codespan-content"><code>adapters/driven/agent.rs</code></span>: talking to <span class="codespan-content"><code>agent</code></span></h2><h3 id="the-request">The request</h3><pre><code class="language-rust">const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -1144,57 +1137,47 @@ Ok(Box::pin(frames(response.bytes_stream())))</code></pre><p>Send <span class="c
 #[serde(tag = &quot;type&quot;, rename_all = &quot;lowercase&quot;)]
 enum AgentFrame {
     Token { #[serde(default)] text: String },
-    Done { #[serde(default)] answer: Option&lt;String&gt;, #[serde(default)] citations: Vec&lt;Citation&gt; },
+    Done { answer: Option&lt;String&gt;, #[serde(default)] citations: Vec&lt;Citation&gt; },
     #[serde(other)]
     Ignored,
-}</code></pre><table><thead><tr><th>Frame</th><th>Result</th></tr></thead><tbody><tr><td><span class="codespan-content"><code>{&quot;type&quot;:&quot;token&quot;,&quot;text&quot;:&quot;&hellip;&quot;}</code></span></td><td><span class="codespan-content"><code>Token</code></span>. A missing <span class="codespan-content"><code>text</code></span> is empty</td></tr><tr><td><span class="codespan-content"><code>{&quot;type&quot;:&quot;done&quot;,&quot;answer&quot;:&quot;&hellip;&quot;,&quot;citations&quot;:[&hellip;]}</code></span></td><td><span class="codespan-content"><code>Done</code></span>. Both fields are optional</td></tr><tr><td>Any other <span class="codespan-content"><code>type</code></span></td><td>Skipped (<span class="codespan-content"><code>Ignored</code></span>), so <span class="codespan-content"><code>agent</code></span> can add a new kind of frame without breaking <span class="codespan-content"><code>chat</code></span></td></tr><tr><td>A comment like <span class="codespan-content"><code>: ping</code></span>, or an empty frame</td><td>Skipped</td></tr><tr><td>Not JSON</td><td>An error. The exchange ends with <span class="codespan-content"><code>agent stream ended unexpectedly</code></span></td></tr></tbody></table><p>The frames are pinned in <span class="codespan-content"><code>schemas/fixtures/agent-stream.json</code></span>. Its <span class="codespan-content"><code>tolerated</code></span> cases must be survived, so the skipping is a decision, not luck.</p><pre><code class="language-rust">async fn step(mut self) -&gt; Option&lt;(anyhow::Result&lt;AgentEvent&gt;, Self)&gt; {
-    loop {
-        if let Some(event) = self.pending.pop_front() {
-            return Some((event, self));
-        }
-        if self.exhausted {
-            return None;
-        }
-
-        match self.bytes.next().await {
-            Some(Ok(chunk)) =&gt; {
-                self.buffer.extend_from_slice(&amp;chunk);
-                for frame in take_frames(&amp;mut self.buffer) {
-                    self.pending.extend(parse_frame(&amp;frame));
+}</code></pre><table><thead><tr><th>Frame</th><th>Result</th></tr></thead><tbody><tr><td><span class="codespan-content"><code>{&quot;type&quot;:&quot;token&quot;,&quot;text&quot;:&quot;&hellip;&quot;}</code></span></td><td><span class="codespan-content"><code>Token</code></span>. A missing <span class="codespan-content"><code>text</code></span> is empty</td></tr><tr><td><span class="codespan-content"><code>{&quot;type&quot;:&quot;done&quot;,&quot;answer&quot;:&quot;&hellip;&quot;,&quot;citations&quot;:[&hellip;]}</code></span></td><td><span class="codespan-content"><code>Done</code></span>. Both fields are optional</td></tr><tr><td>Any other <span class="codespan-content"><code>type</code></span></td><td>Skipped (<span class="codespan-content"><code>Ignored</code></span>), so <span class="codespan-content"><code>agent</code></span> can add a new kind of frame without breaking <span class="codespan-content"><code>chat</code></span></td></tr><tr><td>A comment like <span class="codespan-content"><code>: ping</code></span>, or an empty frame</td><td>Skipped</td></tr><tr><td>Not JSON</td><td>An error. The exchange ends with <span class="codespan-content"><code>agent stream ended unexpectedly</code></span></td></tr></tbody></table><p>The frames are pinned in <span class="codespan-content"><code>schemas/fixtures/agent-stream.json</code></span>. Its <span class="codespan-content"><code>tolerated</code></span> cases must be survived, so the skipping is a decision, not luck.</p><pre><code class="language-rust">fn frames(
+    bytes: impl Stream&lt;Item = reqwest::Result&lt;Bytes&gt;&gt; + Send + &apos;static,
+) -&gt; impl Stream&lt;Item = anyhow::Result&lt;AgentEvent&gt;&gt; + Send {
+    bytes
+        .scan(Vec::new(), |buffer, chunk| {
+            let events: Vec&lt;_&gt; = match chunk {
+                Ok(chunk) =&gt; {
+                    buffer.extend_from_slice(&amp;chunk);
+                    take_frames(buffer).iter().filter_map(|frame| parse_frame(frame)).collect()
                 }
-            }
-            Some(Err(e)) =&gt; {
-                self.exhausted = true;
-                self.pending.push_back(Err(anyhow::Error::new(e)));
-            }
-            None =&gt; self.exhausted = true,
-        }
-    }
-}</code></pre><p>The reader works in a loop:</p><ol><li>Anything waiting in <span class="codespan-content"><code>pending</code></span>? Hand out the first one.</li><li>Exhausted and nothing pending? The stream is over.</li><li>Otherwise read the next chunk of bytes, add them to the buffer, cut whole frames, parse each one into <span class="codespan-content"><code>pending</code></span>, and go around again.</li></ol><p>A read error becomes an error event, then the stream ends. A clean end of the bytes just ends the stream, and the service above reads the absence of <span class="codespan-content"><code>Done</code></span> as an invalid response.</p><figure><pre class="mermaid">sequenceDiagram
+                Err(error) =&gt; vec![Err(error.into())],
+            };
+            futures::future::ready(Some(futures::stream::iter(events)))
+        })
+        .flatten()
+}</code></pre><p>Two stream tools from <span class="codespan-content"><code>futures</code></span> do the work:</p><ol><li><span class="codespan-content"><code>scan</code></span> keeps one buffer of bytes across reads. Each chunk of bytes is added to it, whole frames are cut off, and each frame is parsed. One chunk gives a list of zero, one or several events.</li><li><span class="codespan-content"><code>flatten</code></span> hands those events out one at a time, in order.</li></ol><p>A read error becomes one error event. The service above stops at the first error, so nothing after it is used. A clean end of the bytes just ends the stream, and the service reads the absence of <span class="codespan-content"><code>Done</code></span> as an invalid response.</p><figure><pre class="mermaid">sequenceDiagram
     autonumber
     participant N as Network
-    participant R as SseReader::step
+    participant S as frames (scan)
     participant T as take_frames
     participant P as parse_frame
     participant C as Exchange::step
-    C-&gt;&gt;R: next event?
-    R-&gt;&gt;R: anything in pending? no
-    R-&gt;&gt;N: next chunk
-    N--&gt;&gt;R: bytes
-    R-&gt;&gt;R: add to buffer
-    R-&gt;&gt;T: cut at every blank line
-    T--&gt;&gt;R: whole frames, rest stays in buffer
+    C-&gt;&gt;S: next event?
+    S-&gt;&gt;N: next chunk
+    N--&gt;&gt;S: bytes
+    S-&gt;&gt;S: add to buffer
+    S-&gt;&gt;T: cut at every blank line
+    T--&gt;&gt;S: whole frames, rest stays in buffer
     loop each whole frame
-        R-&gt;&gt;P: frame bytes
+        S-&gt;&gt;P: frame bytes
         P-&gt;&gt;P: join the data: lines, read JSON
-        P--&gt;&gt;R: Token, Done, nothing, or an error
+        P--&gt;&gt;S: Token, Done, nothing, or an error
     end
-    R--&gt;&gt;C: first pending event</pre></figure><p><strong>Example, a split frame.</strong> Read 1 brings <span class="codespan-content"><code>data: {&quot;type&quot;:&quot;token&quot;,&quot;te</code></span>. Read 2 brings <span class="codespan-content"><code>xt&quot;:&quot;Room &quot;}\n\n</code></span>. After read 1 there is no blank line, so nothing is cut and the bytes wait. After read 2 the whole frame is cut and gives <span class="codespan-content"><code>Token(&quot;Room &quot;)</code></span>.</p><hr /><h2 id="adaptersdrivenpersistence-mongodb"><span class="codespan-content"><code>adapters/driven/persistence/</code></span>: MongoDB</h2><h3 id="one-collection">One collection</h3><pre><code class="language-rust">pub const CONVERSATIONS: &amp;str = &quot;conversations&quot;;
+    S--&gt;&gt;C: events, one at a time (flatten)</pre></figure><p><strong>Example, a split frame.</strong> Read 1 brings <span class="codespan-content"><code>data: {&quot;type&quot;:&quot;token&quot;,&quot;te</code></span>. Read 2 brings <span class="codespan-content"><code>xt&quot;:&quot;Room &quot;}\n\n</code></span>. After read 1 there is no blank line, so nothing is cut and the bytes wait. After read 2 the whole frame is cut and gives <span class="codespan-content"><code>Token(&quot;Room &quot;)</code></span>.</p><hr /><h2 id="adaptersdrivenpersistence-mongodb"><span class="codespan-content"><code>adapters/driven/persistence/</code></span>: MongoDB</h2><h3 id="one-collection">One collection</h3><pre><code class="language-rust">pub const CONVERSATIONS: &amp;str = &quot;conversations&quot;;
 
 let db_name = options.default_database.clone().unwrap_or_else(|| &quot;chatdb&quot;.to_string());
-// &hellip; two indexes
-{ &quot;userId&quot;: 1 }
-{ &quot;userId&quot;: 1, &quot;updatedAt&quot;: -1 }</code></pre><p>The database name comes from the path of <span class="codespan-content"><code>MONGO_URI</code></span>, else <span class="codespan-content"><code>chatdb</code></span>. Two indexes: one for owner lookups, one to list a person&rsquo;s conversations newest first.</p><p>Messages live <strong>inside</strong> their conversation:</p><pre><code class="language-js">{&quot;_id&quot;: ObjectId(&quot;6650c1aa&hellip;&quot;), &quot;userId&quot;: &quot;3f2b&quot;, &quot;title&quot;: &quot;Why is room 2 hot?&quot;,
+// &hellip; one index
+{ &quot;userId&quot;: 1, &quot;updatedAt&quot;: -1 }</code></pre><p>The database name comes from the path of <span class="codespan-content"><code>MONGO_URI</code></span>, else <span class="codespan-content"><code>chatdb</code></span>. One index, to list a person&rsquo;s conversations newest first. It also serves any lookup on <span class="codespan-content"><code>userId</code></span> alone, because <span class="codespan-content"><code>userId</code></span> is its first key. A lookup by <span class="codespan-content"><code>_id</code></span> uses Mongo&rsquo;s own <span class="codespan-content"><code>_id</code></span> index.</p><p>Messages live <strong>inside</strong> their conversation:</p><pre><code class="language-js">{&quot;_id&quot;: ObjectId(&quot;6650c1aa&hellip;&quot;), &quot;userId&quot;: &quot;3f2b&quot;, &quot;title&quot;: &quot;Why is room 2 hot?&quot;,
  &quot;messages&quot;: [
    {&quot;_id&quot;: ObjectId(&quot;6650c1b0&hellip;&quot;), &quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;Why is room 2 hot?&quot;, &quot;createdAt&quot;: ISODate(&hellip;)},
    {&quot;_id&quot;: ObjectId(&quot;6650c1b1&hellip;&quot;), &quot;role&quot;: &quot;assistant&quot;, &quot;content&quot;: &quot;Room 2 reads 31 &deg;C&hellip;&quot;,
@@ -1212,7 +1195,7 @@ let db_name = options.default_database.clone().unwrap_or_else(|| &quot;chatdb&qu
             updated_at: iso8601(document.updated_at.timestamp_millis()),
         }
     }
-}</code></pre><p>Three private &ldquo;document&rdquo; types mirror what MongoDB stores (<span class="codespan-content"><code>ObjectId</code></span>, <span class="codespan-content"><code>DateTime</code></span>). Each converts into a domain type: every <span class="codespan-content"><code>ObjectId</code></span> becomes a bare hex string, and every date becomes <span class="codespan-content"><code>2026-11-02T10:15:30.123Z</code></span> (the JavaScript ISO shape, so the browser contract did not change). This is the <strong>only</strong> file that knows <span class="codespan-content"><code>ObjectId</code></span>.</p><h3 id="owned-lookups">Owned lookups</h3><pre><code class="language-rust">fn owned(user_id: &amp;str, id: &amp;str) -&gt; Option&lt;mongodb::bson::Document&gt; {
+}</code></pre><p>Three private &ldquo;document&rdquo; types mirror what MongoDB stores (<span class="codespan-content"><code>ObjectId</code></span>, <span class="codespan-content"><code>DateTime</code></span>). Each converts into a domain type: every <span class="codespan-content"><code>ObjectId</code></span> becomes a bare hex string, and every date becomes <span class="codespan-content"><code>2026-11-02T10:15:30.123Z</code></span> (the JavaScript ISO shape, so the browser contract did not change). This is the <strong>only</strong> file that knows <span class="codespan-content"><code>ObjectId</code></span>.</p><h3 id="owned-lookups">Owned lookups</h3><pre><code class="language-rust">fn owner_filter(user_id: &amp;str, id: &amp;str) -&gt; Option&lt;mongodb::bson::Document&gt; {
     ObjectId::parse_str(id)
         .ok()
         .map(|id| doc! { &quot;_id&quot;: { &quot;$eq&quot;: id }, &quot;userId&quot;: { &quot;$eq&quot;: user_id } })
@@ -1248,10 +1231,8 @@ match outcome.matched_count {
             .ok_or_else(|| unauthorized(&quot;Missing authentication token&quot;))?
             .to_string();
 
-        let decoded = decode_claims_header(&amp;raw)
+        let payload = ClaimsPayload::decode(&amp;raw)
             .ok_or_else(|| unauthorized(&quot;Invalid authentication token&quot;))?;
-        let payload: ClaimsPayload = serde_json::from_slice(&amp;decoded)
-            .map_err(|_| unauthorized(&quot;Invalid authentication token&quot;))?;
 
         let user_id = payload.user_id()
             .ok_or_else(|| unauthorized(&quot;Authentication token is missing an account id&quot;))?
@@ -1264,7 +1245,7 @@ match outcome.matched_count {
         match self {
             DomainError::Validation(m) =&gt; (StatusCode::BAD_REQUEST, &quot;Validation Error&quot;, m.clone()),
             DomainError::Unauthorized(m) =&gt; (StatusCode::UNAUTHORIZED, &quot;Unauthorized Error&quot;, m.clone()),
-            DomainError::NotFound(m) =&gt; (StatusCode::NOT_FOUND, &quot;Not Found Error&quot;, m.clone()),
+            DomainError::NotFound =&gt; (StatusCode::NOT_FOUND, &quot;Not Found Error&quot;, &quot;Conversation not found&quot;.to_string()),
             DomainError::Conflict(m) =&gt; (StatusCode::CONFLICT, &quot;Conflict Error&quot;, m.clone()),
             DomainError::BadGateway(m) =&gt; (StatusCode::BAD_GATEWAY, &quot;Bad Gateway Error&quot;, m.clone()),
             DomainError::Internal(e) =&gt; {
@@ -1284,9 +1265,7 @@ match outcome.matched_count {
             json!({ &quot;type&quot;: &quot;error&quot;, &quot;error&quot;: error_type, &quot;message&quot;: message })
         }
     };
-    Event::default().json_data(body).unwrap_or_else(|_| {
-        Event::default().data(r#&quot;{&quot;type&quot;:&quot;error&quot;,&quot;error&quot;:&quot;Internal Server Error&quot;}&quot;#)
-    })
+    Event::default().json_data(body).expect(&quot;a json Value always serialises&quot;)
 }
 
 pub async fn send_message(
@@ -1384,7 +1363,7 @@ pub async fn send_message(
             .filter(|value| *value &gt;= 1)
             .unwrap_or_else(|| panic!(&quot;HISTORY_MAX_MESSAGES must be a positive integer&quot;)),
     }
-}</code></pre><p>Read <strong>once at start</strong>. The old Node service re-read and re-checked it on every request, so a bad value only showed up as a <span class="codespan-content"><code>500</code></span> on the first message. Now the same mistake is a container that refuses to start. Not set: 10. Set to <span class="codespan-content"><code>0</code></span>, to a negative number or to text: panic.</p><p><span class="codespan-content"><code>main</code></span> then connects to MongoDB (panic if it cannot), builds <span class="codespan-content"><code>Conversations</code></span> from the Mongo store and the <span class="codespan-content"><code>agent</code></span> client, builds the router, and serves on <span class="codespan-content"><code>0.0.0.0:{PORT}</code></span> with a graceful shutdown on <span class="codespan-content"><code>Ctrl+C</code></span> or <span class="codespan-content"><code>SIGTERM</code></span>. The connection info is passed (<span class="codespan-content"><code>into_make_service_with_connect_info</code></span>) so the rate limiter can fall back to the peer address.</p><table><thead><tr><th>Variable</th><th>Default</th><th>What it is</th></tr></thead><tbody><tr><td><span class="codespan-content"><code>MONGO_URI</code></span></td><td><span class="codespan-content"><code>mongodb://localhost:27017/chatdb</code></span></td><td>The database. The name comes from the URI path, else <span class="codespan-content"><code>chatdb</code></span></td></tr><tr><td><span class="codespan-content"><code>AGENT_URL</code></span></td><td><span class="codespan-content"><code>http://agent:3000</code></span></td><td>Base of <span class="codespan-content"><code>agent</code></span>&rsquo;s <span class="codespan-content"><code>/ask</code></span></td></tr><tr><td><span class="codespan-content"><code>HISTORY_MAX_MESSAGES</code></span></td><td><span class="codespan-content"><code>10</code></span></td><td>Messages sent as history. Read once at start. <span class="codespan-content"><code>0</code></span> or not a number stops the service at start</td></tr><tr><td><span class="codespan-content"><code>PORT</code></span></td><td><span class="codespan-content"><code>3000</code></span></td><td>HTTP port</td></tr></tbody></table><p>Fixed in code:</p><table><thead><tr><th>Limit</th><th>Value</th><th>Applies to</th></tr></thead><tbody><tr><td><span class="codespan-content"><code>MAX_MESSAGES</code></span></td><td>100</td><td>Messages in one conversation</td></tr><tr><td><span class="codespan-content"><code>MAX_MESSAGE_LENGTH</code></span></td><td>8000 characters</td><td>One question, after trimming</td></tr><tr><td><span class="codespan-content"><code>MAX_TITLE_LENGTH</code></span></td><td>120 characters</td><td>A title, after trimming</td></tr><tr><td><span class="codespan-content"><code>DEFAULT_TITLE</code></span></td><td><span class="codespan-content"><code>New chat</code></span></td><td>A conversation created without <span class="codespan-content"><code>title</code></span></td></tr><tr><td>Agent connect timeout</td><td>5 s</td><td>Opening the connection to <span class="codespan-content"><code>agent</code></span></td></tr><tr><td>Agent read timeout</td><td>60 s</td><td>Each wait for the next bytes of the stream</td></tr><tr><td>Rate limit</td><td>300 per minute</td><td>Requests per client IP</td></tr></tbody></table><p>There is no total timeout on the <span class="codespan-content"><code>agent</code></span> call: a long answer may take minutes. The read timeout still ends a stream that stops sending.</p><p>The API shape is pinned in <span class="codespan-content"><code>schemas/fixtures/chat-conversation.json</code></span>. The frontend reads it only through <span class="codespan-content"><code>src/utils/commons/chat.ts</code></span>.</p><hr /><h2 id="tests">Tests</h2><pre><code class="language-bash">just test chat               # unit, no infra
+}</code></pre><p>Read <strong>once at start</strong>. The old Node service re-read and re-checked it on every request, so a bad value only showed up as a <span class="codespan-content"><code>500</code></span> on the first message. Now the same mistake is a container that refuses to start. Not set: 10. Set to <span class="codespan-content"><code>0</code></span>, to a negative number or to text: panic.</p><p><span class="codespan-content"><code>main</code></span> then connects to MongoDB (panic if it cannot), builds <span class="codespan-content"><code>Conversations</code></span> from the Mongo store and the <span class="codespan-content"><code>agent</code></span> client, builds the router, and serves on <span class="codespan-content"><code>0.0.0.0:{PORT}</code></span> with a graceful shutdown on <span class="codespan-content"><code>Ctrl+C</code></span> or <span class="codespan-content"><code>SIGTERM</code></span>. A port it cannot bind, or a server that stops with an error, ends the process with exit code 1 (<span class="codespan-content"><code>Error: Address already in use (os error 98)</code></span>), so the container restarts instead of looking like a clean stop. The connection info is passed (<span class="codespan-content"><code>into_make_service_with_connect_info</code></span>) so the rate limiter can fall back to the peer address.</p><table><thead><tr><th>Variable</th><th>Default</th><th>What it is</th></tr></thead><tbody><tr><td><span class="codespan-content"><code>MONGO_URI</code></span></td><td><span class="codespan-content"><code>mongodb://localhost:27017/chatdb</code></span></td><td>The database. The name comes from the URI path, else <span class="codespan-content"><code>chatdb</code></span></td></tr><tr><td><span class="codespan-content"><code>AGENT_URL</code></span></td><td><span class="codespan-content"><code>http://agent:3000</code></span></td><td>Base of <span class="codespan-content"><code>agent</code></span>&rsquo;s <span class="codespan-content"><code>/ask</code></span></td></tr><tr><td><span class="codespan-content"><code>HISTORY_MAX_MESSAGES</code></span></td><td><span class="codespan-content"><code>10</code></span></td><td>Messages sent as history. Read once at start. <span class="codespan-content"><code>0</code></span> or not a number stops the service at start</td></tr><tr><td><span class="codespan-content"><code>PORT</code></span></td><td><span class="codespan-content"><code>3000</code></span></td><td>HTTP port</td></tr></tbody></table><p>Fixed in code:</p><table><thead><tr><th>Limit</th><th>Value</th><th>Applies to</th></tr></thead><tbody><tr><td><span class="codespan-content"><code>MAX_MESSAGES</code></span></td><td>100</td><td>Messages in one conversation</td></tr><tr><td><span class="codespan-content"><code>MAX_MESSAGE_LENGTH</code></span></td><td>8000 characters</td><td>One question, after trimming</td></tr><tr><td><span class="codespan-content"><code>MAX_TITLE_LENGTH</code></span></td><td>120 characters</td><td>A title, after trimming</td></tr><tr><td><span class="codespan-content"><code>DEFAULT_TITLE</code></span></td><td><span class="codespan-content"><code>New chat</code></span></td><td>A conversation created without <span class="codespan-content"><code>title</code></span></td></tr><tr><td>Agent connect timeout</td><td>5 s</td><td>Opening the connection to <span class="codespan-content"><code>agent</code></span></td></tr><tr><td>Agent read timeout</td><td>60 s</td><td>Each wait for the next bytes of the stream</td></tr><tr><td>Rate limit</td><td>300 per minute</td><td>Requests per client IP</td></tr></tbody></table><p>There is no total timeout on the <span class="codespan-content"><code>agent</code></span> call: a long answer may take minutes. The read timeout still ends a stream that stops sending.</p><p>The API shape is pinned in <span class="codespan-content"><code>schemas/fixtures/chat-conversation.json</code></span>. The frontend reads it only through <span class="codespan-content"><code>src/utils/commons/chat.ts</code></span>.</p><hr /><h2 id="tests">Tests</h2><pre><code class="language-bash">just test chat               # unit, no infra
 just test chat-integration   # tests/*.rs against a throwaway Mongo and a mock agent</code></pre><table><thead><tr><th>Where</th><th>What it checks</th></tr></thead><tbody><tr><td><span class="codespan-content"><code>domain/conversation.rs</code></span></td><td>Bare string ids. snake_case citations. <span class="codespan-content"><code>section_path</code></span> null. Trim then measure. The cap at 98 and 99. The history window. The title only on the first exchange, cut at 120. The <span class="codespan-content"><code>chat-conversation.json</code></span> fixture round-trips and its rejected cases fail</td></tr><tr><td><span class="codespan-content"><code>service/conversations.rs</code></span></td><td>Tokens then a stored message. <span class="codespan-content"><code>answer</code></span> wins, else the tokens. An aborted or unterminated stream stores nothing. An unreachable agent fails before the stream. History and header are forwarded. The cap is <span class="codespan-content"><code>409</code></span> before the agent. Empty content fails before any load. Someone else&rsquo;s conversation is <span class="codespan-content"><code>404</code></span></td></tr><tr><td><span class="codespan-content"><code>adapters/driven/agent.rs</code></span></td><td>Every <span class="codespan-content"><code>agent-stream.json</code></span> stream decodes as meant. Tolerated frames are survived. A frame split over two reads. A character split over two reads. Several frames in one read. Keep-alive skipped. A bad frame is an error. An early end gives no <span class="codespan-content"><code>done</code></span></td></tr><tr><td><span class="codespan-content"><code>http_api/claims.rs</code></span>, <span class="codespan-content"><code>exceptions.rs</code></span></td><td>The four <span class="codespan-content"><code>401</code></span> cases. URL-safe base64. Each error&rsquo;s status and name. Internal causes are never shown</td></tr><tr><td><span class="codespan-content"><code>tests/api.rs</code></span></td><td>The same flows over HTTP with a real Mongo: ids, titles, ordering by <span class="codespan-content"><code>updatedAt</code></span>, <span class="codespan-content"><code>404</code></span> for strangers and bad ids, a streamed answer stored, a cleaned answer stored, nothing stored on a broken stream</td></tr><tr><td><span class="codespan-content"><code>tests/architecture_fitness.rs</code></span></td><td>Layer imports. <span class="codespan-content"><code>ObjectId</code></span> confined. No blanket camelCase. The claims header name</td></tr></tbody></table><p>The service tests use <span class="codespan-content"><code>service/fakes.rs</code></span>, in-memory stand-ins for both ports. That is why a streaming exchange can be tested with no Mongo and no <span class="codespan-content"><code>agent</code></span>.</p><hr /><h2 id="gaps">Gaps</h2><ul><li><strong>Sends to one conversation are not serialised.</strong> Two questions sent at the same moment each read the same history and both get stored. Only the frontend, which waits for one answer before the next, prevents it.</li><li><strong>The cap is checked before the answer, not at the write.</strong> Two sends at 98 messages can both pass and leave 102.</li><li><strong>Rate limiting counts every request.</strong> <span class="codespan-content"><code>/health</code></span> and <span class="codespan-content"><code>/metrics</code></span> go through the same 300 per minute per IP, and many people behind one address share one counter.</li><li><strong>A closed tab loses the answer.</strong> Nothing is saved until <span class="codespan-content"><code>done</code></span>, and <span class="codespan-content"><code>agent</code></span> has already done the work.</li></ul>
         <div id="footnote-area">
           <div class="footnote-rule"></div>

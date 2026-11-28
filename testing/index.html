@@ -924,12 +924,12 @@ CV.headerReady(function () {
     autonumber
     participant D as Developer
     participant M as moon&lt;br/&gt;telemetry:test-integration
-    participant S as test-integration.sh
+    participant S as scripts/compose-integration-tests.sh
     participant C as docker compose&lt;br/&gt;project telemetry-integration-tests
     participant T as telemetry-test container
     D-&gt;&gt;M: just test telemetry-integration
-    M-&gt;&gt;S: bash test-integration.sh, cache off
-    S-&gt;&gt;S: read RUST_VERSION from the mise pins
+    M-&gt;&gt;S: sh ../../scripts/compose-integration-tests.sh, cache off
+    S-&gt;&gt;S: service = folder name, read RUST_VERSION from the mise pins
     S-&gt;&gt;S: trap: compose down on exit
     S-&gt;&gt;C: up --build --exit-code-from telemetry-test
     C-&gt;&gt;C: build rust-base, then telemetry target dev
