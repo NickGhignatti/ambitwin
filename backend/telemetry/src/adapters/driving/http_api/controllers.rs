@@ -44,43 +44,43 @@ pub struct DashboardParams {
 }
 
 async fn read(state: &AppState, claims: &GatewayClaims, building: &str) -> Result<(), DomainError> {
-    let domains = state
-        .directory
-        .domains_of(building, &claims.raw)
-        .await
-        .map_err(|error| {
-            log::error!("domain lookup failed for {building}: {error}");
-            DomainError::Forbidden("Not authorized for this building".to_owned())
-        })?;
-    match domains.iter().any(|d| authz::is_member_of(claims, d)) {
-        true => Ok(()),
-        false => {
-            metrics::record_authz_denial("read");
-            Err(DomainError::Forbidden(
-                "Not authorized for this building".to_owned(),
-            ))
-        }
-    }
+    require(state, claims, building, "read", |domains| {
+        domains
+            .iter()
+            .any(|domain| authz::is_member_of(claims, domain))
+    })
+    .await
 }
 
 async fn edit(state: &AppState, claims: &GatewayClaims, building: &str) -> Result<(), DomainError> {
+    require(state, claims, building, "edit", |domains| {
+        authz::can_edit_domains(claims, domains)
+    })
+    .await
+}
+
+/// A failed domain lookup is a denial too: telemetry cannot tell whose building it is.
+async fn require(
+    state: &AppState,
+    claims: &GatewayClaims,
+    building: &str,
+    action: &str,
+    is_allowed: impl Fn(&[String]) -> bool,
+) -> Result<(), DomainError> {
+    let denied = || DomainError::Forbidden("Not authorized for this building".to_owned());
     let domains = state
         .directory
         .domains_of(building, &claims.raw)
         .await
         .map_err(|error| {
             log::error!("domain lookup failed for {building}: {error}");
-            DomainError::Forbidden("Not authorized for this building".to_owned())
+            denied()
         })?;
-    match authz::can_edit_domains(claims, &domains) {
-        true => Ok(()),
-        false => {
-            metrics::record_authz_denial("edit");
-            Err(DomainError::Forbidden(
-                "Not authorized for this building".to_owned(),
-            ))
-        }
+    if is_allowed(&domains) {
+        return Ok(());
     }
+    metrics::record_authz_denial(action);
+    Err(denied())
 }
 
 fn reading_json(reading: &Reading) -> Value {
