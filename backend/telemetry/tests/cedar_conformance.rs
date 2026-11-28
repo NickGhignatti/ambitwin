@@ -3,7 +3,7 @@
 // fixture here is what stops telemetry's decisions drifting from digital-twin's,
 // which runs the identical test over the identical cases.
 use serde::Deserialize;
-use telemetry::kernel::authz::authorize_any;
+use telemetry::kernel::authz::authorize;
 use telemetry::types::identity::{ClaimsPayload, GatewayClaims, Membership};
 
 #[derive(Deserialize)]
@@ -60,7 +60,7 @@ fn cedar_conformance_fixture_matches_every_golden_case() {
             raw: String::new(),
         };
 
-        let allowed = authorize_any(
+        let allowed = authorize(
             &claims,
             &case.action,
             &case.domain,
