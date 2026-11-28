@@ -18,7 +18,7 @@ impl Thresholds {
             .ok_or_else(|| DomainError::NotFound(format!("unknown sensor type: {metric}")))
     }
 
-    fn checked<'a>(&'a self, metric: &str, patch: &Bounds) -> Result<&'a Metric, DomainError> {
+    fn check(&self, metric: &str, patch: &Bounds) -> Result<(), DomainError> {
         let plugin = self.plugin(metric)?;
         for (key, value) in patch {
             if !plugin.descriptor.limit.has(key) {
@@ -32,10 +32,10 @@ impl Thresholds {
                 )));
             }
         }
-        Ok(plugin)
+        Ok(())
     }
 
-    pub async fn get_building_threshold_by_metric(
+    pub async fn building_bounds(
         &self,
         metric: &str,
         building_id: &str,
@@ -44,38 +44,22 @@ impl Thresholds {
         Ok(self.store.building_bounds(building_id, metric).await?)
     }
 
-    pub async fn update_building(
+    /// `room_id: None` sets the building's own limit, which every room without one falls back to.
+    pub async fn update(
         &self,
         metric: &str,
         building_id: &str,
+        room_id: Option<&str>,
         patch: &Bounds,
     ) -> Result<Bounds, DomainError> {
-        self.checked(metric, patch)?;
-        Ok(self.store.upsert(building_id, None, metric, patch).await?)
-    }
-
-    pub async fn update_room(
-        &self,
-        metric: &str,
-        building_id: &str,
-        room_id: &str,
-        patch: &Bounds,
-    ) -> Result<Bounds, DomainError> {
-        self.checked(metric, patch)?;
+        self.check(metric, patch)?;
         Ok(self
             .store
-            .upsert(building_id, Some(room_id), metric, patch)
+            .upsert(building_id, room_id, metric, patch)
             .await?)
     }
 
-    /// Every patch is validated before any of them is written. Registering a building sets
-    /// one threshold per room, and doing that as one request per room means a rejected bound
-    /// halfway through leaves the earlier rooms written and the rest not — with nothing to
-    /// tell the user which. Validation is what actually fails here, so checking the whole
-    /// batch first is what makes the operation all-or-nothing in practice.
-    ///
-    /// The writes themselves are still one upsert per room: the store has no transactional
-    /// bulk write, and a mid-write database failure is both rare and idempotent to retry.
+    /// Checks every patch before writing any, so one bad end rejects the whole set.
     pub async fn update_rooms(
         &self,
         metric: &str,
@@ -83,7 +67,7 @@ impl Thresholds {
         patches: &BTreeMap<String, Bounds>,
     ) -> Result<BTreeMap<String, Bounds>, DomainError> {
         for patch in patches.values() {
-            self.checked(metric, patch)?;
+            self.check(metric, patch)?;
         }
 
         let mut stored = BTreeMap::new();
@@ -135,7 +119,7 @@ mod tests {
     async fn updating_a_room_threshold_is_readable_back_at_room_scope() {
         let h = harness(FakeThresholds::default());
         h.thresholds
-            .update_room("fake", "b1", "r1", &bounds(json!({ "max": 30.0 })))
+            .update("fake", "b1", Some("r1"), &bounds(json!({ "max": 30.0 })))
             .await
             .unwrap();
         let resolved = h.store.resolve("b1", &[("fake", "r1")]).await.unwrap()[0]
@@ -153,12 +137,12 @@ mod tests {
             json!({ "max": 25.0 }),
         )]));
         h.thresholds
-            .update_room("fake", "b1", "r1", &bounds(json!({ "max": 30.0 })))
+            .update("fake", "b1", Some("r1"), &bounds(json!({ "max": 30.0 })))
             .await
             .unwrap();
         let building = h
             .thresholds
-            .get_building_threshold_by_metric("fake", "b1")
+            .building_bounds("fake", "b1")
             .await
             .unwrap()
             .unwrap();
@@ -174,20 +158,20 @@ mod tests {
         let h = harness(FakeThresholds::default());
         assert!(
             h.thresholds
-                .get_building_threshold_by_metric("fake", "b1")
+                .building_bounds("fake", "b1")
                 .await
                 .unwrap()
                 .is_none()
         );
         let stored = h
             .thresholds
-            .update_building("fake", "b1", &bounds(json!({ "max": 25.0 })))
+            .update("fake", "b1", None, &bounds(json!({ "max": 25.0 })))
             .await
             .unwrap();
         assert_eq!(stored["max"], 25.0);
         assert_eq!(
             h.thresholds
-                .get_building_threshold_by_metric("fake", "b1")
+                .building_bounds("fake", "b1")
                 .await
                 .unwrap()
                 .unwrap()["max"],
@@ -205,7 +189,7 @@ mod tests {
         )]));
         let stored = h
             .thresholds
-            .update_building("fake", "b1", &bounds(json!({ "min": 18.0 })))
+            .update("fake", "b1", None, &bounds(json!({ "min": 18.0 })))
             .await
             .unwrap();
         assert_eq!(stored["max"], 25.0);
@@ -217,14 +201,14 @@ mod tests {
         let h = harness(FakeThresholds::default());
         assert!(matches!(
             h.thresholds
-                .get_building_threshold_by_metric("noise", "b1")
+                .building_bounds("noise", "b1")
                 .await
                 .unwrap_err(),
             DomainError::NotFound(_)
         ));
         assert!(matches!(
             h.thresholds
-                .update_building("noise", "b1", &bounds(json!({ "max": 1.0 })))
+                .update("noise", "b1", None, &bounds(json!({ "max": 1.0 })))
                 .await
                 .unwrap_err(),
             DomainError::NotFound(_)
@@ -237,7 +221,7 @@ mod tests {
         let h = harness(FakeThresholds::default());
         let error = h
             .thresholds
-            .update_building("fake", "b1", &bounds(json!({ "maxTemp": 25.0 })))
+            .update("fake", "b1", None, &bounds(json!({ "maxTemp": 25.0 })))
             .await
             .unwrap_err();
         assert!(matches!(error, DomainError::Validation(_)));
@@ -249,7 +233,7 @@ mod tests {
         let h = harness(FakeThresholds::default());
         let error = h
             .thresholds
-            .update_room("fake", "b1", "r1", &bounds(json!({ "max": "hot" })))
+            .update("fake", "b1", Some("r1"), &bounds(json!({ "max": "hot" })))
             .await
             .unwrap_err();
         assert!(matches!(error, DomainError::Validation(_)));

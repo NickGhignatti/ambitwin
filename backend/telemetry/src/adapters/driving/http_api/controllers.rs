@@ -503,7 +503,7 @@ pub async fn building_threshold(
     read(&state, &claims, &building_id).await?;
     let bounds = state
         .thresholds
-        .get_building_threshold_by_metric(&sensor_type, &building_id)
+        .building_bounds(&sensor_type, &building_id)
         .await?;
     Ok(Json(json!({ "data": bounds })))
 }
@@ -518,7 +518,7 @@ pub async fn patch_building_threshold(
     let patch: Bounds = object(body)?;
     let stored = state
         .thresholds
-        .update_building(&sensor_type, &building_id, &patch)
+        .update(&sensor_type, &building_id, None, &patch)
         .await?;
     Ok(Json(json!({ "data": stored })))
 }
@@ -556,7 +556,7 @@ pub async fn patch_room_threshold(
     let patch: Bounds = object(body)?;
     let stored = state
         .thresholds
-        .update_room(&sensor_type, &building_id, &room_id, &patch)
+        .update(&sensor_type, &building_id, Some(&room_id), &patch)
         .await?;
     Ok(Json(json!({ "data": stored })))
 }
