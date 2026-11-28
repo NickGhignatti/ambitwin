@@ -8,7 +8,12 @@ pub enum FieldKind {
     NonEmptyString,
     Finite,
     NonNegativeInt,
+    EpochMillis,
 }
+
+/// 9999-12-31T23:59:59.999Z. Later is a unit mistake (micro- or nanoseconds), and a time the
+/// store cannot hold would be written as 1970 instead of refused.
+const MAX_EPOCH_MS: f64 = 253_402_300_799_999.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldSpec {
@@ -102,7 +107,7 @@ pub fn validate_reading(
         },
         FieldSpec {
             name: "timestamp",
-            kind: FieldKind::Finite,
+            kind: FieldKind::EpochMillis,
             required: true,
         },
         FieldSpec {
@@ -159,6 +164,9 @@ fn accepts(kind: FieldKind, value: &Value) -> bool {
         FieldKind::NonEmptyString => value.as_str().is_some_and(|s| !s.is_empty()),
         FieldKind::Finite => value.as_f64().is_some(),
         FieldKind::NonNegativeInt => value.as_f64().is_some_and(|n| n >= 0.0 && n.fract() == 0.0),
+        FieldKind::EpochMillis => value
+            .as_f64()
+            .is_some_and(|ms| (0.0..=MAX_EPOCH_MS).contains(&ms)),
     }
 }
 
@@ -167,6 +175,7 @@ fn error_kind_to_string(kind: FieldKind) -> &'static str {
         FieldKind::NonEmptyString => "a non-empty string",
         FieldKind::Finite => "a finite number",
         FieldKind::NonNegativeInt => "a non-negative integer",
+        FieldKind::EpochMillis => "epoch milliseconds, from 1970 to the year 9999",
     }
 }
 
@@ -274,6 +283,22 @@ mod tests {
             validate_reading(&COUNT, &riding).unwrap_err(),
             vec!["co2: not a field of people_count."]
         );
+    }
+
+    #[test]
+    fn a_timestamp_outside_epoch_milliseconds_is_refused() {
+        let with_timestamp = |timestamp: Value| {
+            let mut reading = count_reading(json!(14));
+            reading["timestamp"] = timestamp;
+            validate_reading(&COUNT, &reading)
+        };
+        for timestamp in [json!(-1), json!(1_700_000_000_000_000_000i64), json!(1e300)] {
+            assert_eq!(
+                with_timestamp(timestamp).unwrap_err(),
+                vec!["timestamp: must be epoch milliseconds, from 1970 to the year 9999."]
+            );
+        }
+        assert!(with_timestamp(json!(253_402_300_799_999i64)).is_ok());
     }
 
     #[test]

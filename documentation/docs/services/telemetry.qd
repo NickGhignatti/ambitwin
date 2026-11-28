@@ -137,7 +137,7 @@ Every reading, whatever the metric, must be exactly these four keys once the ker
 |---|---|
 | `buildingId` | non-empty string |
 | `roomId` | non-empty string |
-| `timestamp` | finite number |
+| `timestamp` | epoch milliseconds, from 0 (1970) to the year 9999 |
 | `value` | the metric's `value_kind` |
 
 ```rust
@@ -145,6 +145,7 @@ pub const READING_FIELDS: &[&str] = &["buildingId", "roomId", "timestamp", "valu
 ```
 
 - Any other key is refused: `co2: not a field of people_count.` A second measure cannot ride along.
+- A `timestamp` past the year 9999 is a unit mistake (nanoseconds sent as milliseconds). It is refused, not stored as 1970.
 - Every complaint is collected, not just the first: `value: must be a non-negative integer.`
 - The result is a `Reading`: building, room, metric, `ts_ms`, `value`. Nothing else is kept.
 
