@@ -1,4 +1,4 @@
-use crate::kernel::ingest::Ingest;
+use crate::kernel::ingest::{Ingest, MAX_BATCH_READINGS};
 use crate::kernel::ports::{ObservationEvents, SensorStore};
 use crate::kernel::sensors::ROUTER;
 use crate::types::error::DomainError;
@@ -27,9 +27,9 @@ impl Observations {
             return Err(DomainError::Validation(problems.join(" ")));
         }
         let sensors = self.sensors.by_building(&tick.building_id).await?;
-        let readings = room_readings(&tick, &sensors);
-        if !readings.is_empty() {
-            self.ingest.accept(&tick.building_id, &readings).await?;
+        // a big building has more rooms than one batch may carry
+        for batch in room_readings(&tick, &sensors).chunks(MAX_BATCH_READINGS) {
+            self.ingest.accept(&tick.building_id, batch).await?;
         }
         Ok(self
             .events
@@ -450,5 +450,27 @@ mod tests {
             );
             assert!(h.events.published.lock().unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn a_building_with_more_rooms_than_one_batch_holds_is_still_counted() {
+        let rooms = MAX_BATCH_READINGS + 1;
+        let ids: Vec<(String, String)> = (0..rooms)
+            .map(|n| (format!("ap{n}"), format!("room{n}")))
+            .collect();
+        let sensors: Vec<(&str, &str, Option<&str>)> = ids
+            .iter()
+            .map(|(router, room)| (router.as_str(), ROUTER, Some(room.as_str())))
+            .collect();
+        let answered: Vec<&str> = ids.iter().map(|(router, _)| router.as_str()).collect();
+        let h = harness(&sensors);
+
+        h.observations
+            .accept(&tick(&answered, &[], None))
+            .await
+            .unwrap();
+
+        assert_eq!(stored(&h).len(), rooms);
+        assert_eq!(h.events.published.lock().unwrap().len(), 1);
     }
 }

@@ -702,9 +702,9 @@ pub async fn accept(&self, body: &[u8]) -> Result<(), DomainError> {
         return Err(DomainError::Validation(problems.join(" ")));
     }
     let sensors = self.sensors.by_building(&tick.building_id).await?;
-    let readings = room_readings(&tick, &sensors);
-    if !readings.is_empty() {
-        self.ingest.accept(&tick.building_id, &readings).await?;
+    // a big building has more rooms than one batch may carry
+    for batch in room_readings(&tick, &sensors).chunks(MAX_BATCH_READINGS) {
+        self.ingest.accept(&tick.building_id, batch).await?;
     }
     Ok(self.events.publish_observations(&tick.building_id, body).await?)
 }
@@ -713,7 +713,7 @@ pub async fn accept(&self, body: &[u8]) -> Result<(), DomainError> {
 1. Parse the tick. **Unknown fields are refused**: the bytes travel on to Kafka as received, and a stray `mac` field would travel with them.
 2. `problems()` (from the shared crate) checks the tick against the contract. Any problem: `400`, nothing published.
 3. Load the building's sensors and turn the tick into **counts per room**.
-4. Store those counts through the normal `Ingest` path.
+4. Store those counts through the normal `Ingest` path, in batches of 500: a building with 300 router rooms and a `devicesPerPerson` factor makes 600 readings.
 5. Publish the **received bytes** (never a re-serialised copy) to `wifi-observations`, keyed by the building.
 
 ### Counting phones per room
