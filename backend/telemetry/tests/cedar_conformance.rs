@@ -1,7 +1,5 @@
-// The Cedar bundle in backend/libs/auth-policy is shared, but each service
-// evaluates it locally against its own copy of authz.rs. Replaying the golden
-// fixture here is what stops telemetry's decisions drifting from digital-twin's,
-// which runs the identical test over the identical cases.
+// each service evaluates the shared Cedar bundle through its own authz.rs;
+// the shared golden cases keep their decisions alike
 use serde::Deserialize;
 use telemetry::kernel::authz::authorize;
 use telemetry::types::identity::{ClaimsPayload, GatewayClaims, Membership};
