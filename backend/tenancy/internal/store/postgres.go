@@ -22,10 +22,6 @@ func NewPostgres(pool *pgxpool.Pool) *Postgres {
 	return &Postgres{pool: pool}
 }
 
-func (p *Postgres) Pool() *pgxpool.Pool {
-	return p.pool
-}
-
 // domainColumns reads parent_id as "" for a root domain, so no pointer is needed.
 const domainColumns = `d.id, d.name, d.display_name, d.join_policy, coalesce(d.parent_id::text, ''), d.is_public`
 

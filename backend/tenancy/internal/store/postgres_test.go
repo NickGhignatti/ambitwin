@@ -23,6 +23,13 @@ import (
 
 func newTestStore(t *testing.T) *store.Postgres {
 	t.Helper()
+	st, _ := newTestStoreWithPool(t)
+	return st
+}
+
+// newTestStoreWithPool also returns the pool, for tests that need raw SQL or a closed connection.
+func newTestStoreWithPool(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
+	t.Helper()
 	ctx := context.Background()
 
 	container, err := tcpostgres.Run(ctx, "postgres:17.11-alpine",
@@ -55,7 +62,7 @@ func newTestStore(t *testing.T) *store.Postgres {
 	}
 	t.Cleanup(pool.Close)
 
-	return store.NewPostgres(pool)
+	return store.NewPostgres(pool), pool
 }
 
 func TestPostgres_CreateDomainAndLookup(t *testing.T) {
@@ -149,7 +156,7 @@ func uuidFor(i int) string {
 }
 
 func TestPostgres_Subdomains_NestAndCascadeOnParentDelete(t *testing.T) {
-	st := newTestStore(t)
+	st, pool := newTestStoreWithPool(t)
 	ctx := context.Background()
 
 	parent, err := st.CreateDomain(ctx, store.Domain{Name: "acme", DisplayName: "Acme", JoinPolicy: "invite-only"})
@@ -171,7 +178,7 @@ func TestPostgres_Subdomains_NestAndCascadeOnParentDelete(t *testing.T) {
 
 	// Deleting the parent must cascade to the subdomain — the same
 	// ON DELETE CASCADE philosophy as domains -> memberships.
-	if _, err := st.Pool().Exec(ctx, `delete from domains where id = $1`, parent.ID); err != nil {
+	if _, err := pool.Exec(ctx, `delete from domains where id = $1`, parent.ID); err != nil {
 		t.Fatalf("delete parent: %v", err)
 	}
 	if _, err := st.DomainByName(ctx, "acme-eng"); err != store.ErrNotFound {
@@ -269,13 +276,12 @@ func TestPostgres_UpsertMembership_IsIdempotent(t *testing.T) {
 }
 
 func TestPostgres_DeleteDomain_CascadesMemberships(t *testing.T) {
-	st := newTestStore(t)
+	st, pool := newTestStoreWithPool(t)
 	ctx := context.Background()
 	d, _ := st.CreateDomain(ctx, store.Domain{Name: "acme", DisplayName: "Acme", JoinPolicy: "invite-only"})
 	accountID := "22222222-2222-2222-2222-222222222222"
 	_ = st.UpsertMembership(ctx, store.Membership{AccountID: accountID, DomainID: d.ID, Role: "standard_customer", JoinedVia: "invite"})
 
-	pool := st.Pool()
 	if _, err := pool.Exec(ctx, `delete from domains where id = $1`, d.ID); err != nil {
 		t.Fatalf("delete domain: %v", err)
 	}
@@ -461,10 +467,10 @@ func TestPostgres_PublicDomains_PopulatesParentIDForAPublicSubdomain(t *testing.
 // that cannot tell "no rows" from "the database is gone" will render an empty
 // directory to the user and call it success.
 func TestPostgres_ListQueries_ReturnTheDriverErrorWhenThePoolIsClosed(t *testing.T) {
-	st := newTestStore(t)
+	st, pool := newTestStoreWithPool(t)
 	ctx := context.Background()
 	d, _ := st.CreateDomain(ctx, store.Domain{Name: "acme", DisplayName: "Acme", JoinPolicy: "invite-only"})
-	st.Pool().Close()
+	pool.Close()
 
 	cases := []struct {
 		name string
