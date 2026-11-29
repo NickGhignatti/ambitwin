@@ -390,7 +390,25 @@ func (p *Postgres) PublicDomains(ctx context.Context) ([]Domain, error) {
 
 `PublicDomains` is the browse page. It scans one extra column, the member count. `left join` keeps a domain even with no members (its count is 0). `group by d.id` plus `count(…)` turns the member rows into one number per domain. `order by d.name` makes the list stable.
 
-`MembershipsFor` (all domains of one person) and `MembersOf` (all people of one domain) are the same `select … from memberships m join domains d` with a different `where`.
+`MembershipsFor` (all domains of one person) and `MembersOf` (all people of one domain) are the same query with a different `where`, so they share one function:
+
+```go
+func (p *Postgres) MembershipsFor(ctx context.Context, accountID string) ([]Membership, error) {
+	return p.memberships(ctx, "m.account_id = $1", accountID)
+}
+
+func (p *Postgres) MembersOf(ctx context.Context, domainID string) ([]Membership, error) {
+	return p.memberships(ctx, "m.domain_id = $1", domainID)
+}
+
+const membershipQuery = `
+	select m.account_id, m.domain_id, d.name, m.role, coalesce(m.external_id, ''), m.joined_via
+	from memberships m
+	join domains d on d.id = m.domain_id
+	where `
+```
+
+`memberships` glues `membershipQuery` and the filter, then reads the rows with `pgx.CollectRows`. The filter is always one of these two fixed strings, never text from a request, so gluing it into the SQL is safe. The value still travels as `$1`.
 
 ### Redeeming a code in one statement
 

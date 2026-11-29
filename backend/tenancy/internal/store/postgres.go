@@ -212,47 +212,31 @@ func (p *Postgres) DeleteMembership(ctx context.Context, accountID, domainID str
 }
 
 func (p *Postgres) MembershipsFor(ctx context.Context, accountID string) ([]Membership, error) {
-	rows, err := p.pool.Query(ctx, `
-		select m.account_id, m.domain_id, d.name, m.role, coalesce(m.external_id, ''), m.joined_via
-		from memberships m
-		join domains d on d.id = m.domain_id
-		where m.account_id = $1`, accountID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []Membership
-	for rows.Next() {
-		var m Membership
-		if err := rows.Scan(&m.AccountID, &m.DomainID, &m.DomainName, &m.Role, &m.ExternalID, &m.JoinedVia); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+	return p.memberships(ctx, "m.account_id = $1", accountID)
 }
 
 func (p *Postgres) MembersOf(ctx context.Context, domainID string) ([]Membership, error) {
-	rows, err := p.pool.Query(ctx, `
-		select m.account_id, m.domain_id, d.name, m.role, coalesce(m.external_id, ''), m.joined_via
-		from memberships m
-		join domains d on d.id = m.domain_id
-		where m.domain_id = $1`, domainID)
+	return p.memberships(ctx, "m.domain_id = $1", domainID)
+}
+
+const membershipQuery = `
+	select m.account_id, m.domain_id, d.name, m.role, coalesce(m.external_id, ''), m.joined_via
+	from memberships m
+	join domains d on d.id = m.domain_id
+	where `
+
+// memberships takes a filter written in this file only, never user input, so it is safe to splice.
+func (p *Postgres) memberships(ctx context.Context, filter, value string) ([]Membership, error) {
+	rows, err := p.pool.Query(ctx, membershipQuery+filter, value)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
-	var out []Membership
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Membership, error) {
 		var m Membership
-		if err := rows.Scan(&m.AccountID, &m.DomainID, &m.DomainName, &m.Role, &m.ExternalID, &m.JoinedVia); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+		err := row.Scan(&m.AccountID, &m.DomainID, &m.DomainName, &m.Role, &m.ExternalID, &m.JoinedVia)
+		return m, err
+	})
 }
 
 var _ Store = (*Postgres)(nil)
