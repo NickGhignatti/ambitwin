@@ -29,10 +29,9 @@ fn env_or(key: &str, fallback: &str) -> String {
 async fn main() -> anyhow::Result<()> {
     env_logger::init();
 
-    // `telemetry --health` is the container healthcheck: the image carries no shell and
-    // no probe binary, so the service probes itself. Runs before any connection is
-    // opened - a probe must not need the database to answer.
-    if let Some(code) = probe_exit_code(&env_or("PORT", "3000")).await {
+    let port = env_or("PORT", "3000");
+    // healthcheck mode runs first: a probe must not need the database to answer
+    if let Some(code) = probe_exit_code(&port).await {
         std::process::exit(code);
     }
 
@@ -45,7 +44,6 @@ async fn main() -> anyhow::Result<()> {
     let redis_url = env_or("REDIS_URL", "redis://redis:6379");
     let brokers = env_or("KAFKA_BROKERS", "kafka:9092");
     let twin_url = env_or("DIGITAL_TWIN_URL", "http://digital-twin:3000");
-    let port = env_or("PORT", "3000");
 
     let pool = PgPoolOptions::new()
         .max_connections(10)
