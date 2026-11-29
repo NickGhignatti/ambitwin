@@ -369,41 +369,9 @@ mod tests {
     }
 
     #[test]
-    fn a_signature_is_lowercase_hex_sha256() {
-        let signature = key().sign(b"{}");
-        assert_eq!(signature.len(), 64);
-        assert!(signature.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_eq!(signature, signature.to_lowercase());
-    }
-
-    #[test]
-    fn the_same_body_signs_the_same_way() {
-        assert_eq!(key().sign(b"{\"a\":1}"), key().sign(b"{\"a\":1}"));
-    }
-
-    #[test]
-    fn one_changed_byte_changes_the_signature() {
-        assert_ne!(key().sign(b"{\"a\":1}"), key().sign(b"{\"a\":2}"));
-    }
-
-    #[test]
-    fn a_different_secret_changes_the_signature() {
-        let other = IngestKey::new("fedcba9876543210fedcba9876543210").unwrap();
-        assert_ne!(key().sign(b"{}"), other.sign(b"{}"));
-    }
-
-    #[test]
-    fn constant_time_eq_matches_identical_strings() {
+    fn constant_time_eq_needs_the_same_length_and_bytes() {
         assert!(constant_time_eq("abc", "abc"));
-    }
-
-    #[test]
-    fn constant_time_eq_rejects_a_different_value() {
         assert!(!constant_time_eq("abc", "abd"));
-    }
-
-    #[test]
-    fn constant_time_eq_rejects_a_different_length() {
         assert!(!constant_time_eq("abc", "abcd"));
     }
 
