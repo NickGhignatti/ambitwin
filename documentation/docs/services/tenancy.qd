@@ -219,7 +219,8 @@ type Store interface {
 	SubdomainsOf(ctx context.Context, parentID string) ([]Domain, error)
 	PublicDomains(ctx context.Context) ([]Domain, error)
 	CreateInviteCode(ctx context.Context, ic InviteCode) (InviteCode, error)
-	RedeemInviteCode(ctx context.Context, code, accountID string) (InviteCode, error)
+	InviteCode(ctx context.Context, code string) (InviteCode, error)
+	RedeemInviteCode(ctx context.Context, code string, member Membership) error
 	UpsertMembership(ctx context.Context, m Membership) error
 	DeleteMembership(ctx context.Context, accountID, domainID string) error
 	MembershipsFor(ctx context.Context, accountID string) ([]Membership, error)
@@ -227,7 +228,7 @@ type Store interface {
 }
 ```
 
-Eleven things the service may ask of the storage. Each one is a single question or a single change. No rule lives here: "may this person do that?" is decided one layer up.
+Twelve things the service may ask of the storage. Each one is a single question or a single change. No rule lives here: "may this person do that?" is decided one layer up.
 
 ### Three errors, three meanings
 
@@ -355,32 +356,57 @@ The browse page. `left join` keeps a domain even with no members (its count is 0
 ### Redeeming a code in one statement
 
 ```go
-func (p *Postgres) RedeemInviteCode(ctx context.Context, code, accountID string) (InviteCode, error) {
-	var ic InviteCode
+func (p *Postgres) InviteCode(ctx context.Context, code string) (InviteCode, error) {
+	invite := InviteCode{Code: code}
 	err := p.pool.QueryRow(ctx, `
+		select c.id, c.domain_id, d.name, c.role, c.created_by, c.expires_at
+		from invite_codes c
+		join domains d on d.id = c.domain_id
+		where c.code = $1 and c.redeemed_by is null and c.expires_at > now()`,
+		code,
+	).Scan(&invite.ID, &invite.DomainID, &invite.DomainName, &invite.Role, &invite.CreatedBy, &invite.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InviteCode{}, ErrInviteCodeInvalid
+	}
+
+	return invite, err
+}
+```
+
+Read a code that still works, without spending it. The service looks at its role before deciding.
+
+```go
+func (p *Postgres) RedeemInviteCode(ctx context.Context, code string, member Membership) error {
+	result, err := p.pool.Exec(ctx, `
 		with redeemed as (
 			update invite_codes
 			set redeemed_by = $2, redeemed_at = now()
 			where code = $1 and redeemed_by is null and expires_at > now()
-			returning id, domain_id, role, created_by, expires_at
+			returning domain_id
 		)
-		select redeemed.id, redeemed.domain_id, d.name, redeemed.role, redeemed.created_by, redeemed.expires_at
-		from redeemed join domains d on d.id = redeemed.domain_id`,
-		code, accountID,
-	).Scan(&ic.ID, &ic.DomainID, &ic.DomainName, &ic.Role, &ic.CreatedBy, &ic.ExpiresAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return InviteCode{}, ErrInviteCodeInvalid
+		insert into memberships (account_id, domain_id, role, joined_via)
+		select $2::uuid, domain_id, $3, $4 from redeemed
+		on conflict (account_id, domain_id) do update set role = excluded.role`,
+		code, member.AccountID, member.Role, member.JoinedVia,
+	)
+	if err != nil {
+		return err
 	}
-	ic.Code, ic.RedeemedBy = code, accountID
-	return ic, err
+
+	if result.RowsAffected() == 0 {
+		return ErrInviteCodeInvalid
+	}
+
+	return nil
 }
 ```
 
 This is the trickiest query in the service, so slowly:
 
-1. The `update` is the **gate**. Its `where` says: this code, not used yet, not expired. If all three hold, the row is marked used and the update returns the row. If not, it changes nothing and returns nothing.
+1. The `update` is the **gate**. Its `where` says: this code, not used yet, not expired. If all three hold, the row is marked used and the update hands its domain on. If not, it changes nothing and hands on nothing.
 2. PostgreSQL locks a row while updating it. If two people redeem the same code at the same instant, one update waits for the other, then sees `redeemed_by` already set, matches no row, and returns nothing. **Exactly one wins.**
-3. The outer `select` joins the winner to `domains` to read the domain's name.
+3. The `insert` adds the member, or, if the person is already a member, changes **only** the role. Their external id and how they joined stay as they were.
+4. Spending and joining are **one statement**, so they happen together or not at all. A failed membership write leaves the code unspent.
 4. "No row" can mean unknown code, used code or expired code. All three look the same from here, and the answer is the same: `ErrInviteCodeInvalid`. That also means a guesser learns nothing about which codes exist.
 
 ---
@@ -749,25 +775,46 @@ func generateInviteCode() (string, error) {
 
 ```go
 func (s *Service) RedeemInviteCode(ctx context.Context, code, accountID string) error {
-	ic, err := s.store.RedeemInviteCode(ctx, code, accountID)
+	invite, err := s.store.InviteCode(ctx, code)
 	if err != nil {
 		return err
 	}
-	if err := checkGrantable(ic.Role, inviteCeiling); err != nil {
+
+	if err := checkGrantable(invite.Role, inviteCeiling); err != nil {
 		return err
 	}
-	return s.store.UpsertMembership(ctx, store.Membership{
-		AccountID: accountID, DomainID: ic.DomainID, DomainName: ic.DomainName,
-		Role: ic.Role, JoinedVia: "invite",
+
+	members, err := s.store.MembersOf(ctx, invite.DomainID)
+	if err != nil {
+		return err
+	}
+
+	return s.store.RedeemInviteCode(ctx, code, store.Membership{
+		AccountID:  accountID,
+		DomainID:   invite.DomainID,
+		DomainName: invite.DomainName,
+		Role:       higherRole(roleOf(members, accountID), invite.Role),
+		JoinedVia:  "invite",
 	})
+}
+
+func higherRole(currentRole, offeredRole string) string {
+	if outranks(currentRole, offeredRole) {
+		return currentRole
+	}
+
+	return offeredRole
 }
 ```
 
-1. Spend the code (the one SQL statement above).
-2. Check the stored role against the ceiling again. This guards against an old code created before the ceiling existed, or a row written some other way.
-3. Add the member.
+1. Read the code without spending it.
+2. Check its role against the ceiling again. This guards against an old code created before the ceiling existed, or a row written some other way.
+3. Pick the role: the code's, unless the person already holds a higher one in this domain. An invite gives access, it never takes it away.
+4. Spend the code and write the role, in one statement.
 
-Step 2 can fail **after** step 1 succeeded. The code is then spent and no membership is made. See *Gaps*.
+Every check runs before step 4, so a refused code stays usable by the person it was meant for.
+
+**Example.** Ada is the only `business_admin` of `northfield` and redeems a `standard_customer` code. Before: she became `standard_customer`, and `northfield` had no manager left. Now: she stays `business_admin`, and the code is spent.
 
 .mermaid
     sequenceDiagram
@@ -778,10 +825,11 @@ Step 2 can fail **after** step 1 succeeded. The code is then spent and no member
         participant DB as PostgreSQL
         B->>H: POST /invite-codes/3f9a…/redeem
         H->>S: RedeemInviteCode(code, claims.sub)
-        S->>DB: one statement: update invite_codes … returning, joined to domains
-        DB-->>S: row, or none
+        S->>DB: InviteCode(code)
+        DB-->>S: code row, or none
         S->>S: checkGrantable(code role, business_admin)
-        S->>DB: UpsertMembership(role, invite)
+        S->>DB: MembersOf(domain)
+        S->>DB: one statement: spend the code and write the role
         H-->>B: 204
 
 **Example.** A manager makes a code on 2026-11-02 10:00 for `business_staff`. It expires 2026-11-09 10:00. Carla redeems it on the 5th: she is a member. Dan tries the same code a minute later: `400`.
@@ -1128,7 +1176,7 @@ just test tenancy-integration   # store against a real PostgreSQL, testcontainer
 | `api/handler_test.go` | Every route: status codes, claims required, `CanManageDomain` gates, UUID checks |
 | `api/grants_test.go`, `api/outrank_test.go` | The same rules seen through HTTP |
 | `api/wire_test.go`, `api/wire_routes_test.go` | Bodies match `schemas/fixtures/tenancy-domains.json` |
-| `store/postgres_test.go` | Behind `-tags=integration`. Real SQL: duplicate name, cascades on parent and domain delete, exactly one winner when two redeem at once, a domain and its manager written together or not at all, live member counts, idempotent upsert |
+| `store/postgres_test.go` | Behind `-tags=integration`. Real SQL: duplicate name, cascades on parent and domain delete, exactly one winner when two redeem at once, a failed membership leaves the code unspent, a domain and its manager written together or not at all, live member counts, idempotent upsert |
 
 The service tests use `storefake`, so the rules run with no database. The integration tests cover what a fake cannot prove: that the real SQL (cascades, the redeem race, the unique rule) behaves.
 
@@ -1138,7 +1186,6 @@ The service tests use `storefake`, so the rules run with no database. The integr
 
 - **Deleted accounts keep their memberships.** Keycloak owns accounts and nothing tells `tenancy` when one is deleted. A comment in `0001_init.up.sql` names an `account.deleted` consumer in `internal/events`. That package does not exist.
 - **A domain from `provisioner` has no manager.** Nobody can invite or make invite codes until someone joins with `business_admin` or higher.
-- **A code can be spent for nothing.** `RedeemInviteCode` marks the code used first and checks the ceiling after. A refused role leaves the code spent and no membership.
 - **`GET /domains/{domain}/subdomains` checks no membership.** Any signed-in person can list any domain's children.
 - **The HMAC signature on `GET /internal/memberships` does not cover `accountId`.** The body is empty, so the signature is the same for every account.
 - **Removing or leaving as a non-member answers `204`.** `DeleteMembership` deletes zero rows without complaint.

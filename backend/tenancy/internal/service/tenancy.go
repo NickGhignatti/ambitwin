@@ -170,18 +170,38 @@ func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput
 	})
 }
 
+// RedeemInviteCode gives accountID the code's role. Every check runs before the code is
+// spent, so a refused code stays usable; a member who already ranks higher keeps their role.
 func (s *Service) RedeemInviteCode(ctx context.Context, code, accountID string) error {
-	ic, err := s.store.RedeemInviteCode(ctx, code, accountID)
+	invite, err := s.store.InviteCode(ctx, code)
 	if err != nil {
 		return err
 	}
-	if err := checkGrantable(ic.Role, inviteCeiling); err != nil {
+
+	if err := checkGrantable(invite.Role, inviteCeiling); err != nil {
 		return err
 	}
-	return s.store.UpsertMembership(ctx, store.Membership{
-		AccountID: accountID, DomainID: ic.DomainID, DomainName: ic.DomainName,
-		Role: ic.Role, JoinedVia: "invite",
+
+	members, err := s.store.MembersOf(ctx, invite.DomainID)
+	if err != nil {
+		return err
+	}
+
+	return s.store.RedeemInviteCode(ctx, code, store.Membership{
+		AccountID:  accountID,
+		DomainID:   invite.DomainID,
+		DomainName: invite.DomainName,
+		Role:       higherRole(roleOf(members, accountID), invite.Role),
+		JoinedVia:  "invite",
 	})
+}
+
+func higherRole(currentRole, offeredRole string) string {
+	if outranks(currentRole, offeredRole) {
+		return currentRole
+	}
+
+	return offeredRole
 }
 
 func checkGrantable(role, ceiling string) error {

@@ -206,6 +206,49 @@ func TestRedeemInviteCode_GrantsTheStatedRole(t *testing.T) {
 	}
 }
 
+// an invite grants access and never takes it: a member keeps a higher role they already hold
+func TestRedeemInviteCode_NeverLowersARole(t *testing.T) {
+	cases := []struct{ codeRole, want string }{
+		{"standard_customer", "business_admin"},
+		{"business_admin", "business_admin"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.codeRole, func(t *testing.T) {
+			svc, _ := newSvc()
+			ctx := context.Background()
+			_, _ = svc.CreateOwnDomain(ctx, service.CreateOwnDomainInput{AccountID: "admin-1", Name: "acme", DisplayName: "Acme"})
+			ic, _ := svc.CreateInviteCode(ctx, service.CreateInviteCodeInput{DomainName: "acme", Role: tc.codeRole, CreatedBy: "admin-1"})
+
+			if err := svc.RedeemInviteCode(ctx, ic.Code, "admin-1"); err != nil {
+				t.Fatalf("redeem: %v", err)
+			}
+
+			memberships, _ := svc.MembershipsFor(ctx, "admin-1")
+			if len(memberships) != 1 || memberships[0].Role != tc.want {
+				t.Fatalf("got %+v, want only %s", memberships, tc.want)
+			}
+		})
+	}
+}
+
+func TestRedeemInviteCode_RaisesALowerRole(t *testing.T) {
+	svc, _ := newSvc()
+	ctx := context.Background()
+	_, _ = svc.CreateOwnDomain(ctx, service.CreateOwnDomainInput{AccountID: "admin-1", Name: "acme", DisplayName: "Acme"})
+	staffCode, _ := svc.CreateInviteCode(ctx, service.CreateInviteCodeInput{DomainName: "acme", Role: "business_staff", CreatedBy: "admin-1"})
+	customerCode, _ := svc.CreateInviteCode(ctx, service.CreateInviteCodeInput{DomainName: "acme", Role: "standard_customer", CreatedBy: "admin-1"})
+	_ = svc.RedeemInviteCode(ctx, customerCode.Code, "u1")
+
+	if err := svc.RedeemInviteCode(ctx, staffCode.Code, "u1"); err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+
+	memberships, _ := svc.MembershipsFor(ctx, "u1")
+	if len(memberships) != 1 || memberships[0].Role != "business_staff" {
+		t.Fatalf("got %+v, want only business_staff", memberships)
+	}
+}
+
 func TestRedeemInviteCode_CannotBeRedeemedTwice(t *testing.T) {
 	svc, _ := newSvc()
 	ctx := context.Background()
@@ -567,7 +610,7 @@ func TestServiceMethods_PropagateStoreFailuresDistinctlyFromNotFound(t *testing.
 		{"Leave", "DomainByName", func(s *service.Service) error {
 			return s.Leave(context.Background(), "a", "acme")
 		}},
-		{"RedeemInviteCode", "RedeemInviteCode", func(s *service.Service) error {
+		{"RedeemInviteCode", "InviteCode", func(s *service.Service) error {
 			return s.RedeemInviteCode(context.Background(), "some-code", "a")
 		}},
 		{"MembershipsFor", "MembershipsFor", func(s *service.Service) error {

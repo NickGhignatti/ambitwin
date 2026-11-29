@@ -102,7 +102,7 @@ func TestPostgres_RedeemInviteCode_ExactlyOneWinnerUnderRealConcurrency(t *testi
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := st.RedeemInviteCode(ctx, ic.Code, uuidFor(i))
+			err := st.RedeemInviteCode(ctx, ic.Code, store.Membership{AccountID: uuidFor(i), Role: "business_staff", JoinedVia: "invite"})
 			successes[i] = err == nil
 		}(i)
 	}
@@ -116,6 +116,31 @@ func TestPostgres_RedeemInviteCode_ExactlyOneWinnerUnderRealConcurrency(t *testi
 	}
 	if won != 1 {
 		t.Fatalf("got %d successful redemptions out of %d concurrent attempts, want exactly 1", won, attempts)
+	}
+}
+
+// a refused membership row must not spend the code: its holder could never use it again
+func TestPostgres_RedeemInviteCode_LeavesTheCodeUnspentWhenTheMembershipFails(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	d, err := st.CreateDomain(ctx, store.Domain{Name: "acme", DisplayName: "Acme", JoinPolicy: "invite-only"})
+	if err != nil {
+		t.Fatalf("create domain: %v", err)
+	}
+	ic, err := st.CreateInviteCode(ctx, store.InviteCode{
+		DomainID: d.ID, Code: "kept-code", Role: "business_staff", CreatedBy: uuidFor(0), ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("create invite code: %v", err)
+	}
+	refusedMember := store.Membership{AccountID: uuidFor(1), Role: "business_staff", JoinedVia: "not-a-way-to-join"}
+
+	if err := st.RedeemInviteCode(ctx, ic.Code, refusedMember); err == nil {
+		t.Fatal("want an error from the joined_via check")
+	}
+
+	if _, err := st.InviteCode(ctx, ic.Code); err != nil {
+		t.Fatalf("got %v, want the code still unspent", err)
 	}
 }
 

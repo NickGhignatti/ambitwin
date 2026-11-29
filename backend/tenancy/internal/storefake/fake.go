@@ -115,16 +115,14 @@ func (f *Fake) CreateInviteCode(_ context.Context, ic store.InviteCode) (store.I
 	return ic, nil
 }
 
-func (f *Fake) RedeemInviteCode(_ context.Context, code, accountID string) (store.InviteCode, error) {
-	if err := f.fail("RedeemInviteCode"); err != nil {
+func (f *Fake) InviteCode(_ context.Context, code string) (store.InviteCode, error) {
+	if err := f.fail("InviteCode"); err != nil {
 		return store.InviteCode{}, err
 	}
 	ic, ok := f.inviteCodes[code]
 	if !ok || ic.RedeemedBy != "" || time.Now().After(ic.ExpiresAt) {
 		return store.InviteCode{}, store.ErrInviteCodeInvalid
 	}
-	ic.RedeemedBy = accountID
-	f.inviteCodes[code] = ic
 
 	for _, d := range f.domains {
 		if d.ID == ic.DomainID {
@@ -133,6 +131,27 @@ func (f *Fake) RedeemInviteCode(_ context.Context, code, accountID string) (stor
 		}
 	}
 	return ic, nil
+}
+
+func (f *Fake) RedeemInviteCode(ctx context.Context, code string, member store.Membership) error {
+	if err := f.fail("RedeemInviteCode"); err != nil {
+		return err
+	}
+	ic, err := f.InviteCode(ctx, code)
+	if err != nil {
+		return err
+	}
+
+	ic.RedeemedBy = member.AccountID
+	f.inviteCodes[code] = ic
+
+	membershipKey := key(member.AccountID, ic.DomainID)
+	if existing, ok := f.memberships[membershipKey]; ok {
+		existing.Role = member.Role
+		member = existing
+	}
+	f.memberships[membershipKey] = member
+	return nil
 }
 
 func (f *Fake) ExpireInviteCodeForTests(code string) {

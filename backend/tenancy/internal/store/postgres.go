@@ -169,24 +169,45 @@ func (p *Postgres) CreateInviteCode(ctx context.Context, ic InviteCode) (InviteC
 	return ic, err
 }
 
-func (p *Postgres) RedeemInviteCode(ctx context.Context, code, accountID string) (InviteCode, error) {
-	var ic InviteCode
+func (p *Postgres) InviteCode(ctx context.Context, code string) (InviteCode, error) {
+	invite := InviteCode{Code: code}
 	err := p.pool.QueryRow(ctx, `
+		select c.id, c.domain_id, d.name, c.role, c.created_by, c.expires_at
+		from invite_codes c
+		join domains d on d.id = c.domain_id
+		where c.code = $1 and c.redeemed_by is null and c.expires_at > now()`,
+		code,
+	).Scan(&invite.ID, &invite.DomainID, &invite.DomainName, &invite.Role, &invite.CreatedBy, &invite.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InviteCode{}, ErrInviteCodeInvalid
+	}
+
+	return invite, err
+}
+
+func (p *Postgres) RedeemInviteCode(ctx context.Context, code string, member Membership) error {
+	// the update is the gate: a concurrent redeemer waits on the row lock, then matches nothing
+	result, err := p.pool.Exec(ctx, `
 		with redeemed as (
 			update invite_codes
 			set redeemed_by = $2, redeemed_at = now()
 			where code = $1 and redeemed_by is null and expires_at > now()
-			returning id, domain_id, role, created_by, expires_at
+			returning domain_id
 		)
-		select redeemed.id, redeemed.domain_id, d.name, redeemed.role, redeemed.created_by, redeemed.expires_at
-		from redeemed join domains d on d.id = redeemed.domain_id`,
-		code, accountID,
-	).Scan(&ic.ID, &ic.DomainID, &ic.DomainName, &ic.Role, &ic.CreatedBy, &ic.ExpiresAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return InviteCode{}, ErrInviteCodeInvalid
+		insert into memberships (account_id, domain_id, role, joined_via)
+		select $2::uuid, domain_id, $3, $4 from redeemed
+		on conflict (account_id, domain_id) do update set role = excluded.role`,
+		code, member.AccountID, member.Role, member.JoinedVia,
+	)
+	if err != nil {
+		return err
 	}
-	ic.Code, ic.RedeemedBy = code, accountID
-	return ic, err
+
+	if result.RowsAffected() == 0 {
+		return ErrInviteCodeInvalid
+	}
+
+	return nil
 }
 
 func (p *Postgres) UpsertMembership(ctx context.Context, m Membership) error {
