@@ -33,12 +33,6 @@ func New() *Fake {
 func key(accountID, domainID string) string { return accountID + "|" + domainID }
 
 func (f *Fake) DomainByName(_ context.Context, name string) (store.Domain, error) {
-	// Also addressable per name ("DomainByName:eng"): CreateSubdomain looks the
-	// parent up and then the new name, and only the second lookup failing is what
-	// distinguishes its store-error branch from its not-found branch.
-	if err := f.fail("DomainByName:" + name); err != nil {
-		return store.Domain{}, err
-	}
 	if err := f.fail("DomainByName"); err != nil {
 		return store.Domain{}, err
 	}

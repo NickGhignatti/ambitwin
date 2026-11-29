@@ -27,10 +27,7 @@ func newTestServer(t *testing.T) (http.Handler, *storefake.Fake) {
 	svc := service.New(fake)
 
 	r := chi.NewRouter()
-	api.Mount(r, svc, api.Config{
-		InternalSecret: []byte(internalSecret),
-		TenancyEnabled: true,
-	})
+	api.Mount(r, svc, []byte(internalSecret))
 	return r, fake
 }
 
@@ -736,24 +733,6 @@ func TestLeaveDomain_LastAdminIs409(t *testing.T) {
 
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("got %d, want 409: %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TenancyEnabled is the kill switch for the whole feature: with it off nothing is
-// mounted at all, so a deployment that has not enabled tenancy cannot be reached
-// through routes that would otherwise answer.
-func TestMount_MountsNothingWhenTenancyIsDisabled(t *testing.T) {
-	r := chi.NewRouter()
-	api.Mount(r, service.New(storefake.New()), api.Config{
-		InternalSecret: []byte(internalSecret),
-		TenancyEnabled: false,
-	})
-
-	for _, path := range []string{"/domains", "/me/memberships", "/internal/memberships"} {
-		rec := do(r, userRequest(t, http.MethodGet, path, admin, nil, nil))
-		if rec.Code != http.StatusNotFound {
-			t.Fatalf("%s: got %d, want 404 with tenancy disabled", path, rec.Code)
-		}
 	}
 }
 

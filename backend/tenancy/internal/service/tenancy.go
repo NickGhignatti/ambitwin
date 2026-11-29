@@ -52,12 +52,8 @@ func (s *Service) CreateDomain(ctx context.Context, in CreateDomainInput) (store
 		return store.Domain{}, err
 	}
 
-	policy := in.JoinPolicy
-	if policy == "" {
-		policy = "invite-only"
-	}
 	d, err := s.store.CreateDomain(ctx, store.Domain{
-		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: policy,
+		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: joinPolicyOrDefault(in.JoinPolicy, false),
 	})
 	// The existence check above and this insert are separate statements, so a
 	// concurrent creator can win in between and the unique constraint fires here
@@ -81,22 +77,11 @@ type CreateOwnDomainInput struct {
 }
 
 func (s *Service) CreateOwnDomain(ctx context.Context, in CreateOwnDomainInput) (store.Domain, error) {
-	if _, err := s.store.DomainByName(ctx, in.Name); err == nil {
-		return store.Domain{}, ErrDomainNameTaken
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, err
-	}
-
-	policy := in.JoinPolicy
-	if policy == "" {
-		if in.IsPublic {
-			policy = "open-via-idp"
-		} else {
-			policy = "invite-only"
-		}
-	}
 	d, err := s.store.CreateDomain(ctx, store.Domain{
-		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: policy, IsPublic: in.IsPublic,
+		Name:        in.Name,
+		DisplayName: in.DisplayName,
+		JoinPolicy:  joinPolicyOrDefault(in.JoinPolicy, in.IsPublic),
+		IsPublic:    in.IsPublic,
 	})
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
@@ -121,30 +106,17 @@ type CreateSubdomainInput struct {
 }
 
 func (s *Service) CreateSubdomain(ctx context.Context, in CreateSubdomainInput) (store.Domain, error) {
-	parent, err := s.store.DomainByName(ctx, in.ParentDomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, ErrDomainNotFound
-	}
+	parent, err := s.domainNamed(ctx, in.ParentDomainName)
 	if err != nil {
 		return store.Domain{}, err
 	}
 
-	if _, err := s.store.DomainByName(ctx, in.Name); err == nil {
-		return store.Domain{}, ErrDomainNameTaken
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, err
-	}
-
-	policy := in.JoinPolicy
-	if policy == "" {
-		if in.IsPublic {
-			policy = "open-via-idp"
-		} else {
-			policy = "invite-only"
-		}
-	}
 	d, err := s.store.CreateDomain(ctx, store.Domain{
-		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: policy, ParentID: parent.ID, IsPublic: in.IsPublic,
+		Name:        in.Name,
+		DisplayName: in.DisplayName,
+		JoinPolicy:  joinPolicyOrDefault(in.JoinPolicy, in.IsPublic),
+		ParentID:    parent.ID,
+		IsPublic:    in.IsPublic,
 	})
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
@@ -152,11 +124,20 @@ func (s *Service) CreateSubdomain(ctx context.Context, in CreateSubdomainInput) 
 	return d, err
 }
 
-func (s *Service) ListSubdomains(ctx context.Context, parentDomainName string) ([]store.Domain, error) {
-	parent, err := s.store.DomainByName(ctx, parentDomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, ErrDomainNotFound
+// a public domain nobody can join would list a dead end, so public opens by default
+func joinPolicyOrDefault(policy string, isPublic bool) string {
+	switch {
+	case policy != "":
+		return policy
+	case isPublic:
+		return "open-via-idp"
+	default:
+		return "invite-only"
 	}
+}
+
+func (s *Service) ListSubdomains(ctx context.Context, parentDomainName string) ([]store.Domain, error) {
+	parent, err := s.domainNamed(ctx, parentDomainName)
 	if err != nil {
 		return nil, err
 	}
@@ -178,10 +159,7 @@ func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput
 	if err := checkGrantable(in.Role, inviteCeiling); err != nil {
 		return store.InviteCode{}, err
 	}
-	d, err := s.store.DomainByName(ctx, in.DomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.InviteCode{}, ErrDomainNotFound
-	}
+	d, err := s.domainNamed(ctx, in.DomainName)
 	if err != nil {
 		return store.InviteCode{}, err
 	}
@@ -242,10 +220,7 @@ type JoinInput struct {
 }
 
 func (s *Service) Join(ctx context.Context, in JoinInput) error {
-	d, err := s.store.DomainByName(ctx, in.DomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrDomainNotFound
-	}
+	d, err := s.domainNamed(ctx, in.DomainName)
 	if err != nil {
 		return err
 	}
@@ -281,14 +256,7 @@ func (s *Service) Invite(ctx context.Context, in InviteInput) error {
 	if err := checkGrantable(in.Role, inviteCeiling); err != nil {
 		return err
 	}
-	d, err := s.store.DomainByName(ctx, in.DomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrDomainNotFound
-	}
-	if err != nil {
-		return err
-	}
-	members, err := s.store.MembersOf(ctx, d.ID)
+	d, members, err := s.domainMembers(ctx, in.DomainName)
 	if err != nil {
 		return err
 	}
@@ -325,11 +293,17 @@ func (s *Service) Remove(ctx context.Context, actorRole, accountID, domainName s
 	return s.drop(ctx, d, members, accountID)
 }
 
-func (s *Service) domainMembers(ctx context.Context, domainName string) (store.Domain, []store.Membership, error) {
-	d, err := s.store.DomainByName(ctx, domainName)
+// domainNamed turns a missing domain into ErrDomainNotFound, so callers answer 404, not 500.
+func (s *Service) domainNamed(ctx context.Context, name string) (store.Domain, error) {
+	domain, err := s.store.DomainByName(ctx, name)
 	if errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, nil, ErrDomainNotFound
+		return store.Domain{}, ErrDomainNotFound
 	}
+	return domain, err
+}
+
+func (s *Service) domainMembers(ctx context.Context, domainName string) (store.Domain, []store.Membership, error) {
+	d, err := s.domainNamed(ctx, domainName)
 	if err != nil {
 		return store.Domain{}, nil, err
 	}

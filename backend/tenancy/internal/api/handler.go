@@ -72,20 +72,11 @@ func roleIn(memberships []authcontracts.Membership, domain string) string {
 	return best
 }
 
-type Config struct {
-	InternalSecret []byte
-	TenancyEnabled bool
-}
-
-func Mount(r chi.Router, svc *service.Service, cfg Config) {
+func Mount(r chi.Router, svc *service.Service, internalSecret []byte) {
 	h := &handler{svc: svc}
 
-	if !cfg.TenancyEnabled {
-		return
-	}
-
 	r.Group(func(r chi.Router) {
-		r.Use(authcontracts.RequireSignature(cfg.InternalSecret))
+		r.Use(authcontracts.RequireSignature(internalSecret))
 		r.Get("/internal/memberships", h.internalMemberships)
 		r.Post("/internal/provision", h.internalProvision)
 		r.Post("/internal/domains", h.internalCreateDomain)

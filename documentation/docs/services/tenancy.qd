@@ -57,7 +57,7 @@ Picture an office building with a front desk and a membership book.
 | Path | What it does |
 |---|---|
 | `cmd/tenancy/main.go` | Config, migrations, database pool, routes, clean shutdown |
-| `internal/config/config.go` | Reads the environment, including `CV_TENANCY` |
+| `internal/config/config.go` | Reads the environment |
 | `internal/api/handler.go` | `Mount`, every handler, and `writeErr` (service error to HTTP status) |
 | `internal/service/tenancy.go` | The rules: who may join, grant ceilings, outranking, the last manager |
 | `internal/store/store.go` | `Domain`, `Membership`, `InviteCode`, and the `Store` port |
@@ -142,14 +142,13 @@ A code belongs to a domain and carries a role. `redeemed_by` stays empty until s
 
 ---
 
-## `config.go`: four variables
+## `config.go`: three variables
 
 ```go
 type Config struct {
 	Addr           string
 	DatabaseURL    string
 	InternalSecret []byte
-	TenancyEnabled bool
 }
 ```
 
@@ -158,18 +157,10 @@ type Config struct {
 		Addr:           addr,
 		DatabaseURL:    dbURL,
 		InternalSecret: []byte(secret),
-		// Absent (not "false") means enabled: explicit opt-out for tiers that
-		// disable tenancy, not opt-in.
-		TenancyEnabled: os.Getenv("CV_TENANCY") != "disabled",
 	}, nil
 ```
 
-`DATABASE_URL` and `INTERNAL_SIGNING_SECRET` are required, and `ADDR` defaults to `:3000`, exactly as in `registry`. The new one is `CV_TENANCY`:
-
-- Unset, empty, `true`, `banana`: tenancy is **on**.
-- Exactly `disabled`: tenancy is **off**, and the service mounts only `/health`.
-
-The default is "on" so a forgotten variable never silently turns off access control. Only a deliberate opt-out does.
+`DATABASE_URL` and `INTERNAL_SIGNING_SECRET` are required, and `ADDR` defaults to `:3000`, exactly as in `registry`.
 
 ---
 
@@ -407,28 +398,19 @@ All three live in `tenancy.go`, and they differ on purpose.
 **1. By a person: `CreateOwnDomain`.**
 
 ```go
-func (s *Service) CreateOwnDomain(ctx context.Context, in CreateOwnDomainInput) (store.Domain, error) {
-	if _, err := s.store.DomainByName(ctx, in.Name); err == nil {
-		return store.Domain{}, ErrDomainNameTaken
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, err
+func joinPolicyOrDefault(policy string, isPublic bool) string {
+	switch {
+	case policy != "":
+		return policy
+	case isPublic:
+		return "open-via-idp"
+	default:
+		return "invite-only"
 	}
+}
 ```
 
-First, look the name up. If it exists: `ErrDomainNameTaken`. If the lookup fails for another reason (a database error), pass that error up. Only `ErrNotFound` means "free, go on".
-
-```go
-	policy := in.JoinPolicy
-	if policy == "" {
-		if in.IsPublic {
-			policy = "open-via-idp"
-		} else {
-			policy = "invite-only"
-		}
-	}
-```
-
-Pick the join policy when the body gave none:
+All three use `joinPolicyOrDefault` to pick the join policy when the body gave none:
 
 .mermaid
     flowchart TD
@@ -440,8 +422,12 @@ Pick the join policy when the body gave none:
 A public domain defaults to open, a private one to invite-only. The caller may still say otherwise.
 
 ```go
+func (s *Service) CreateOwnDomain(ctx context.Context, in CreateOwnDomainInput) (store.Domain, error) {
 	d, err := s.store.CreateDomain(ctx, store.Domain{
-		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: policy, IsPublic: in.IsPublic,
+		Name:        in.Name,
+		DisplayName: in.DisplayName,
+		JoinPolicy:  joinPolicyOrDefault(in.JoinPolicy, in.IsPublic),
+		IsPublic:    in.IsPublic,
 	})
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
@@ -460,7 +446,7 @@ A public domain defaults to open, a private one to invite-only. The caller may s
 
 Insert the domain. Then make the creator its `business_admin`, with `joined_via = local`. Without that last step, nobody could ever manage the new domain.
 
-Why check the name first, *and* handle `ErrAlreadyExists` after? The check and the insert are two separate statements. Two people can pass the check at once, and the second insert then hits the unique rule. Both paths give the same answer: `409`.
+There is no name lookup before the insert. The unique rule on `name` decides, and `ErrAlreadyExists` becomes `409`. A lookup first could not stop two people taking the same name at once anyway, so it would only cost a query.
 
 The new token does not hold the new membership yet. The browser calls `/gateway/refresh` to get one that does.
 
@@ -480,12 +466,8 @@ func (s *Service) CreateDomain(ctx context.Context, in CreateDomainInput) (store
 If the name exists, return the **existing** domain as success. This is the opposite of `CreateOwnDomain`, and it is on purpose: [Provisioner](provisioner.qd) runs on a timer and may ask twice for the same domain. A repeat must not be an error.
 
 ```go
-	policy := in.JoinPolicy
-	if policy == "" {
-		policy = "invite-only"
-	}
 	d, err := s.store.CreateDomain(ctx, store.Domain{
-		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: policy,
+		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: joinPolicyOrDefault(in.JoinPolicy, false),
 	})
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
@@ -494,29 +476,26 @@ If the name exists, return the **existing** domain as success. This is the oppos
 }
 ```
 
-- An empty policy becomes `invite-only`.
+- An empty policy becomes `invite-only`: these domains are never public.
 - A race on the unique name becomes `409`. The comment in the source explains why that matters: a raw store error would be a `500`, and `provisioner` treats anything but `201` or `409` as a failure. So a race would mark an organization `failed` over a domain that exists.
 - **No membership is created.** An organization built this way has no first manager. See *Gaps*.
 
 **3. As a child: `CreateSubdomain`.**
 
 ```go
-	parent, err := s.store.DomainByName(ctx, in.ParentDomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, ErrDomainNotFound
+	parent, err := s.domainNamed(ctx, in.ParentDomainName)
+	if err != nil {
+		return store.Domain{}, err
 	}
 ```
 
-Look up the parent first: no parent, `404`. Then the same name check and the same policy default as `CreateOwnDomain`, and the insert carries `ParentID: parent.ID`. The creator does not get a membership: they must already be a manager of the parent (the handler checks that).
+Look up the parent first: no parent, `404`. `domainNamed` turns the store's "not found" into `ErrDomainNotFound`; every method that needs an existing domain looks it up this way. Then the same policy default as `CreateOwnDomain`, the insert carries `ParentID: parent.ID`, and a taken name becomes `409` the same way. The creator does not get a membership: they must already be a manager of the parent (the handler checks that).
 
 ### Joining
 
 ```go
 func (s *Service) Join(ctx context.Context, in JoinInput) error {
-	d, err := s.store.DomainByName(ctx, in.DomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrDomainNotFound
-	}
+	d, err := s.domainNamed(ctx, in.DomainName)
 	if err != nil {
 		return err
 	}
@@ -566,14 +545,7 @@ func (s *Service) Invite(ctx context.Context, in InviteInput) error {
 	if err := checkGrantable(in.Role, inviteCeiling); err != nil {
 		return err
 	}
-	d, err := s.store.DomainByName(ctx, in.DomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrDomainNotFound
-	}
-	if err != nil {
-		return err
-	}
-	members, err := s.store.MembersOf(ctx, d.ID)
+	d, members, err := s.domainMembers(ctx, in.DomainName)
 	if err != nil {
 		return err
 	}
@@ -705,7 +677,7 @@ func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput
 	if err := checkGrantable(in.Role, inviteCeiling); err != nil {
 		return store.InviteCode{}, err
 	}
-	d, err := s.store.DomainByName(ctx, in.DomainName)
+	d, err := s.domainNamed(ctx, in.DomainName)
 	// … 404 when the domain is missing
 	ttl := in.TTL
 	if ttl <= 0 {
@@ -803,15 +775,11 @@ Turn the store's rows into the shared `authcontracts.Membership`, the type that 
 Every field and status code of the routes for people: [Tenancy API](../api/index.html?spec=tenancy.yaml) (OpenAPI). The `/internal/*` routes are left out of it.
 
 ```go
-func Mount(r chi.Router, svc *service.Service, cfg Config) {
+func Mount(r chi.Router, svc *service.Service, internalSecret []byte) {
 	h := &handler{svc: svc}
 
-	if !cfg.TenancyEnabled {
-		return
-	}
-
 	r.Group(func(r chi.Router) {
-		r.Use(authcontracts.RequireSignature(cfg.InternalSecret))
+		r.Use(authcontracts.RequireSignature(internalSecret))
 		r.Get("/internal/memberships", h.internalMemberships)
 		r.Post("/internal/provision", h.internalProvision)
 		r.Post("/internal/domains", h.internalCreateDomain)
@@ -1095,22 +1063,6 @@ The most frequent call in the service: `claims-gateway` makes it at every sign-i
 ## Start and stop
 
 `main.go` is the same shape as in [Registry](registry.qd): load config, run migrations (any error but "no change" stops the process), open the pool, build the router, listen, and on `SIGINT` or `SIGTERM` give running requests 10 seconds.
-
-The only difference is this block:
-
-```go
-r := chi.NewRouter()
-r.Get("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-
-if cfg.TenancyEnabled {
-	api.Mount(r, svc, api.Config{
-		InternalSecret: cfg.InternalSecret, TenancyEnabled: true,
-	})
-}
-```
-
-`/health` is always there. The real routes are mounted only when tenancy is on. (`Mount` checks the flag too, so the guard is doubled.)
-
 ---
 
 ## Configuration
@@ -1120,7 +1072,6 @@ if cfg.TenancyEnabled {
 | `DATABASE_URL` | required | PostgreSQL connection string |
 | `INTERNAL_SIGNING_SECRET` | required | HMAC secret, the same in `claims-gateway` and `provisioner` |
 | `ADDR` | `:3000` | Listen address |
-| `CV_TENANCY` | enabled | `disabled` mounts no routes but `/health`. Any other value, or none, mounts them all |
 
 ---
 
@@ -1148,7 +1099,6 @@ The service tests use `storefake`, so the rules run with no database. The integr
 ## Gaps
 
 - **Deleted accounts keep their memberships.** Keycloak owns accounts and nothing tells `tenancy` when one is deleted. A comment in `0001_init.up.sql` names an `account.deleted` consumer in `internal/events`. That package does not exist.
-- **`CV_TENANCY=disabled` breaks sign-in.** `/internal/memberships` disappears, `claims-gateway` gets `404`, and every sign-in answers `503`.
 - **A domain from `provisioner` has no manager.** Nobody can invite or make invite codes until someone joins with `business_admin` or higher.
 - **A code can be spent for nothing.** `RedeemInviteCode` marks the code used first and checks the ceiling after. A refused role leaves the code spent and no membership.
 - **`GET /domains/{domain}/subdomains` checks no membership.** Any signed-in person can list any domain's children.

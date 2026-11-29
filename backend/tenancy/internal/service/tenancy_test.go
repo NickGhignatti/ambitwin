@@ -541,7 +541,7 @@ func TestServiceMethods_PropagateStoreFailuresDistinctlyFromNotFound(t *testing.
 			_, err := s.CreateDomain(context.Background(), service.CreateDomainInput{Name: "unibo", DisplayName: "UniBO"})
 			return err
 		}},
-		{"CreateOwnDomain", "DomainByName", func(s *service.Service) error {
+		{"CreateOwnDomain", "CreateDomain", func(s *service.Service) error {
 			_, err := s.CreateOwnDomain(context.Background(), service.CreateOwnDomainInput{AccountID: "a", Name: "unibo", DisplayName: "UniBO"})
 			return err
 		}},
@@ -718,19 +718,18 @@ func TestLeave_AbortsWhenTheMemberListCannotBeRead(t *testing.T) {
 	}
 }
 
-// The parent resolves but the name-collision check fails. That is a store outage,
-// not a free name — creating anyway would rely on the unique constraint alone.
-func TestCreateSubdomain_StoreFailureOnTheNameCheckIsNotTreatedAsFree(t *testing.T) {
+// Invite also counts managers before writing; reading no list must not demote the last one.
+func TestInvite_AbortsWhenTheMemberListCannotBeRead(t *testing.T) {
 	svc, fake := newSvc()
 	ctx := context.Background()
-	if _, err := svc.CreateDomain(ctx, service.CreateDomainInput{Name: "acme", DisplayName: "Acme"}); err != nil {
-		t.Fatalf("parent: %v", err)
+	if _, err := svc.CreateOwnDomain(ctx, service.CreateOwnDomainInput{AccountID: "admin-1", Name: "acme", DisplayName: "Acme"}); err != nil {
+		t.Fatalf("domain: %v", err)
 	}
 	boom := errors.New("connection refused")
-	fake.FailOn = map[string]error{"DomainByName:eng": boom}
+	fake.FailOn = map[string]error{"MembersOf": boom}
 
-	_, err := svc.CreateSubdomain(ctx, service.CreateSubdomainInput{
-		ParentDomainName: "acme", Name: "eng", DisplayName: "Eng",
+	err := svc.Invite(ctx, service.InviteInput{
+		AccountID: "admin-1", DomainName: "acme", Role: "standard_customer", ActorRole: "business_admin",
 	})
 
 	if !errors.Is(err, boom) {

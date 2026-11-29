@@ -52,8 +52,6 @@ spec:
           env:
             - name: ADDR
               value: ":3000"
-            - name: CV_TENANCY
-              value: "enabled"
           envFrom:
             - secretRef:
                 name: tenancy-secret
