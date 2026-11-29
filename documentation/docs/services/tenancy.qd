@@ -337,19 +337,58 @@ func (p *Postgres) UpsertMembership(ctx context.Context, m Membership) error {
 
 The single write that adds or changes a member. If the pair (person, domain) is new, a row is inserted. If it exists, `do update` replaces the role, the external id and `joined_via`. `excluded` means "the values I just tried to insert". Because of this, "invite an existing member with a new role" and "add a new member" are the same call.
 
+### Reading domains: one column list, one scan
+
 ```go
+const domainColumns = `d.id, d.name, d.display_name, d.join_policy, coalesce(d.parent_id::text, ''), d.is_public`
+
+func domainFields(d *Domain) []any {
+	return []any{&d.ID, &d.Name, &d.DisplayName, &d.JoinPolicy, &d.ParentID, &d.IsPublic}
+}
+
+func scanDomain(row pgx.CollectableRow) (Domain, error) {
+	var d Domain
+	err := row.Scan(domainFields(&d)...)
+	return d, err
+}
+```
+
+`DomainByName`, `SubdomainsOf` and `PublicDomains` all select `domainColumns` and fill `domainFields`. A new column is added in these two places only.
+
+- `coalesce(d.parent_id::text, '')`: a root domain has no parent (`NULL`). The query turns it into `""`, so `ParentID` is a plain string and needs no pointer.
+- `pgx.CollectRows(rows, scanDomain)` runs the loop, closes the rows and returns the first error. No hand-written `for rows.Next()`.
+
+```go
+func (p *Postgres) SubdomainsOf(ctx context.Context, parentID string) ([]Domain, error) {
+	rows, err := p.pool.Query(ctx, `select `+domainColumns+` from domains d where d.parent_id = $1`, parentID)
+	if err != nil {
+		return nil, err
+	}
+
+	return pgx.CollectRows(rows, scanDomain)
+}
+
 func (p *Postgres) PublicDomains(ctx context.Context) ([]Domain, error) {
 	rows, err := p.pool.Query(ctx, `
-		select d.id, d.name, d.display_name, d.join_policy, d.parent_id, d.is_public,
-			count(m.account_id)
+		select `+domainColumns+`, count(m.account_id)
 		from domains d
 		left join memberships m on m.domain_id = d.id
 		where d.is_public
 		group by d.id
 		order by d.name`)
+	if err != nil {
+		return nil, err
+	}
+
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Domain, error) {
+		var d Domain
+		err := row.Scan(append(domainFields(&d), &d.MemberCount)...)
+		return d, err
+	})
+}
 ```
 
-The browse page. `left join` keeps a domain even with no members (its count is 0). `group by d.id` plus `count(…)` turns the member rows into one number per domain. `order by d.name` makes the list stable.
+`PublicDomains` is the browse page. It scans one extra column, the member count. `left join` keeps a domain even with no members (its count is 0). `group by d.id` plus `count(…)` turns the member rows into one number per domain. `order by d.name` makes the list stable.
 
 `MembershipsFor` (all domains of one person) and `MembersOf` (all people of one domain) are the same `select … from memberships m join domains d` with a different `where`.
 

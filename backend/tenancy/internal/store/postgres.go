@@ -26,18 +26,26 @@ func (p *Postgres) Pool() *pgxpool.Pool {
 	return p.pool
 }
 
+// domainColumns reads parent_id as "" for a root domain, so no pointer is needed.
+const domainColumns = `d.id, d.name, d.display_name, d.join_policy, coalesce(d.parent_id::text, ''), d.is_public`
+
+func domainFields(d *Domain) []any {
+	return []any{&d.ID, &d.Name, &d.DisplayName, &d.JoinPolicy, &d.ParentID, &d.IsPublic}
+}
+
+func scanDomain(row pgx.CollectableRow) (Domain, error) {
+	var d Domain
+	err := row.Scan(domainFields(&d)...)
+	return d, err
+}
+
 func (p *Postgres) DomainByName(ctx context.Context, name string) (Domain, error) {
 	var d Domain
-	var parentID *string
-	err := p.pool.QueryRow(ctx,
-		`select id, name, display_name, join_policy, parent_id, is_public from domains where name = $1`, name,
-	).Scan(&d.ID, &d.Name, &d.DisplayName, &d.JoinPolicy, &parentID, &d.IsPublic)
+	err := p.pool.QueryRow(ctx, `select `+domainColumns+` from domains d where d.name = $1`, name).Scan(domainFields(&d)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Domain{}, ErrNotFound
 	}
-	if parentID != nil {
-		d.ParentID = *parentID
-	}
+
 	return d, err
 }
 
@@ -98,32 +106,17 @@ func domainInsertError(err error) error {
 }
 
 func (p *Postgres) SubdomainsOf(ctx context.Context, parentID string) ([]Domain, error) {
-	rows, err := p.pool.Query(ctx,
-		`select id, name, display_name, join_policy, parent_id, is_public from domains where parent_id = $1`, parentID)
+	rows, err := p.pool.Query(ctx, `select `+domainColumns+` from domains d where d.parent_id = $1`, parentID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
-	var out []Domain
-	for rows.Next() {
-		var d Domain
-		var pid *string
-		if err := rows.Scan(&d.ID, &d.Name, &d.DisplayName, &d.JoinPolicy, &pid, &d.IsPublic); err != nil {
-			return nil, err
-		}
-		if pid != nil {
-			d.ParentID = *pid
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, scanDomain)
 }
 
 func (p *Postgres) PublicDomains(ctx context.Context) ([]Domain, error) {
 	rows, err := p.pool.Query(ctx, `
-		select d.id, d.name, d.display_name, d.join_policy, d.parent_id, d.is_public,
-			count(m.account_id)
+		select `+domainColumns+`, count(m.account_id)
 		from domains d
 		left join memberships m on m.domain_id = d.id
 		where d.is_public
@@ -132,21 +125,12 @@ func (p *Postgres) PublicDomains(ctx context.Context) ([]Domain, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
-	var out []Domain
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Domain, error) {
 		var d Domain
-		var pid *string
-		if err := rows.Scan(&d.ID, &d.Name, &d.DisplayName, &d.JoinPolicy, &pid, &d.IsPublic, &d.MemberCount); err != nil {
-			return nil, err
-		}
-		if pid != nil {
-			d.ParentID = *pid
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
+		err := row.Scan(append(domainFields(&d), &d.MemberCount)...)
+		return d, err
+	})
 }
 
 func isUniqueViolation(err error) bool {
