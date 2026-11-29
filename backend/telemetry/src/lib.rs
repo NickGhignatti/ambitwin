@@ -8,7 +8,7 @@ use adapters::driving::http_api::controllers as c;
 use adapters::ingest_auth;
 use adapters::metrics;
 use axum::Router;
-use axum::routing::{get, patch, post, put};
+use axum::routing::{get, patch, post};
 use state::AppState;
 use std::sync::Arc;
 
@@ -40,11 +40,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     let protected = Router::new()
         .route(
             "/thresholds/buildings/{buildingId}",
-            get(c::building_limits),
-        )
-        .route(
-            "/thresholds/buildings/{buildingId}",
-            put(c::register_building),
+            get(c::building_limits).put(c::register_building),
         )
         .route(
             "/thresholds/{sensorType}/buildings/{buildingId}",

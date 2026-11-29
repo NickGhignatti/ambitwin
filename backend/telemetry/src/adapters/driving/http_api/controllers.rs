@@ -233,6 +233,14 @@ pub async fn observations(State(state): State<Arc<AppState>>, body: Bytes) -> Re
     }
 }
 
+/// Awaits one store query and records how long it took under `query`.
+async fn timed<T>(query: &str, call: impl std::future::Future<Output = T>) -> T {
+    let started = Instant::now();
+    let answer = call.await;
+    metrics::record_query(query, started.elapsed());
+    answer
+}
+
 pub async fn latest(
     State(state): State<Arc<AppState>>,
     Path(sensor_type): Path<String>,
@@ -243,13 +251,13 @@ pub async fn latest(
     let room_id = query
         .room_id
         .ok_or_else(|| DomainError::Validation("roomId: must be a non-empty string.".to_owned()))?;
-    let started = Instant::now();
-    let reading = state
-        .readings
-        .latest(&sensor_type, &query.building, &room_id)
-        .await;
-    metrics::record_query("latest", started.elapsed());
-    let reading = reading?;
+    let reading = timed(
+        "latest",
+        state
+            .readings
+            .latest(&sensor_type, &query.building, &room_id),
+    )
+    .await?;
     Ok(Json(json!({ "data": reading_json(&reading) })))
 }
 
@@ -260,13 +268,13 @@ pub async fn entire_building(
     claims: GatewayClaims,
 ) -> Result<Json<Value>, DomainError> {
     read(&state, &claims, &query.building).await?;
-    let started = Instant::now();
-    let rows = state
-        .readings
-        .entire_building(&sensor_type, &query.building)
-        .await;
-    metrics::record_query("entire_building", started.elapsed());
-    let rows = rows?;
+    let rows = timed(
+        "entire_building",
+        state
+            .readings
+            .entire_building(&sensor_type, &query.building),
+    )
+    .await?;
     let data: Vec<Value> = rows.iter().map(reading_json).collect();
     Ok(Json(json!({ "data": data })))
 }
@@ -278,10 +286,9 @@ pub async fn dashboard(
     claims: GatewayClaims,
 ) -> Result<Json<Value>, DomainError> {
     read(&state, &claims, &params.building).await?;
-    let started = Instant::now();
-    let buckets = state
-        .readings
-        .dashboard(DashboardQuery {
+    let buckets = timed(
+        "dashboard",
+        state.readings.dashboard(DashboardQuery {
             metric: &sensor_type,
             building_id: &params.building,
             room_id: params.room_id.as_deref(),
@@ -289,10 +296,9 @@ pub async fn dashboard(
             start_ms: params.start,
             end_ms: params.end,
             agg: params.agg_mode.as_deref(),
-        })
-        .await;
-    metrics::record_query("dashboard", started.elapsed());
-    let buckets = buckets?;
+        }),
+    )
+    .await?;
     let data: Vec<Value> = buckets
         .iter()
         .map(|bucket| json!({ "timestamp": bucket.ts_ms, "value": bucket.value }))
@@ -350,13 +356,13 @@ pub async fn connected_devices(
     claims: GatewayClaims,
 ) -> Result<Json<Value>, DomainError> {
     read(&state, &claims, &building_id).await?;
-    let started = Instant::now();
-    let total = state
-        .readings
-        .building_total(TOTAL_DEVICE_COUNT, &building_id)
-        .await;
-    metrics::record_query("connected_devices", started.elapsed());
-    let total = total?;
+    let total = timed(
+        "connected_devices",
+        state
+            .readings
+            .building_total(TOTAL_DEVICE_COUNT, &building_id),
+    )
+    .await?;
     Ok(Json(json!({
         "buildingId": building_id,
         // Each room's count is a validated non-negative integer, so their sum is one too.
