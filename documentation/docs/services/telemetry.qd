@@ -1115,7 +1115,7 @@ The unique key `building_id, metric, room_id, ts` is what makes a repeated batch
 | Name | What it counts |
 |---|---|
 | `telemetry_ingest_total{metric, outcome}` | Readings `accepted`, batches `invalid`, `unsigned`, `bad_signature` |
-| `telemetry_ingest_persist_failures_total`, `…_persist_duration_seconds` | Insert failures and time |
+| `telemetry_ingest_persist_failures_total`, `…_persist_duration_seconds` | Readings lost to a failed insert, by metric; time of one batch insert, one sample per batch |
 | `telemetry_threshold_breaches_total{metric, direction}` | Breaches found |
 | `telemetry_alerts_published_total{channel, outcome}` | Kafka answers to alerts; `channel` holds the topic |
 | `telemetry_published_total{outcome}` | Redis publishes |

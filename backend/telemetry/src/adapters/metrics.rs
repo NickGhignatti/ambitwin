@@ -74,13 +74,14 @@ static INGEST_PERSIST_FAILURES: LazyLock<IntCounterVec> = LazyLock::new(|| {
     )
 });
 
-static INGEST_PERSIST_DURATION: LazyLock<HistogramVec> = LazyLock::new(|| {
-    histogram(
-        "telemetry_ingest_persist_duration_seconds",
-        "Time spent persisting a reading",
-        &["metric"],
-        vec![0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0],
-    )
+static INGEST_PERSIST_DURATION: LazyLock<Histogram> = LazyLock::new(|| {
+    registered(Histogram::with_opts(
+        HistogramOpts::new(
+            "telemetry_ingest_persist_duration_seconds",
+            "Time one batch insert takes",
+        )
+        .buckets(vec![0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0]),
+    ))
 });
 
 static THRESHOLD_BREACHES: LazyLock<IntCounterVec> = LazyLock::new(|| {
@@ -168,10 +169,8 @@ pub fn record_persist_failure(metric: &str) {
     INGEST_PERSIST_FAILURES.with_label_values(&[metric]).inc();
 }
 
-pub fn record_persist_duration(metric: &str, duration: Duration) {
-    INGEST_PERSIST_DURATION
-        .with_label_values(&[metric])
-        .observe(duration.as_secs_f64());
+pub fn record_persist_duration(duration: Duration) {
+    INGEST_PERSIST_DURATION.observe(duration.as_secs_f64());
 }
 
 pub fn record_breach(metric: &str, direction: &str) {

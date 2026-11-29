@@ -50,10 +50,10 @@ impl ReadingStore for PgReadings {
         builder.push(" on conflict do nothing");
         let inserted = builder.build().execute(&self.pool).await;
 
-        let elapsed = started.elapsed();
-        for reading in readings {
-            metrics::record_persist_duration(&reading.metric, elapsed);
-            if inserted.is_err() {
+        // one sample per batch: the insert is one statement
+        metrics::record_persist_duration(started.elapsed());
+        if inserted.is_err() {
+            for reading in readings {
                 metrics::record_persist_failure(&reading.metric);
             }
         }
