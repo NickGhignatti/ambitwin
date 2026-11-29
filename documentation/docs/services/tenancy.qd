@@ -275,14 +275,23 @@ func nullableParentID(d Domain) *string {
 }
 
 func domainInsertError(err error) error {
-	switch {
-	case isUniqueViolation(err):
+	switch postgresErrorCode(err) {
+	case pgUniqueViolation:
 		return ErrAlreadyExists
-	case isForeignKeyViolation(err):
+	case pgForeignKeyViolation:
 		return ErrNotFound
 	}
 
 	return err
+}
+
+func postgresErrorCode(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+
+	return ""
 }
 ```
 

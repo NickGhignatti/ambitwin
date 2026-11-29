@@ -95,10 +95,10 @@ func nullableParentID(d Domain) *string {
 }
 
 func domainInsertError(err error) error {
-	switch {
-	case isUniqueViolation(err):
+	switch postgresErrorCode(err) {
+	case pgUniqueViolation:
 		return ErrAlreadyExists
-	case isForeignKeyViolation(err):
+	case pgForeignKeyViolation:
 		return ErrNotFound
 	}
 
@@ -133,14 +133,14 @@ func (p *Postgres) PublicDomains(ctx context.Context) ([]Domain, error) {
 	})
 }
 
-func isUniqueViolation(err error) bool {
+// postgresErrorCode returns PostgreSQL's error code, or "" when err did not come from the server.
+func postgresErrorCode(err error) string {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation
-}
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
 
-func isForeignKeyViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation
+	return ""
 }
 
 func (p *Postgres) CreateInviteCode(ctx context.Context, ic InviteCode) (InviteCode, error) {
