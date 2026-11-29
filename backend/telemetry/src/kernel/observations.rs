@@ -311,7 +311,6 @@ mod tests {
         assert_eq!(stored(&h), vec![total("lobby", 0.0)]);
     }
 
-    // Rounds up: flooring 0.4 of a person would report an occupied room as empty.
     #[tokio::test]
     async fn a_site_factor_adds_a_people_estimate_rounded_up() {
         let h = harness(&[("r1", ROUTER, Some("lobby")), ("r2", ROUTER, Some("hall"))]);

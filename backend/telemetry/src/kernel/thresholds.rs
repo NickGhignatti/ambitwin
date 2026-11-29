@@ -52,7 +52,7 @@ impl Thresholds {
             .await?)
     }
 
-    /// Checks every patch before writing any, so one bad end rejects the whole set.
+    /// Checks every patch before writing any, so one bad end rejects the set.
     pub async fn update_rooms(
         &self,
         metric: &str,

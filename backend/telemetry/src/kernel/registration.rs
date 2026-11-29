@@ -60,7 +60,8 @@ impl Registration {
         Ok(())
     }
 
-    /// kafka building registration path.
+    /// Registers from twin's event, answers `ready` or `failed`; `Ok(true)` when registered.
+    /// A store error is returned unanswered, so the message is read again.
     pub async fn register_from_event(
         &self,
         building_id: &str,

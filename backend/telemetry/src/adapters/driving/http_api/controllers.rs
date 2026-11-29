@@ -529,9 +529,7 @@ pub async fn patch_building_threshold(
     Ok(Json(json!({ "data": stored })))
 }
 
-/// Sets one metric's threshold for many rooms at once. Registering a building is the case
-/// this exists for: it would otherwise be one request per room, each paying its own edge
-/// auth round trip, with no way to reject the set as a whole.
+/// Sets one metric's limit for many rooms in one request, all-or-nothing.
 pub async fn patch_room_thresholds(
     State(state): State<Arc<AppState>>,
     Path((sensor_type, building_id)): Path<(String, String)>,

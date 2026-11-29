@@ -7,7 +7,7 @@ use crate::types::threshold::{Bounds, breach};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
-/// Ingests telemetry readings from plugins guiding the ingestion process.
+/// Checks one building's batch, stores it, raises one alert per breach and publishes it as one tick.
 pub struct Ingest {
     pub registry: Arc<PluginRegistry>,
     pub readings: Arc<dyn ReadingStore>,
