@@ -68,7 +68,7 @@ static ACTIONS: &[ActionSpec] = &[
 
 Absolute (`setTarget`) and relative (`increase`/`decrease`) are **separate first-class actions**, not variants of one another. A device offering only +/- buttons is not a degraded `setTarget` — it is a device that implements two of the three.
 
-`SensorPlugin::actions()` defaults to `&[]`, so a metric with no actuator (`people_count`, `co2`) declares nothing and needs no code.
+A metric with no actuator (`people_count`, `co2`) sets `actions: &[]` and needs no code.
 
 ### Layer 2 — the command
 

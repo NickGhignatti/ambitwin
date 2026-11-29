@@ -37,32 +37,14 @@ impl Occupancy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::fakes::{
-        FakeAlerts, FakeBuildings, FakeFanout, FakePlugin, FakeReadings, FakeThresholds, FixedClock,
-    };
-    use crate::kernel::ports::{
-        Alerts, BuildingStore, Clock, Fanout, ReadingStore, ThresholdStore,
-    };
-    use crate::kernel::registry::PluginRegistry;
+    use crate::kernel::fakes::{FakeReadings, fake_ingest};
     use std::collections::BTreeMap;
 
     const FIXTURE: &str = include_str!("../../../../schemas/fixtures/estimated-occupancy.json");
 
     fn occupancy(readings: Arc<FakeReadings>) -> Occupancy {
-        let registry = PluginRegistry::new(vec![Box::new(FakePlugin {
-            key: ESTIMATED_OCCUPANCY,
-        })])
-        .unwrap();
         Occupancy {
-            ingest: Arc::new(Ingest {
-                registry: Arc::new(registry),
-                readings: readings as Arc<dyn ReadingStore>,
-                thresholds: Arc::new(FakeThresholds::default()) as Arc<dyn ThresholdStore>,
-                fanout: Arc::new(FakeFanout::default()) as Arc<dyn Fanout>,
-                alerts: Arc::new(FakeAlerts::default()) as Arc<dyn Alerts>,
-                buildings: Arc::new(FakeBuildings::default()) as Arc<dyn BuildingStore>,
-                clock: Arc::new(FixedClock::default()) as Arc<dyn Clock>,
-            }),
+            ingest: Arc::new(fake_ingest(&[ESTIMATED_OCCUPANCY], readings)),
         }
     }
 

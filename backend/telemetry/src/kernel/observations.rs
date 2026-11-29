@@ -1,4 +1,4 @@
-use crate::kernel::ingest::Ingest;
+use crate::kernel::ingest::{Ingest, MAX_BATCH_READINGS};
 use crate::kernel::ports::{ObservationEvents, SensorStore};
 use crate::kernel::sensors::ROUTER;
 use crate::types::error::DomainError;
@@ -27,9 +27,9 @@ impl Observations {
             return Err(DomainError::Validation(problems.join(" ")));
         }
         let sensors = self.sensors.by_building(&tick.building_id).await?;
-        let readings = room_readings(&tick, &sensors);
-        if !readings.is_empty() {
-            self.ingest.accept(&tick.building_id, &readings).await?;
+        // a big building has more rooms than one batch may carry
+        for batch in room_readings(&tick, &sensors).chunks(MAX_BATCH_READINGS) {
+            self.ingest.accept(&tick.building_id, batch).await?;
         }
         Ok(self
             .events
@@ -88,14 +88,7 @@ fn room_readings(tick: &WifiObservations, sensors: &[Sensor]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::fakes::{
-        FakeAlerts, FakeBuildings, FakeFanout, FakeObservationEvents, FakePlugin, FakeReadings,
-        FakeSensors, FakeThresholds, FixedClock,
-    };
-    use crate::kernel::ports::{
-        Alerts, BuildingStore, Clock, Fanout, ReadingStore, ThresholdStore,
-    };
-    use crate::kernel::registry::PluginRegistry;
+    use crate::kernel::fakes::{FakeObservationEvents, FakeReadings, FakeSensors, fake_ingest};
 
     const FIXTURE: &str = include_str!("../../../../schemas/fixtures/wifi-observations.json");
     const A: &str = "aaaaaaaaaaaaaaaa";
@@ -120,24 +113,7 @@ mod tests {
     ) -> Harness {
         let events = Arc::new(events);
         let readings = Arc::new(readings);
-        let registry = PluginRegistry::new(vec![
-            Box::new(FakePlugin {
-                key: TOTAL_DEVICE_COUNT,
-            }),
-            Box::new(FakePlugin {
-                key: RATIO_DEVICE_COUNT,
-            }),
-        ])
-        .unwrap();
-        let ingest = Ingest {
-            registry: Arc::new(registry),
-            readings: readings.clone() as Arc<dyn ReadingStore>,
-            thresholds: Arc::new(FakeThresholds::default()) as Arc<dyn ThresholdStore>,
-            fanout: Arc::new(FakeFanout::default()) as Arc<dyn Fanout>,
-            alerts: Arc::new(FakeAlerts::default()) as Arc<dyn Alerts>,
-            buildings: Arc::new(FakeBuildings::default()) as Arc<dyn BuildingStore>,
-            clock: Arc::new(FixedClock::default()) as Arc<dyn Clock>,
-        };
+        let ingest = fake_ingest(&[TOTAL_DEVICE_COUNT, RATIO_DEVICE_COUNT], readings.clone());
         let observations = Observations {
             events: events.clone() as Arc<dyn ObservationEvents>,
             sensors: Arc::new(sensors) as Arc<dyn SensorStore>,
@@ -335,7 +311,6 @@ mod tests {
         assert_eq!(stored(&h), vec![total("lobby", 0.0)]);
     }
 
-    // Rounds up: flooring 0.4 of a person would report an occupied room as empty.
     #[tokio::test]
     async fn a_site_factor_adds_a_people_estimate_rounded_up() {
         let h = harness(&[("r1", ROUTER, Some("lobby")), ("r2", ROUTER, Some("hall"))]);
@@ -450,5 +425,27 @@ mod tests {
             );
             assert!(h.events.published.lock().unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn a_building_with_more_rooms_than_one_batch_holds_is_still_counted() {
+        let rooms = MAX_BATCH_READINGS + 1;
+        let ids: Vec<(String, String)> = (0..rooms)
+            .map(|n| (format!("ap{n}"), format!("room{n}")))
+            .collect();
+        let sensors: Vec<(&str, &str, Option<&str>)> = ids
+            .iter()
+            .map(|(router, room)| (router.as_str(), ROUTER, Some(room.as_str())))
+            .collect();
+        let answered: Vec<&str> = ids.iter().map(|(router, _)| router.as_str()).collect();
+        let h = harness(&sensors);
+
+        h.observations
+            .accept(&tick(&answered, &[], None))
+            .await
+            .unwrap();
+
+        assert_eq!(stored(&h).len(), rooms);
+        assert_eq!(h.events.published.lock().unwrap().len(), 1);
     }
 }

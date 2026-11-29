@@ -1,5 +1,4 @@
-use crate::plugins::common::Metric;
-use crate::types::plugin::{Aggregation, FieldKind, LimitSpec, MetricDescriptor};
+use crate::types::plugin::{Aggregation, FieldKind, LimitSpec, Metric, MetricDescriptor};
 
 // counts of devices a router hears; a phone count is no measure to alert on, so no limit
 

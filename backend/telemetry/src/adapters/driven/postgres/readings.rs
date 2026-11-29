@@ -1,4 +1,4 @@
-use super::{to_millis, to_timestamp};
+use super::to_timestamp;
 use crate::adapters::metrics;
 use crate::kernel::ports::ReadingStore;
 use crate::types::query::Bucket;
@@ -23,7 +23,7 @@ impl PgReadings {
             building_id: row.get("building_id"),
             room_id: row.get("room_id"),
             metric: row.get("metric"),
-            ts_ms: to_millis(ts),
+            ts_ms: ts.timestamp_millis(),
             value: row.get("value"),
         }
     }
@@ -50,10 +50,10 @@ impl ReadingStore for PgReadings {
         builder.push(" on conflict do nothing");
         let inserted = builder.build().execute(&self.pool).await;
 
-        let elapsed = started.elapsed();
-        for reading in readings {
-            metrics::record_persist_duration(&reading.metric, elapsed);
-            if inserted.is_err() {
+        // one sample per batch: the insert is one statement
+        metrics::record_persist_duration(started.elapsed());
+        if inserted.is_err() {
+            for reading in readings {
                 metrics::record_persist_failure(&reading.metric);
             }
         }
@@ -123,7 +123,7 @@ impl ReadingStore for PgReadings {
         .await?;
         let ts: Option<DateTime<Utc>> = row.get("ts");
         Ok(ts.map(|ts| BuildingTotal {
-            ts_ms: to_millis(ts),
+            ts_ms: ts.timestamp_millis(),
             value: row.get::<Option<f64>, _>("total").unwrap_or_default(),
         }))
     }
@@ -176,7 +176,7 @@ impl ReadingStore for PgReadings {
         Ok(rows
             .iter()
             .map(|row| Bucket {
-                ts_ms: to_millis(row.get::<DateTime<Utc>, _>("slot")),
+                ts_ms: row.get::<DateTime<Utc>, _>("slot").timestamp_millis(),
                 value: row.get::<f64, _>("value"),
             })
             .collect())

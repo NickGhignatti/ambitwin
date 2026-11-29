@@ -129,12 +129,12 @@ impl Simulation {
     }
 
     fn configured(&self) -> Result<(), DomainError> {
-        match self.simulators.is_empty() {
-            true => Err(DomainError::NotFound(
+        if self.simulators.is_empty() {
+            return Err(DomainError::NotFound(
                 "no simulator is configured.".to_owned(),
-            )),
-            false => Ok(()),
+            ));
         }
+        Ok(())
     }
 }
 
@@ -151,20 +151,20 @@ fn all_answered(
             Some(name)
         })
         .collect();
-    match failed.is_empty() {
-        true => Ok(()),
-        false => Err(DomainError::BadGateway(format!(
-            "simulator {} did not {action}.",
-            failed.join(", ")
-        ))),
+    if failed.is_empty() {
+        return Ok(());
     }
+    Err(DomainError::BadGateway(format!(
+        "simulator {} did not {action}.",
+        failed.join(", ")
+    )))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::kernel::devices::DeviceCatalog;
-    use crate::kernel::fakes::{FakeBuildings, FakePlugin, FakeSensors, FakeSimulators};
+    use crate::kernel::fakes::{FakeBuildings, FakeSensors, FakeSimulators, fake_metric};
     use crate::kernel::ports::SimulatorControl;
     use crate::kernel::registry::PluginRegistry;
     use crate::types::building::{RegisteredBuilding, Room};
@@ -188,13 +188,8 @@ mod tests {
             "ratio_device_count",
             "estimated_occupancy",
         ];
-        let registry = PluginRegistry::new(
-            metrics
-                .iter()
-                .map(|&key| Box::new(FakePlugin { key }) as Box<_>)
-                .collect(),
-        )
-        .unwrap();
+        let registry =
+            PluginRegistry::new(metrics.iter().map(|&key| fake_metric(key)).collect()).unwrap();
         let device = |key, metrics| DeviceKind {
             key,
             label: key,

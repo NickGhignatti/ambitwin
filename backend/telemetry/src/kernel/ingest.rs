@@ -1,13 +1,13 @@
 use crate::kernel::ports::{Alerts, BuildingStore, Clock, Fanout, ReadingStore, ThresholdStore};
 use crate::kernel::registry::PluginRegistry;
 use crate::types::error::DomainError;
-use crate::types::event::{AlertPayload, TelemetryEvent};
+use crate::types::event::AlertPayload;
 use crate::types::reading::Reading;
 use crate::types::threshold::{Bounds, breach};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
-/// Ingests telemetry readings from plugins guiding the ingestion process.
+/// Checks one building's batch, stores it, raises one alert per breach and publishes it as one tick.
 pub struct Ingest {
     pub registry: Arc<PluginRegistry>,
     pub readings: Arc<dyn ReadingStore>,
@@ -65,14 +65,11 @@ impl Ingest {
             self.raise_breach(reading, bounds).await;
         }
 
-        let now_ms = self.clock.now_ms();
-        let events: Vec<TelemetryEvent> = readings
-            .iter()
-            .map(|reading| TelemetryEvent::from_reading(reading, now_ms))
-            .collect();
-        self.fanout.publish_telemetry(&events).await;
+        self.fanout
+            .publish_telemetry(building_id, self.clock.now_ms(), &readings)
+            .await;
 
-        Ok(events.len())
+        Ok(readings.len())
     }
 
     fn reading_from(&self, building_id: &str, item: &Value) -> Result<Reading, String> {
@@ -131,7 +128,7 @@ impl Ingest {
             .as_ref()
             .and_then(|n| n.rooms.get(&reading.room_id))
             .unwrap_or(&reading.room_id);
-        let descriptor = plugin.descriptor();
+        let descriptor = &plugin.descriptor;
         let alert = AlertPayload {
             metric: reading.metric.clone(),
             building_id: reading.building_id.clone(),
@@ -153,14 +150,14 @@ impl Ingest {
 mod tests {
     use super::*;
     use crate::kernel::fakes::{
-        FakeAlerts, FakeBuildings, FakePlugin, FakeReadings, FakeThresholds, FixedClock,
+        FakeAlerts, FakeBuildings, FakeFanout, FakeReadings, FakeThresholds, fake_ingest,
     };
     use crate::types::building::{RegisteredBuilding, Room};
     use serde_json::json;
 
     struct Harness {
         readings: Arc<FakeReadings>,
-        fanout: Arc<crate::kernel::fakes::FakeFanout>,
+        fanout: Arc<FakeFanout>,
         alerts: Arc<FakeAlerts>,
         ingest: Ingest,
     }
@@ -189,18 +186,14 @@ mod tests {
         buildings: FakeBuildings,
     ) -> Harness {
         let readings = Arc::new(readings);
-        let fanout = Arc::new(crate::kernel::fakes::FakeFanout::default());
+        let fanout = Arc::new(FakeFanout::default());
         let alerts = Arc::new(FakeAlerts::default());
-        let registry =
-            Arc::new(PluginRegistry::new(vec![Box::new(FakePlugin::default())]).unwrap());
         let ingest = Ingest {
-            registry,
-            readings: readings.clone() as Arc<dyn ReadingStore>,
-            thresholds: Arc::new(thresholds) as Arc<dyn ThresholdStore>,
-            fanout: fanout.clone() as Arc<dyn Fanout>,
-            alerts: alerts.clone() as Arc<dyn Alerts>,
-            buildings: Arc::new(buildings) as Arc<dyn BuildingStore>,
-            clock: Arc::new(FixedClock::default()) as Arc<dyn Clock>,
+            thresholds: Arc::new(thresholds),
+            fanout: fanout.clone(),
+            alerts: alerts.clone(),
+            buildings: Arc::new(buildings),
+            ..fake_ingest(&["fake"], readings.clone())
         };
         Harness {
             readings,
@@ -354,7 +347,10 @@ mod tests {
         let published = h.fanout.published.lock().unwrap();
         assert_eq!(published.len(), 1);
         assert_eq!(published[0].value, 21.5);
-        assert_eq!(published[0].ingested_at_ms, 1_700_000_000_000);
+        assert_eq!(
+            *h.fanout.ingested_at_ms.lock().unwrap(),
+            Some(1_700_000_000_000)
+        );
     }
 
     #[tokio::test]

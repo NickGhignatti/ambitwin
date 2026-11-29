@@ -7,7 +7,6 @@ edition = "2024"
 anyhow = "1.0.104"
 async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
-base64 = "0.23"
 cedar-policy = "4"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 claims-schema = { path = "../../schemas/claims-schema" }
@@ -30,12 +29,15 @@ tokio = { version = "1.53.1", features = ["macros", "net", "rt-multi-thread", "s
 urlencoding = "2"
 uuid = { version = "1.24.1", features = ["v4"] }
 
+[features]
+# in-memory ports, for this crate's integration tests
+fakes = []
+
 [profile.release]
 overflow-checks = true
 
 [dev-dependencies]
 base64 = "0.23"
-telemetry-schema = { path = "../../schemas/telemetry-schema" }
-tokio = { version = "1.53.1", features = ["macros", "rt", "rt-multi-thread"] }
+telemetry = { path = ".", features = ["fakes"] }
 tower = { version = "0.5.3", features = ["util"] }
 wiremock = "0.6"

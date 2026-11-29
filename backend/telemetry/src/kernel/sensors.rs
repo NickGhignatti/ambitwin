@@ -266,7 +266,7 @@ fn field(data: &Value, name: &str) -> Result<String, DomainError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::fakes::{FakeBuildings, FakePlugin, FakeSensors};
+    use crate::kernel::fakes::{FakeBuildings, FakeSensors, fake_metric};
     use crate::kernel::registry::PluginRegistry;
     use crate::types::building::{RegisteredBuilding, Room};
     use crate::types::device::DeviceKind;
@@ -291,8 +291,7 @@ mod tests {
                 })
                 .to_vec(),
         });
-        let registry =
-            Arc::new(PluginRegistry::new(vec![Box::new(FakePlugin::default())]).unwrap());
+        let registry = Arc::new(PluginRegistry::new(vec![fake_metric("fake")]).unwrap());
         let devices = Arc::new(
             DeviceCatalog::new(
                 vec![DeviceKind {

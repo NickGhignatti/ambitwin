@@ -99,19 +99,10 @@ mod tests {
     }
 
     #[test]
-    fn every_supported_agg_mode_is_recognised() {
-        assert_eq!(AggMode::parse(Some("sum")), AggMode::Sum);
-        assert_eq!(AggMode::parse(Some("min")), AggMode::Min);
-        assert_eq!(AggMode::parse(Some("max")), AggMode::Max);
-        assert_eq!(AggMode::parse(Some("avg")), AggMode::Avg);
-    }
-
-    #[test]
-    fn an_agg_mode_maps_to_its_sql_aggregate() {
-        assert_eq!(AggMode::Avg.sql(), "avg");
-        assert_eq!(AggMode::Sum.sql(), "sum");
-        assert_eq!(AggMode::Min.sql(), "min");
-        assert_eq!(AggMode::Max.sql(), "max");
+    fn every_agg_mode_parses_back_from_its_sql_name() {
+        for mode in [AggMode::Avg, AggMode::Sum, AggMode::Min, AggMode::Max] {
+            assert_eq!(AggMode::parse(Some(mode.sql())), mode);
+        }
     }
 
     #[test]

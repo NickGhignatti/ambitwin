@@ -25,6 +25,71 @@ static POLICIES: LazyLock<PolicySet> = LazyLock::new(|| {
         .expect("cedar policy parses")
 });
 
+/// Whether the caller may read the domain: Cedar `Read`, which any known role passes.
+pub fn is_member_of(claims: &GatewayClaims, domain: &str) -> bool {
+    authorize(claims, "Read", domain, None)
+}
+
+/// Whether the caller may change a building: Cedar `Edit` on any of its domains.
+pub fn can_edit_domains(claims: &GatewayClaims, building_domains: &[String]) -> bool {
+    building_domains
+        .iter()
+        .any(|domain| authorize(claims, "Edit", domain, None))
+}
+
+/// Asks the shared Cedar policy whether the caller may do `action` on `domain`.
+/// `required_weight` fills the policy's `requiredWeight` context; a request that cannot be
+/// built is a denial.
+pub fn authorize(
+    claims: &GatewayClaims,
+    action: &str,
+    domain: &str,
+    required_weight: Option<i64>,
+) -> bool {
+    let principal_uid = euid("Account", "caller");
+    let resource_uid = euid("Resource", domain);
+    let entities = Entities::from_entities(
+        [
+            account_entity(principal_uid.clone(), claims),
+            resource_entity(resource_uid.clone(), domain),
+        ],
+        Some(&SCHEMA),
+    );
+    let context = match required_weight {
+        Some(weight) => Context::from_pairs([(
+            "requiredWeight".to_string(),
+            RestrictedExpression::new_long(weight),
+        )]),
+        None => Ok(Context::empty()),
+    };
+    let context = match context {
+        Ok(context) => context,
+        Err(error) => return deny(&error),
+    };
+    let request = Request::new(
+        principal_uid,
+        euid("Action", action),
+        resource_uid,
+        context,
+        Some(&SCHEMA),
+    );
+    match (entities, request) {
+        (Ok(entities), Ok(request)) => {
+            Authorizer::new()
+                .is_authorized(&request, &POLICIES, &entities)
+                .decision()
+                == Decision::Allow
+        }
+        (Err(error), _) => deny(&error),
+        (_, Err(error)) => deny(&error),
+    }
+}
+
+fn deny(error: &dyn std::fmt::Display) -> bool {
+    log::error!("cedar request build failed: {error}");
+    false
+}
+
 fn euid(type_name: &str, id: &str) -> EntityUid {
     EntityUid::from_type_name_and_id(
         EntityTypeName::from_str(type_name).expect("static entity type name is valid"),
@@ -36,149 +101,52 @@ fn set_expr(values: HashSet<String>) -> RestrictedExpression {
     RestrictedExpression::new_set(values.into_iter().map(RestrictedExpression::new_string))
 }
 
-/// Returns a new [`Entity`] representing an account with the given [`EntityUid`] and [`GatewayClaims`].
+// the schema requires every attribute, so all four role sets are built even though Edit reads one
 fn account_entity(uid: EntityUid, claims: &GatewayClaims) -> Entity {
-    let mut standard_customer = HashSet::new();
-    let mut business_staff = HashSet::new();
-    let mut business_admin = HashSet::new();
-    let mut admin = HashSet::new();
+    let weight_of = |role: &str| *ROLE_WEIGHTS.get(role).unwrap_or(&i64::MAX);
+    let tiers = [
+        ("domainsAsStandardCustomer", 0),
+        ("domainsAsBusinessStaff", weight_of("business_staff")),
+        ("domainsAsBusinessAdmin", weight_of("business_admin")),
+        ("domainsAsAdmin", weight_of("admin")),
+    ];
+    let mut domains_by_tier: Vec<HashSet<String>> = vec![HashSet::new(); tiers.len()];
     let mut max_weight: i64 = 0;
 
-    let staff_weight = *ROLE_WEIGHTS.get("business_staff").unwrap_or(&i64::MAX);
-    let business_admin_weight = *ROLE_WEIGHTS.get("business_admin").unwrap_or(&i64::MAX);
-    let admin_weight = *ROLE_WEIGHTS.get("admin").unwrap_or(&i64::MAX);
-
-    for m in &claims.payload.memberships {
-        let Some(role) = &m.role else { continue };
-        let Some(&weight) = ROLE_WEIGHTS.get(role) else {
+    for membership in &claims.payload.memberships {
+        let Some(weight) = membership
+            .role
+            .as_deref()
+            .and_then(|role| ROLE_WEIGHTS.get(role))
+        else {
             continue;
         };
-        if weight > max_weight {
-            max_weight = weight;
-        }
-        standard_customer.insert(m.domain.clone());
-        if weight >= staff_weight {
-            business_staff.insert(m.domain.clone());
-        }
-        if weight >= business_admin_weight {
-            business_admin.insert(m.domain.clone());
-        }
-        if weight >= admin_weight {
-            admin.insert(m.domain.clone());
+        max_weight = max_weight.max(*weight);
+        for (tier, (_, threshold)) in tiers.iter().enumerate() {
+            if weight >= threshold {
+                domains_by_tier[tier].insert(membership.domain.clone());
+            }
         }
     }
 
-    let mut attrs = HashMap::new();
-    attrs.insert(
-        "domainsAsStandardCustomer".to_string(),
-        set_expr(standard_customer),
-    );
-    attrs.insert(
-        "domainsAsBusinessStaff".to_string(),
-        set_expr(business_staff),
-    );
-    attrs.insert(
-        "domainsAsBusinessAdmin".to_string(),
-        set_expr(business_admin),
-    );
-    attrs.insert("domainsAsAdmin".to_string(), set_expr(admin));
-    attrs.insert(
+    let mut attributes: HashMap<String, RestrictedExpression> = tiers
+        .iter()
+        .zip(domains_by_tier)
+        .map(|((name, _), domains)| (name.to_string(), set_expr(domains)))
+        .collect();
+    attributes.insert(
         "maxRoleWeight".to_string(),
         RestrictedExpression::new_long(max_weight),
     );
-
-    Entity::new(uid, attrs, HashSet::new()).expect("account entity attrs match schema")
+    Entity::new(uid, attributes, HashSet::new()).expect("account entity attrs match schema")
 }
 
-/// Returns a new [`Entity`] representing a resource with the given [`EntityUid`] and domain.
 fn resource_entity(uid: EntityUid, domain: &str) -> Entity {
-    let mut attrs = HashMap::new();
-    attrs.insert(
+    let attributes = HashMap::from([(
         "domain".to_string(),
         RestrictedExpression::new_string(domain.to_string()),
-    );
-    Entity::new(uid, attrs, HashSet::new()).expect("resource entity attrs match schema")
-}
-
-fn authorize(
-    claims: &GatewayClaims,
-    action: &str,
-    domain: &str,
-    required_weight: Option<i64>,
-) -> bool {
-    let principal_uid = euid("Account", "caller");
-    let resource_uid = euid("Resource", domain);
-    let principal = account_entity(principal_uid.clone(), claims);
-    let resource = resource_entity(resource_uid.clone(), domain);
-
-    let context = match required_weight {
-        Some(w) => Context::from_pairs([(
-            "requiredWeight".to_string(),
-            RestrictedExpression::new_long(w),
-        )]),
-        None => Ok(Context::empty()),
-    };
-    let context = match context {
-        Ok(c) => c,
-        Err(e) => {
-            log::error!("cedar context build failed: {e}");
-            return false;
-        }
-    };
-
-    let entities = match Entities::from_entities([principal, resource], Some(&SCHEMA)) {
-        Ok(e) => e,
-        Err(e) => {
-            log::error!("cedar entities build failed: {e}");
-            return false;
-        }
-    };
-    let request = match Request::new(
-        principal_uid,
-        euid("Action", action),
-        resource_uid,
-        context,
-        Some(&SCHEMA),
-    ) {
-        Ok(r) => r,
-        Err(e) => {
-            log::error!("cedar request build failed: {e}");
-            return false;
-        }
-    };
-
-    let response = Authorizer::new().is_authorized(&request, &POLICIES, &entities);
-    response.decision() == Decision::Allow
-}
-
-pub fn is_member_of(claims: &GatewayClaims, domain: &str) -> bool {
-    authorize(claims, "Read", domain, None)
-}
-
-pub fn can_edit_domains(claims: &GatewayClaims, building_domains: &[String]) -> bool {
-    building_domains
-        .iter()
-        .any(|domain| authorize(claims, "Edit", domain, None))
-}
-
-pub fn filter_readable_domains_from_memberships(
-    requested: &[String],
-    claims: &GatewayClaims,
-) -> Vec<String> {
-    requested
-        .iter()
-        .filter(|domain| authorize(claims, "Read", domain, None))
-        .cloned()
-        .collect()
-}
-
-pub fn authorize_any(
-    claims: &GatewayClaims,
-    action: &str,
-    domain: &str,
-    required_weight: Option<i64>,
-) -> bool {
-    authorize(claims, action, domain, required_weight)
+    )]);
+    Entity::new(uid, attributes, HashSet::new()).expect("resource entity attrs match schema")
 }
 
 #[cfg(test)]
@@ -227,16 +195,6 @@ mod tests {
             &claims,
             &["other".to_string(), "eng".to_string()]
         ));
-    }
-
-    #[test]
-    fn scope_to_memberships_drops_domains_the_caller_cannot_read() {
-        let claims = claims_with(vec![("eng", "standard_customer")]);
-        let scoped = filter_readable_domains_from_memberships(
-            &["eng".to_string(), "other".to_string()],
-            &claims,
-        );
-        assert_eq!(scoped, vec!["eng".to_string()]);
     }
 
     #[test]

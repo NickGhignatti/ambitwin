@@ -10,11 +10,8 @@ const MAX_ENTRIES: usize = 10_000;
 
 type Key = (String, String, String);
 
-/// Caches `resolve`, the only threshold read on the ingest hot path — a
-/// database round trip per tick for an answer that changes on admin action.
-///
-/// Writes go through the same instance, so an upsert invalidates immediately
-/// and the TTL only has to cover staleness against *other* replicas.
+/// Caches `resolve`, read on every ingest tick for an answer that only an admin changes.
+/// Writes go through the same instance and invalidate at once; the TTL covers other replicas.
 pub struct CachedThresholds {
     inner: Arc<dyn ThresholdStore>,
     resolved: DashMap<Key, (Instant, Option<Bounds>)>,
@@ -40,9 +37,7 @@ impl CachedThresholds {
         (stored_at.elapsed() < TTL).then(|| bounds.clone())
     }
 
-    /// Bounded by entry count, not by how many rooms exist. Once the live set
-    /// fills the cache the overflow simply goes uncached, which costs a query
-    /// rather than unbounded memory.
+    /// Past `capacity`, new answers go uncached: a query costs less than unbounded memory.
     fn remember(&self, key: Key, bounds: Option<Bounds>) {
         if self.resolved.len() >= self.capacity {
             self.resolved
@@ -54,10 +49,7 @@ impl CachedThresholds {
         self.resolved.insert(key, (Instant::now(), bounds));
     }
 
-    /// A building-level row is the fallback for every room of that building
-    /// (see the `room_id is null` arm of the resolve query), so one upsert can
-    /// change any room's answer. Dropping the whole building+metric set is the
-    /// only invalidation that is correct for both cases.
+    /// A building row is every room's fallback, so any upsert drops the whole building+metric set.
     fn invalidate(&self, building_id: &str, metric: &str) {
         self.resolved.retain(|(building, cached_metric, _), _| {
             building != building_id || cached_metric != metric

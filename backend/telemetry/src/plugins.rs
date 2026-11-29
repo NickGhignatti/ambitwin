@@ -1,5 +1,4 @@
 pub mod co2;
-pub mod common;
 pub mod device_count;
 pub mod humidity;
 pub mod indoor_aqi;
@@ -7,19 +6,19 @@ pub mod people_count;
 pub mod temperature;
 
 use crate::types::device::DeviceKind;
-use crate::types::plugin::SensorPlugin;
+use crate::types::plugin::Metric;
 
 /// Every plugin the service registers; `main.rs` builds the registry from this list.
-pub fn all() -> Vec<Box<dyn SensorPlugin>> {
+pub fn all() -> Vec<Metric> {
     vec![
-        Box::new(temperature::metric()),
-        Box::new(people_count::metric()),
-        Box::new(co2::metric()),
-        Box::new(indoor_aqi::metric()),
-        Box::new(humidity::metric()),
-        Box::new(device_count::total_device_count()),
-        Box::new(device_count::ratio_device_count()),
-        Box::new(device_count::estimated_occupancy()),
+        temperature::metric(),
+        people_count::metric(),
+        co2::metric(),
+        indoor_aqi::metric(),
+        humidity::metric(),
+        device_count::total_device_count(),
+        device_count::ratio_device_count(),
+        device_count::estimated_occupancy(),
     ]
 }
 
@@ -70,7 +69,7 @@ mod tests {
     fn every_plugin_with_a_limit_is_alertable_and_nothing_else_is() {
         let mut limited: Vec<&str> = super::all()
             .iter()
-            .filter(|plugin| !plugin.descriptor().limit.is_empty())
+            .filter(|plugin| !plugin.descriptor.limit.is_empty())
             .map(|plugin| plugin.key())
             .collect();
         limited.sort_unstable();
@@ -85,7 +84,7 @@ mod tests {
         let limit = |min, max| LimitSpec { min, max };
         let declared: Vec<(&str, LimitSpec)> = super::all()
             .iter()
-            .map(|plugin| (plugin.key(), plugin.descriptor().limit))
+            .map(|plugin| (plugin.key(), plugin.descriptor.limit))
             .collect();
         assert_eq!(
             declared,

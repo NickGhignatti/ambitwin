@@ -13,10 +13,7 @@ pub struct Actions {
 
 impl Actions {
     pub fn catalog(&self, metric: &str) -> Result<&'static [ActionSpec], DomainError> {
-        self.registry
-            .get(metric)
-            .map(|plugin| plugin.actions())
-            .ok_or_else(|| DomainError::NotFound(format!("unknown sensor type: {metric}")))
+        Ok(self.registry.require(metric)?.actions)
     }
 
     pub async fn execute(&self, command: &Command) -> Result<(), DomainError> {
@@ -55,7 +52,7 @@ impl Actions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::fakes::{FakeDispatch, FakePlugin};
+    use crate::kernel::fakes::{FakeDispatch, fake_metric};
     use serde_json::json;
 
     struct Harness {
@@ -65,8 +62,7 @@ mod tests {
 
     fn harness(dispatcher: FakeDispatch) -> Harness {
         let dispatcher = Arc::new(dispatcher);
-        let registry =
-            Arc::new(PluginRegistry::new(vec![Box::new(FakePlugin::default())]).unwrap());
+        let registry = Arc::new(PluginRegistry::new(vec![fake_metric("fake")]).unwrap());
         let actions = Actions {
             registry,
             dispatch: dispatcher.clone() as Arc<dyn ActionDispatch>,

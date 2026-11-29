@@ -1,13 +1,14 @@
+use crate::kernel::ingest::Ingest;
 use crate::kernel::ports::{
     ActionDispatch, Alerts, BuildingDirectory, BuildingStore, Clock, DeviceKeyStore, DispatchError,
     Fanout, ObservationEvents, ReadingStore, RegistrationEvents, SensorStore, SimulatorControl,
     ThresholdStore,
 };
+use crate::kernel::registry::PluginRegistry;
 use crate::types::building::RegisteredBuilding;
-use crate::types::event::{AlertPayload, TelemetryEvent};
+use crate::types::event::AlertPayload;
 use crate::types::plugin::{
-    ActionSpec, Aggregation, FieldKind, FieldSpec, LimitSpec, MAX, MetricDescriptor, SensorPlugin,
-    validate_reading,
+    ActionSpec, Aggregation, FieldKind, FieldSpec, LimitSpec, MAX, Metric, MetricDescriptor,
 };
 use crate::types::query::Bucket;
 use crate::types::reading::{BuildingTotal, Reading};
@@ -17,9 +18,9 @@ use crate::types::threshold::{self, Bounds, RoomTemperatureLimit, TemperatureLim
 use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-static FAKE_DESCRIPTOR: MetricDescriptor = MetricDescriptor {
+const FAKE_DESCRIPTOR: MetricDescriptor = MetricDescriptor {
     key: "fake",
     label: "Fake",
     interface_name: "IFake",
@@ -32,34 +33,28 @@ static FAKE_DESCRIPTOR: MetricDescriptor = MetricDescriptor {
     aggregation: Aggregation::Average,
 };
 
-pub struct FakePlugin {
-    pub key: &'static str,
-}
-
-impl Default for FakePlugin {
-    fn default() -> Self {
-        Self { key: "fake" }
+/// A metric with every limit end and two actions, under any key.
+/// An `Ingest` over these metrics and this readings store; every other port is a default fake.
+pub fn fake_ingest(metric_keys: &[&'static str], readings: Arc<FakeReadings>) -> Ingest {
+    let metrics = metric_keys.iter().map(|&key| fake_metric(key)).collect();
+    Ingest {
+        registry: Arc::new(PluginRegistry::new(metrics).unwrap()),
+        readings,
+        thresholds: Arc::new(FakeThresholds::default()),
+        fanout: Arc::new(FakeFanout::default()),
+        alerts: Arc::new(FakeAlerts::default()),
+        buildings: Arc::new(FakeBuildings::default()),
+        clock: Arc::new(FixedClock::default()),
     }
 }
 
-impl SensorPlugin for FakePlugin {
-    fn key(&self) -> &'static str {
-        self.key
-    }
-
-    fn descriptor(&self) -> &MetricDescriptor {
-        &FAKE_DESCRIPTOR
-    }
-
-    fn validate(&self, payload: &Value) -> Result<Reading, Vec<String>> {
-        validate_reading(&FAKE_DESCRIPTOR, payload).map(|reading| Reading {
-            metric: self.key.to_owned(),
-            ..reading
-        })
-    }
-
-    fn actions(&self) -> &'static [ActionSpec] {
-        FAKE_ACTIONS
+pub fn fake_metric(key: &'static str) -> Metric {
+    Metric {
+        descriptor: MetricDescriptor {
+            key,
+            ..FAKE_DESCRIPTOR
+        },
+        actions: FAKE_ACTIONS,
     }
 }
 
@@ -549,18 +544,25 @@ impl BuildingDirectory for FakeDirectory {
 
 #[derive(Default)]
 pub struct FakeFanout {
-    pub published: Mutex<Vec<TelemetryEvent>>,
-    pub batches: Mutex<Vec<Vec<TelemetryEvent>>>,
+    pub published: Mutex<Vec<Reading>>,
+    pub batches: Mutex<Vec<Vec<Reading>>>,
+    pub ingested_at_ms: Mutex<Option<i64>>,
 }
 
 #[async_trait]
 impl Fanout for FakeFanout {
-    async fn publish_telemetry(&self, events: &[TelemetryEvent]) {
-        self.batches.lock().unwrap().push(events.to_vec());
+    async fn publish_telemetry(
+        &self,
+        _building_id: &str,
+        ingested_at_ms: i64,
+        readings: &[Reading],
+    ) {
+        *self.ingested_at_ms.lock().unwrap() = Some(ingested_at_ms);
+        self.batches.lock().unwrap().push(readings.to_vec());
         self.published
             .lock()
             .unwrap()
-            .extend(events.iter().cloned());
+            .extend(readings.iter().cloned());
     }
 }
 

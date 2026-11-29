@@ -22,20 +22,13 @@ pub struct Readings {
 }
 
 impl Readings {
-    fn known(&self, metric: &str) -> Result<(), DomainError> {
-        self.registry
-            .get(metric)
-            .map(|_| ())
-            .ok_or_else(|| DomainError::NotFound(format!("unknown sensor type: {metric}")))
-    }
-
     pub async fn latest(
         &self,
         metric: &str,
         building_id: &str,
         room_id: &str,
     ) -> Result<Reading, DomainError> {
-        self.known(metric)?;
+        self.registry.require(metric)?;
         self.store
             .latest(building_id, metric, room_id)
             .await?
@@ -51,7 +44,7 @@ impl Readings {
         metric: &str,
         building_id: &str,
     ) -> Result<Vec<Reading>, DomainError> {
-        self.known(metric)?;
+        self.registry.require(metric)?;
         Ok(self.store.latest_per_room(building_id, metric).await?)
     }
 
@@ -61,7 +54,7 @@ impl Readings {
         metric: &str,
         building_id: &str,
     ) -> Result<BuildingTotal, DomainError> {
-        self.known(metric)?;
+        self.registry.require(metric)?;
         self.store
             .building_total(building_id, metric)
             .await?
@@ -71,7 +64,7 @@ impl Readings {
     }
 
     pub async fn dashboard(&self, query: DashboardQuery<'_>) -> Result<Vec<Bucket>, DomainError> {
-        self.known(query.metric)?;
+        self.registry.require(query.metric)?;
         let now_ms = self.clock.now_ms();
         let range = TimeRange::parse(query.range, query.start_ms, query.end_ms, now_ms)
             .map_err(DomainError::Validation)?;
@@ -93,7 +86,7 @@ impl Readings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::fakes::{FakePlugin, FakeReadings, FixedClock, reading};
+    use crate::kernel::fakes::{FakeReadings, FixedClock, fake_metric, reading};
 
     const NOW: i64 = 1_700_000_000_000;
     const DAY_MS: i64 = 86_400_000;
@@ -105,8 +98,7 @@ mod tests {
 
     fn harness(store: FakeReadings) -> Harness {
         let store = Arc::new(store);
-        let registry =
-            Arc::new(PluginRegistry::new(vec![Box::new(FakePlugin::default())]).unwrap());
+        let registry = Arc::new(PluginRegistry::new(vec![fake_metric("fake")]).unwrap());
         let readings = Readings {
             registry,
             store: store.clone() as Arc<dyn ReadingStore>,

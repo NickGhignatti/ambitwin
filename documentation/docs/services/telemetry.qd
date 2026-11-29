@@ -54,13 +54,14 @@ Ports and adapters around a **microkernel**. `tests/architecture.rs` fails the b
 
 | Path | What it holds | Must not import |
 |---|---|---|
-| `src/types/` | Plain shapes: `Reading`, `Sensor`, `Bounds`, `LimitSpec`, `MetricDescriptor`, `SensorPlugin`, `DomainError` | anything else in the crate, any IO crate |
+| `src/types/` | Plain shapes: `Reading`, `Sensor`, `Bounds`, `LimitSpec`, `MetricDescriptor`, `Metric`, `DomainError` | anything else in the crate, any IO crate |
 | `src/kernel/` | The use cases: `ingest`, `observations`, `occupancy`, `readings`, `thresholds`, `sensors`, `actions`, `registration`, `simulation`, `devices`, `authz`, `registry`, plus `ports.rs` | `plugins`, `adapters`, IO crates |
-| `src/plugins/` | `temperature`, `people_count`, `co2`, `indoor_aqi`, `humidity`, `device_count`, `common` | `kernel`, `adapters`, IO crates, **another plugin** |
+| `src/plugins/` | `temperature`, `people_count`, `co2`, `indoor_aqi`, `humidity`, `device_count` | `kernel`, `adapters`, IO crates, **another plugin** |
 | `src/adapters/driven/` | `postgres/`, `redis_fanout`, `kafka_producer`, `twin_directory`, `dispatch`, `simulators`, `threshold_cache`, `building_cache` | |
-| `src/adapters/driving/` | `http_api/` (`controllers`, `claims`, `exceptions`), `kafka_consumer`, `occupancy_consumer` | `driven` |
+| `src/adapters/driving/` | `http_api/` (`controllers`, `claims`, `exceptions`), `kafka_consumer`, `occupancy_consumer`, `kafka_loop` (the read-handle-commit loop both share) | `driven` |
 | `src/adapters/ingest_auth.rs` | Signature checks, device keys | |
-| `src/lib.rs`, `src/main.rs` | The router. Start-up wiring | |
+| `src/lib.rs`, `src/main.rs` | The router. Start-up: picks the real adapters | |
+| `src/state.rs` | `AppState::new`: wires every use case, for `main.rs` and the API tests alike | |
 | `migrations/` | `0001` to `0008`, run at start | |
 
 IO crates the kernel may never name: `sqlx`, `redis`, `rdkafka`, `axum`, `reqwest`, `prometheus`. The kernel is pure logic, so its tests run against in-memory fakes.
@@ -68,7 +69,7 @@ IO crates the kernel may never name: `sqlx`, `redis`, `rdkafka`, `axum`, `reqwes
 .mermaid
     flowchart TD
         H["adapters/driving<br/>HTTP, Kafka consumers"] --> K["kernel<br/>Ingest, Observations, Registration, ..."]
-        K --> T["types<br/>Reading, Bounds, SensorPlugin"]
+        K --> T["types<br/>Reading, Bounds, Metric"]
         K --> P{{"ports"}}
         P -.-> A["adapters/driven<br/>Postgres, Redis, Kafka"]
         M["main.rs"] --> PL["plugins<br/>temperature, co2, ..."]
@@ -81,26 +82,27 @@ The kernel and the plugins **never import each other**. Only `main.rs` brings th
 
 ## Plugins: one file per kind of sensor
 
-A reading is **one metric and one number**, so every plugin checks readings the same way. A plugin is mostly data. The `SensorPlugin` trait is in `types/plugin.rs`:
+A reading is **one metric and one number**, so every plugin checks readings the same way. A plugin is data: one `Metric` struct, in `types/plugin.rs` so the kernel can hold it without importing a plugin:
 
 ```rust
-pub trait SensorPlugin: Send + Sync {
-    fn descriptor(&self) -> &MetricDescriptor;
+pub struct Metric {
+    pub descriptor: MetricDescriptor,
+    pub actions: &'static [ActionSpec],
+}
 
-    fn key(&self) -> &'static str { self.descriptor().key }
+impl Metric {
+    pub fn key(&self) -> &'static str { self.descriptor.key }
 
-    fn validate(&self, payload: &Value) -> Result<Reading, Vec<String>> {
-        validate_reading(self.descriptor(), payload)
+    pub fn validate(&self, payload: &Value) -> Result<Reading, Vec<String>> {
+        validate_reading(&self.descriptor, payload)
     }
-
-    fn actions(&self) -> &'static [ActionSpec] { &[] }
 }
 ```
 
 - `descriptor`: key, label, unit, what kind of number `value` is, and the limit.
-- `key`: its name (`temperature`). This is the `type` a reading carries.
-- `validate`: turn raw JSON into a checked `Reading`, or a list of complaints. The default is the same for every metric.
-- `actions`: which commands a device can get (default: none).
+- `actions`: which commands a device can get; `&[]` for none.
+- `key()`: its name (`temperature`). This is the `type` a reading carries.
+- `validate()`: turn raw JSON into a checked `Reading`, or a list of complaints. The same for every metric.
 
 ### The descriptor
 
@@ -137,7 +139,7 @@ Every reading, whatever the metric, must be exactly these four keys once the ker
 |---|---|
 | `buildingId` | non-empty string |
 | `roomId` | non-empty string |
-| `timestamp` | finite number |
+| `timestamp` | epoch milliseconds, from 0 (1970) to the year 9999 |
 | `value` | the metric's `value_kind` |
 
 ```rust
@@ -145,6 +147,7 @@ pub const READING_FIELDS: &[&str] = &["buildingId", "roomId", "timestamp", "valu
 ```
 
 - Any other key is refused: `co2: not a field of people_count.` A second measure cannot ride along.
+- A `timestamp` past the year 9999 is a unit mistake (nanoseconds sent as milliseconds). It is refused, not stored as 1970.
 - Every complaint is collected, not just the first: `value: must be a non-negative integer.`
 - The result is a `Reading`: building, room, metric, `ts_ms`, `value`. Nothing else is kept.
 
@@ -166,7 +169,7 @@ pub fn metric() -> Metric {
 }
 ```
 
-- `Metric` is the one struct in `plugins/common.rs` that every plugin file returns. It holds a descriptor and the actions.
+- Every plugin file returns a `Metric`: a descriptor and the actions.
 - The limit says: both ends can be set, a new building starts at 18 to 27.
 - The actions are `setTarget(target)`, `increase(step?)` and `decrease(step?)`.
 - A metric with no commands, like `people_count`, is the same call with `actions: &[]`.
@@ -223,8 +226,8 @@ pub fn metric() -> Metric {
         M->>R: RedisFanout::connect
         M->>M: HttpSimulators::from_json(SIMULATORS), Simulation::new
         M->>K: KafkaEvents::connect, ensure_topics in the background
-        M->>M: build Ingest, Registration, AppState
-        M->>K: spawn kafka_consumer, group building-registrations
+        M->>M: AppState::new(Dependencies): builds Ingest, Registration and the other use cases
+        M->>K: spawn kafka_consumer with AppState's Registration, group building-registrations
         M->>K: spawn occupancy_consumer, group estimated-occupancy
         M->>M: bind 0.0.0.0:PORT, serve telemetry::router
 
@@ -635,10 +638,8 @@ Each breach becomes **its own** alert, with the building and room names from the
 ### Step 4: the live tick
 
 ```rust
-let now_ms = self.clock.now_ms();
-let events: Vec<TelemetryEvent> = readings.iter().map(|reading| TelemetryEvent::from_reading(reading, now_ms)).collect();
-self.fanout.publish_telemetry(&events).await;
-Ok(events.len())
+self.fanout.publish_telemetry(building_id, self.clock.now_ms(), &readings).await;
+Ok(readings.len())
 ```
 
 All the readings become **one** tick on `telemetry:raw`. The answer is `202 {"accepted":true,"readings":40}`.
@@ -702,9 +703,9 @@ pub async fn accept(&self, body: &[u8]) -> Result<(), DomainError> {
         return Err(DomainError::Validation(problems.join(" ")));
     }
     let sensors = self.sensors.by_building(&tick.building_id).await?;
-    let readings = room_readings(&tick, &sensors);
-    if !readings.is_empty() {
-        self.ingest.accept(&tick.building_id, &readings).await?;
+    // a big building has more rooms than one batch may carry
+    for batch in room_readings(&tick, &sensors).chunks(MAX_BATCH_READINGS) {
+        self.ingest.accept(&tick.building_id, batch).await?;
     }
     Ok(self.events.publish_observations(&tick.building_id, body).await?)
 }
@@ -713,7 +714,7 @@ pub async fn accept(&self, body: &[u8]) -> Result<(), DomainError> {
 1. Parse the tick. **Unknown fields are refused**: the bytes travel on to Kafka as received, and a stray `mac` field would travel with them.
 2. `problems()` (from the shared crate) checks the tick against the contract. Any problem: `400`, nothing published.
 3. Load the building's sensors and turn the tick into **counts per room**.
-4. Store those counts through the normal `Ingest` path.
+4. Store those counts through the normal `Ingest` path, in batches of 500: a building with 300 router rooms and a `devicesPerPerson` factor makes 600 readings.
 5. Publish the **received bytes** (never a re-serialised copy) to `wifi-observations`, keyed by the building.
 
 ### Counting phones per room
@@ -811,6 +812,7 @@ Each room becomes an `estimated_occupancy` reading and goes through the same `In
 
 - Group `estimated-occupancy`, starts at the earliest offset, commits by hand. After an outage the missed counts are read from the topic.
 - An unreadable or refused message is dropped and committed. A store failure is not committed: the consumer reconnects after 5 s and reads it again.
+- The loop is `kafka_loop::spawn`, shared with the registration consumer. Each consumer only gives its settings and a `MessageHandler`, which answers `Settled` or `Retry` per message.
 - `estimated_occupancy` has no limit and never alerts.
 
 .mermaid
@@ -1113,9 +1115,9 @@ The unique key `building_id, metric, room_id, ts` is what makes a repeated batch
 | Name | What it counts |
 |---|---|
 | `telemetry_ingest_total{metric, outcome}` | Readings `accepted`, batches `invalid`, `unsigned`, `bad_signature` |
-| `telemetry_ingest_persist_failures_total`, `…_persist_duration_seconds` | Insert failures and time |
+| `telemetry_ingest_persist_failures_total`, `…_persist_duration_seconds` | Readings lost to a failed insert, by metric; time of one batch insert, one sample per batch |
 | `telemetry_threshold_breaches_total{metric, direction}` | Breaches found |
-| `telemetry_alerts_published_total{topic, outcome}` | Kafka answers to alerts |
+| `telemetry_alerts_published_total{channel, outcome}` | Kafka answers to alerts; `channel` holds the topic |
 | `telemetry_published_total{outcome}` | Redis publishes |
 | `telemetry_registration_total{outcome}`, `…_duration_seconds` | `ready`, `failed`, `unacknowledged` |
 | `telemetry_occupancy_ticks_total` | Room-count messages |
@@ -1145,6 +1147,8 @@ just test telemetry-integration   # tests/*.rs against throwaway TimescaleDB, Re
 | `tests/registration.rs` | Ready answer. A repeat converges. Failed with reason. A bad message does not stop the consumer. A request sent before start is answered. An unpublished answer is read again |
 | `tests/cedar_conformance.rs` | Cedar decisions match the shared golden cases |
 | `tests/architecture.rs` | The layering rules in the table above |
+
+The fakes live once, in `src/kernel/fakes.rs`. `tests/` reaches them through the `fakes` feature, which `Cargo.toml` turns on for its own dev-dependency on the crate.
 
 ---
 

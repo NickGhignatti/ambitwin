@@ -44,43 +44,43 @@ pub struct DashboardParams {
 }
 
 async fn read(state: &AppState, claims: &GatewayClaims, building: &str) -> Result<(), DomainError> {
-    let domains = state
-        .directory
-        .domains_of(building, &claims.raw)
-        .await
-        .map_err(|error| {
-            log::error!("domain lookup failed for {building}: {error}");
-            DomainError::Forbidden("Not authorized for this building".to_owned())
-        })?;
-    match domains.iter().any(|d| authz::is_member_of(claims, d)) {
-        true => Ok(()),
-        false => {
-            metrics::record_authz_denial("read");
-            Err(DomainError::Forbidden(
-                "Not authorized for this building".to_owned(),
-            ))
-        }
-    }
+    require(state, claims, building, "read", |domains| {
+        domains
+            .iter()
+            .any(|domain| authz::is_member_of(claims, domain))
+    })
+    .await
 }
 
 async fn edit(state: &AppState, claims: &GatewayClaims, building: &str) -> Result<(), DomainError> {
+    require(state, claims, building, "edit", |domains| {
+        authz::can_edit_domains(claims, domains)
+    })
+    .await
+}
+
+/// A failed domain lookup is a denial too: telemetry cannot tell whose building it is.
+async fn require(
+    state: &AppState,
+    claims: &GatewayClaims,
+    building: &str,
+    action: &str,
+    is_allowed: impl Fn(&[String]) -> bool,
+) -> Result<(), DomainError> {
+    let denied = || DomainError::Forbidden("Not authorized for this building".to_owned());
     let domains = state
         .directory
         .domains_of(building, &claims.raw)
         .await
         .map_err(|error| {
             log::error!("domain lookup failed for {building}: {error}");
-            DomainError::Forbidden("Not authorized for this building".to_owned())
+            denied()
         })?;
-    match authz::can_edit_domains(claims, &domains) {
-        true => Ok(()),
-        false => {
-            metrics::record_authz_denial("edit");
-            Err(DomainError::Forbidden(
-                "Not authorized for this building".to_owned(),
-            ))
-        }
+    if is_allowed(&domains) {
+        return Ok(());
     }
+    metrics::record_authz_denial(action);
+    Err(denied())
 }
 
 fn reading_json(reading: &Reading) -> Value {
@@ -138,14 +138,14 @@ pub async fn contracts(State(state): State<Arc<AppState>>) -> Json<ServiceMetric
         .all()
         .iter()
         .map(|plugin| {
-            let descriptor = plugin.descriptor();
+            let descriptor = &plugin.descriptor;
             MetricContract {
                 kind: descriptor.key.to_owned(),
                 label: descriptor.label.to_owned(),
                 interface: descriptor.interface_name.to_owned(),
                 unit: descriptor.unit.map(str::to_owned),
                 actions: plugin
-                    .actions()
+                    .actions
                     .iter()
                     .map(|action| ActionContract {
                         name: action.name.to_owned(),
@@ -233,6 +233,14 @@ pub async fn observations(State(state): State<Arc<AppState>>, body: Bytes) -> Re
     }
 }
 
+/// Awaits one store query and records how long it took under `query`.
+async fn timed<T>(query: &str, call: impl std::future::Future<Output = T>) -> T {
+    let started = Instant::now();
+    let answer = call.await;
+    metrics::record_query(query, started.elapsed());
+    answer
+}
+
 pub async fn latest(
     State(state): State<Arc<AppState>>,
     Path(sensor_type): Path<String>,
@@ -243,13 +251,13 @@ pub async fn latest(
     let room_id = query
         .room_id
         .ok_or_else(|| DomainError::Validation("roomId: must be a non-empty string.".to_owned()))?;
-    let started = Instant::now();
-    let reading = state
-        .readings
-        .latest(&sensor_type, &query.building, &room_id)
-        .await;
-    metrics::record_query("latest", started.elapsed());
-    let reading = reading?;
+    let reading = timed(
+        "latest",
+        state
+            .readings
+            .latest(&sensor_type, &query.building, &room_id),
+    )
+    .await?;
     Ok(Json(json!({ "data": reading_json(&reading) })))
 }
 
@@ -260,13 +268,13 @@ pub async fn entire_building(
     claims: GatewayClaims,
 ) -> Result<Json<Value>, DomainError> {
     read(&state, &claims, &query.building).await?;
-    let started = Instant::now();
-    let rows = state
-        .readings
-        .entire_building(&sensor_type, &query.building)
-        .await;
-    metrics::record_query("entire_building", started.elapsed());
-    let rows = rows?;
+    let rows = timed(
+        "entire_building",
+        state
+            .readings
+            .entire_building(&sensor_type, &query.building),
+    )
+    .await?;
     let data: Vec<Value> = rows.iter().map(reading_json).collect();
     Ok(Json(json!({ "data": data })))
 }
@@ -278,10 +286,9 @@ pub async fn dashboard(
     claims: GatewayClaims,
 ) -> Result<Json<Value>, DomainError> {
     read(&state, &claims, &params.building).await?;
-    let started = Instant::now();
-    let buckets = state
-        .readings
-        .dashboard(DashboardQuery {
+    let buckets = timed(
+        "dashboard",
+        state.readings.dashboard(DashboardQuery {
             metric: &sensor_type,
             building_id: &params.building,
             room_id: params.room_id.as_deref(),
@@ -289,10 +296,9 @@ pub async fn dashboard(
             start_ms: params.start,
             end_ms: params.end,
             agg: params.agg_mode.as_deref(),
-        })
-        .await;
-    metrics::record_query("dashboard", started.elapsed());
-    let buckets = buckets?;
+        }),
+    )
+    .await?;
     let data: Vec<Value> = buckets
         .iter()
         .map(|bucket| json!({ "timestamp": bucket.ts_ms, "value": bucket.value }))
@@ -307,7 +313,7 @@ pub async fn building_sensors(
 ) -> Result<Json<Value>, DomainError> {
     read(&state, &claims, &building_id).await?;
     let sensors = state.sensors.by_building(&building_id).await?;
-    let data = state.with_actions(&sensors).await;
+    let data = state.with_actions(&sensors);
     Ok(Json(json!({ "data": data })))
 }
 
@@ -350,13 +356,13 @@ pub async fn connected_devices(
     claims: GatewayClaims,
 ) -> Result<Json<Value>, DomainError> {
     read(&state, &claims, &building_id).await?;
-    let started = Instant::now();
-    let total = state
-        .readings
-        .building_total(TOTAL_DEVICE_COUNT, &building_id)
-        .await;
-    metrics::record_query("connected_devices", started.elapsed());
-    let total = total?;
+    let total = timed(
+        "connected_devices",
+        state
+            .readings
+            .building_total(TOTAL_DEVICE_COUNT, &building_id),
+    )
+    .await?;
     Ok(Json(json!({
         "buildingId": building_id,
         // Each room's count is a validated non-negative integer, so their sum is one too.
@@ -389,7 +395,7 @@ pub async fn room_sensors(
 ) -> Result<Json<Value>, DomainError> {
     read(&state, &claims, &building_id).await?;
     let sensors = state.sensors.by_room(&building_id, &room_id).await?;
-    let data = state.with_actions(&sensors).await;
+    let data = state.with_actions(&sensors);
     Ok(Json(json!({ "data": data })))
 }
 
@@ -503,7 +509,7 @@ pub async fn building_threshold(
     read(&state, &claims, &building_id).await?;
     let bounds = state
         .thresholds
-        .get_building_threshold_by_metric(&sensor_type, &building_id)
+        .building_bounds(&sensor_type, &building_id)
         .await?;
     Ok(Json(json!({ "data": bounds })))
 }
@@ -518,14 +524,12 @@ pub async fn patch_building_threshold(
     let patch: Bounds = object(body)?;
     let stored = state
         .thresholds
-        .update_building(&sensor_type, &building_id, &patch)
+        .update(&sensor_type, &building_id, None, &patch)
         .await?;
     Ok(Json(json!({ "data": stored })))
 }
 
-/// Sets one metric's threshold for many rooms at once. Registering a building is the case
-/// this exists for: it would otherwise be one request per room, each paying its own edge
-/// auth round trip, with no way to reject the set as a whole.
+/// Sets one metric's limit for many rooms in one request, all-or-nothing.
 pub async fn patch_room_thresholds(
     State(state): State<Arc<AppState>>,
     Path((sensor_type, building_id)): Path<(String, String)>,
@@ -556,7 +560,7 @@ pub async fn patch_room_threshold(
     let patch: Bounds = object(body)?;
     let stored = state
         .thresholds
-        .update_room(&sensor_type, &building_id, &room_id, &patch)
+        .update(&sensor_type, &building_id, Some(&room_id), &patch)
         .await?;
     Ok(Json(json!({ "data": stored })))
 }

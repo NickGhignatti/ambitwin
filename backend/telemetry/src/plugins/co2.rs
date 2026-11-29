@@ -1,5 +1,4 @@
-use crate::plugins::common::Metric;
-use crate::types::plugin::{Aggregation, FieldKind, LimitSpec, MetricDescriptor};
+use crate::types::plugin::{Aggregation, FieldKind, LimitSpec, Metric, MetricDescriptor};
 
 /// Carbon dioxide in the air of a room.
 pub fn metric() -> Metric {

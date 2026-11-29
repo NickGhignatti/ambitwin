@@ -10,7 +10,6 @@ use rdkafka::ClientConfig;
 use rdkafka::admin::{AdminClient, AdminOptions, NewTopic, TopicReplication};
 use rdkafka::client::DefaultClientContext;
 use rdkafka::producer::{FutureProducer, FutureRecord};
-use serde_json::Value;
 use std::time::Duration;
 use twin_schema::RegistrationCompleted;
 
@@ -35,6 +34,15 @@ impl KafkaEvents {
         let brokers = brokers.to_owned();
         tokio::spawn(async move { ensure_topics(&brokers).await });
         Ok(Self { producer })
+    }
+
+    async fn send(&self, topic: &str, key: &str, payload: &[u8]) -> anyhow::Result<()> {
+        let record = FutureRecord::to(topic).key(key).payload(payload);
+        self.producer
+            .send(record, PRODUCE_TIMEOUT)
+            .await
+            .map_err(|(error, _)| anyhow::anyhow!("kafka produce failed: {error}"))?;
+        Ok(())
     }
 }
 
@@ -71,14 +79,6 @@ pub async fn ensure_topics(brokers: &str) {
     }
 }
 
-pub fn alert_key(alert: &AlertPayload) -> String {
-    alert.partition_key()
-}
-
-pub fn alert_json(alert: &AlertPayload) -> Value {
-    serde_json::to_value(alert).expect("an alert always serialises")
-}
-
 #[async_trait]
 impl RegistrationEvents for KafkaEvents {
     async fn publish_completed(
@@ -91,31 +91,19 @@ impl RegistrationEvents for KafkaEvents {
             Err(error) => RegistrationCompleted::failed(building_id, error),
         })
         .expect("a registration completion always serialises");
-
-        let record = FutureRecord::to(BUILDING_REGISTRATION_COMPLETED_TOPIC)
-            .key(building_id)
-            .payload(&payload);
-
-        self.producer
-            .send(record, PRODUCE_TIMEOUT)
-            .await
-            .map_err(|(error, _)| anyhow::anyhow!("kafka produce failed: {error}"))?;
-        Ok(())
+        self.send(
+            BUILDING_REGISTRATION_COMPLETED_TOPIC,
+            building_id,
+            payload.as_bytes(),
+        )
+        .await
     }
 }
 
 #[async_trait]
 impl ObservationEvents for KafkaEvents {
     async fn publish_observations(&self, building_id: &str, body: &[u8]) -> anyhow::Result<()> {
-        let record = FutureRecord::to(WIFI_OBSERVATIONS_TOPIC)
-            .key(building_id)
-            .payload(body);
-
-        self.producer
-            .send(record, PRODUCE_TIMEOUT)
-            .await
-            .map_err(|(error, _)| anyhow::anyhow!("kafka produce failed: {error}"))?;
-        Ok(())
+        self.send(WIFI_OBSERVATIONS_TOPIC, building_id, body).await
     }
 }
 
@@ -124,8 +112,8 @@ impl Alerts for KafkaEvents {
     async fn publish_breach(&self, alert: &AlertPayload) {
         metrics::record_breach(&alert.metric, alert.direction.wire_name());
 
-        let key = alert_key(alert);
-        let payload = alert_json(alert).to_string();
+        let key = alert.partition_key();
+        let payload = serde_json::to_string(alert).expect("an alert always serialises");
         let record = FutureRecord::to(ALERTS_TOPIC).key(&key).payload(&payload);
 
         match self.producer.send_result(record) {
@@ -173,7 +161,8 @@ mod tests {
 
     #[test]
     fn a_high_breach_keeps_the_node_alert_shape() {
-        let body = alert_json(&alert("temperature", 26.0, BoundDirection::Above, 25.0));
+        let body =
+            serde_json::to_value(alert("temperature", 26.0, BoundDirection::Above, 25.0)).unwrap();
         assert_eq!(body["buildingId"], "b1");
         assert_eq!(body["roomId"], "r1");
         assert_eq!(body["value"], 26.0);
@@ -185,7 +174,8 @@ mod tests {
 
     #[test]
     fn a_low_breach_reports_the_direction_as_low() {
-        let body = alert_json(&alert("temperature", 14.0, BoundDirection::Below, 18.0));
+        let body =
+            serde_json::to_value(alert("temperature", 14.0, BoundDirection::Below, 18.0)).unwrap();
         assert_eq!(body["direction"], "low");
     }
 
@@ -199,7 +189,7 @@ mod tests {
     #[test]
     fn every_room_keys_its_alerts_so_a_partition_keeps_their_order() {
         assert_eq!(
-            alert_key(&alert("temperature", 26.0, BoundDirection::Above, 25.0)),
+            alert("temperature", 26.0, BoundDirection::Above, 25.0).partition_key(),
             "b1:r1"
         );
     }

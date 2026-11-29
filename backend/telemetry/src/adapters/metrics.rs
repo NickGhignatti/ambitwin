@@ -1,11 +1,10 @@
 use axum::extract::{MatchedPath, Request};
-use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use prometheus::core::Collector;
 use prometheus::{
-    Encoder, Histogram, HistogramVec, IntCounterVec, IntGaugeVec, Registry, TextEncoder,
-    register_histogram_vec_with_registry, register_histogram_with_registry,
-    register_int_counter_vec_with_registry, register_int_gauge_vec_with_registry,
+    Encoder, Histogram, HistogramOpts, HistogramVec, IntCounterVec, IntGaugeVec, Opts, Registry,
+    TextEncoder,
 };
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -15,157 +14,151 @@ pub static REGISTRY: LazyLock<Registry> = LazyLock::new(Registry::new);
 const LABELS: &[&str] = &["method", "route", "status_code"];
 const UNMATCHED_ROUTE: &str = "unmatched";
 
-pub static HTTP_REQUESTS_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
-    register_int_counter_vec_with_registry!(
+fn registered<Metric: Collector + Clone + 'static>(metric: prometheus::Result<Metric>) -> Metric {
+    let metric = metric.expect("metric can be created");
+    REGISTRY
+        .register(Box::new(metric.clone()))
+        .expect("metric registers once");
+    metric
+}
+
+fn counter(name: &str, help: &str, labels: &[&str]) -> IntCounterVec {
+    registered(IntCounterVec::new(Opts::new(name, help), labels))
+}
+
+fn histogram(name: &str, help: &str, labels: &[&str], buckets: Vec<f64>) -> HistogramVec {
+    registered(HistogramVec::new(
+        HistogramOpts::new(name, help).buckets(buckets),
+        labels,
+    ))
+}
+
+static HTTP_REQUESTS_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    counter(
         "telemetry_http_requests_total",
         "Total number of HTTP requests",
         LABELS,
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static HTTP_REQUESTS_ERROR: LazyLock<IntCounterVec> = LazyLock::new(|| {
-    register_int_counter_vec_with_registry!(
+static HTTP_REQUESTS_ERROR: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    counter(
         "telemetry_http_error_requests_total",
         "Total number of HTTP requests that failed with a server (5xx) error",
         LABELS,
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static HTTP_REQUEST_DURATION: LazyLock<HistogramVec> = LazyLock::new(|| {
-    register_histogram_vec_with_registry!(
+static HTTP_REQUEST_DURATION: LazyLock<HistogramVec> = LazyLock::new(|| {
+    histogram(
         "telemetry_http_request_duration_seconds",
         "Duration of HTTP requests in seconds",
         LABELS,
         vec![0.05, 0.1, 0.3, 0.5, 1.0, 2.0, 5.0],
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static INGEST_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
-    register_int_counter_vec_with_registry!(
+static INGEST_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    counter(
         "telemetry_ingest_total",
         "Telemetry readings offered to the service, by outcome",
         &["metric", "outcome"],
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static INGEST_PERSIST_FAILURES: LazyLock<IntCounterVec> = LazyLock::new(|| {
-    register_int_counter_vec_with_registry!(
+static INGEST_PERSIST_FAILURES: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    counter(
         "telemetry_ingest_persist_failures_total",
         "Readings accepted but never persisted",
         &["metric"],
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static INGEST_PERSIST_DURATION: LazyLock<HistogramVec> = LazyLock::new(|| {
-    register_histogram_vec_with_registry!(
-        "telemetry_ingest_persist_duration_seconds",
-        "Time spent persisting a reading",
-        &["metric"],
-        vec![0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0],
-        REGISTRY
-    )
-    .expect("metric can be created")
+static INGEST_PERSIST_DURATION: LazyLock<Histogram> = LazyLock::new(|| {
+    registered(Histogram::with_opts(
+        HistogramOpts::new(
+            "telemetry_ingest_persist_duration_seconds",
+            "Time one batch insert takes",
+        )
+        .buckets(vec![0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0]),
+    ))
 });
 
-pub static THRESHOLD_BREACHES: LazyLock<IntCounterVec> = LazyLock::new(|| {
-    register_int_counter_vec_with_registry!(
+static THRESHOLD_BREACHES: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    counter(
         "telemetry_threshold_breaches_total",
         "Readings that breached a configured bound",
         &["metric", "direction"],
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static ALERTS_PUBLISHED: LazyLock<IntCounterVec> = LazyLock::new(|| {
-    register_int_counter_vec_with_registry!(
+static ALERTS_PUBLISHED: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    counter(
         "telemetry_alerts_published_total",
-        "Breach alerts published to Redis, by channel and outcome",
+        "Breach alerts produced to Kafka, by topic (channel) and outcome",
         &["channel", "outcome"],
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static TELEMETRY_PUBLISHED: LazyLock<IntCounterVec> = LazyLock::new(|| {
-    register_int_counter_vec_with_registry!(
+static TELEMETRY_PUBLISHED: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    counter(
         "telemetry_published_total",
         "Telemetry events published to Redis, by outcome",
         &["outcome"],
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static REGISTRATION_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
-    register_int_counter_vec_with_registry!(
+static REGISTRATION_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    counter(
         "telemetry_registration_total",
         "Building registrations resolved, by outcome",
         &["outcome"],
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static OCCUPANCY_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
-    register_int_counter_vec_with_registry!(
+static OCCUPANCY_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    counter(
         "telemetry_occupancy_ticks_total",
         "Room counts from digital-twin read from Kafka, by outcome",
         &["outcome"],
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static REGISTRATION_DURATION: LazyLock<Histogram> = LazyLock::new(|| {
-    register_histogram_with_registry!(
-        "telemetry_registration_duration_seconds",
-        "Time from registration request to resolution",
-        vec![0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0],
-        REGISTRY
-    )
-    .expect("metric can be created")
+static REGISTRATION_DURATION: LazyLock<Histogram> = LazyLock::new(|| {
+    registered(Histogram::with_opts(
+        HistogramOpts::new(
+            "telemetry_registration_duration_seconds",
+            "Time from registration request to resolution",
+        )
+        .buckets(vec![0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0]),
+    ))
 });
 
-pub static QUERY_DURATION: LazyLock<HistogramVec> = LazyLock::new(|| {
-    register_histogram_vec_with_registry!(
+static QUERY_DURATION: LazyLock<HistogramVec> = LazyLock::new(|| {
+    histogram(
         "telemetry_query_duration_seconds",
         "Read-path latency by query shape",
         &["query"],
         vec![0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5],
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static AUTHZ_DENIALS: LazyLock<IntCounterVec> = LazyLock::new(|| {
-    register_int_counter_vec_with_registry!(
+static AUTHZ_DENIALS: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    counter(
         "telemetry_authz_denials_total",
         "Requests denied by Cedar, by action",
         &["action"],
-        REGISTRY
     )
-    .expect("metric can be created")
 });
 
-pub static DB_POOL_CONNECTIONS: LazyLock<IntGaugeVec> = LazyLock::new(|| {
-    register_int_gauge_vec_with_registry!(
-        "telemetry_db_pool_connections",
-        "Postgres pool connections by state",
+static DB_POOL_CONNECTIONS: LazyLock<IntGaugeVec> = LazyLock::new(|| {
+    registered(IntGaugeVec::new(
+        Opts::new(
+            "telemetry_db_pool_connections",
+            "Postgres pool connections by state",
+        ),
         &["state"],
-        REGISTRY
-    )
-    .expect("metric can be created")
+    ))
 });
 
 pub fn record_ingest(metric: &str, outcome: &str) {
@@ -176,10 +169,8 @@ pub fn record_persist_failure(metric: &str) {
     INGEST_PERSIST_FAILURES.with_label_values(&[metric]).inc();
 }
 
-pub fn record_persist_duration(metric: &str, duration: Duration) {
-    INGEST_PERSIST_DURATION
-        .with_label_values(&[metric])
-        .observe(duration.as_secs_f64());
+pub fn record_persist_duration(duration: Duration) {
+    INGEST_PERSIST_DURATION.observe(duration.as_secs_f64());
 }
 
 pub fn record_breach(metric: &str, direction: &str) {
@@ -269,10 +260,6 @@ pub async fn metrics_handler() -> impl IntoResponse {
     ([(axum::http::header::CONTENT_TYPE, content_type)], buffer)
 }
 
-pub async fn health() -> StatusCode {
-    StatusCode::OK
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,7 +277,7 @@ mod tests {
 
     fn app() -> Router {
         Router::new()
-            .route("/health", get(health))
+            .route("/health", get(|| async { "ok" }))
             .route("/metrics", get(metrics_handler))
             .route("/{sensorType}/latest", get(|| async { "ok" }))
             .layer(middleware::from_fn(track_metrics))

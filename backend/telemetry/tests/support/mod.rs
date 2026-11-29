@@ -1,6 +1,5 @@
 #![allow(dead_code)]
 
-pub mod fakes;
 pub mod test_app;
 
 use sqlx::postgres::PgPoolOptions;

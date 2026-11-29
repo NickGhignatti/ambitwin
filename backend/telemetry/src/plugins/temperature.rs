@@ -1,6 +1,5 @@
-use crate::plugins::common::Metric;
 use crate::types::plugin::{
-    ActionSpec, Aggregation, FieldKind, FieldSpec, LimitSpec, MetricDescriptor,
+    ActionSpec, Aggregation, FieldKind, FieldSpec, LimitSpec, Metric, MetricDescriptor,
 };
 
 static ACTIONS: &[ActionSpec] = &[

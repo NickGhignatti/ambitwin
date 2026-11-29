@@ -1,5 +1,4 @@
-use crate::plugins::common::Metric;
-use crate::types::plugin::{Aggregation, FieldKind, LimitSpec, MetricDescriptor};
+use crate::types::plugin::{Aggregation, FieldKind, LimitSpec, Metric, MetricDescriptor};
 
 /// Relative humidity: below 30 % the air is dry, above 60 % mould can grow.
 pub fn metric() -> Metric {

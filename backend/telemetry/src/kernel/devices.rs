@@ -51,7 +51,7 @@ impl DeviceCatalog {
             .into_iter()
             .flat_map(|device| device.metrics.iter())
             .filter_map(|metric| registry.get(metric))
-            .flat_map(|plugin| plugin.actions().iter().map(|action| action.name))
+            .flat_map(|plugin| plugin.actions.iter().map(|action| action.name))
             .collect();
         actions.sort_unstable();
         actions.dedup();
@@ -62,17 +62,12 @@ impl DeviceCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::fakes::FakePlugin;
+    use crate::kernel::fakes::fake_metric;
     use crate::kernel::registry::PluginRegistry;
     use crate::types::device::DeviceKind;
 
     fn registry(keys: &[&'static str]) -> PluginRegistry {
-        PluginRegistry::new(
-            keys.iter()
-                .map(|&key| Box::new(FakePlugin { key }) as Box<_>)
-                .collect(),
-        )
-        .unwrap()
+        PluginRegistry::new(keys.iter().map(|&key| fake_metric(key)).collect()).unwrap()
     }
 
     const fn device(key: &'static str, metrics: &'static [&'static str]) -> DeviceKind {
@@ -143,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_device_offers_every_action_its_metrics_declare_once() {
-        // FakePlugin declares setTarget and increase for every key.
+        // fake_metric declares setTarget and increase for every key.
         let registry = registry(&["total", "ratio"]);
         let catalog =
             DeviceCatalog::new(vec![device("router", &["total", "ratio"])], &registry).unwrap();

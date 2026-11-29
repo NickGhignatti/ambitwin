@@ -20,15 +20,7 @@ struct Configured {
 #[serde(rename_all = "camelCase")]
 struct StartBody<'a> {
     building_id: &'a str,
-    sensors: Vec<SensorBody<'a>>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SensorBody<'a> {
-    sensor_id: &'a str,
-    sensor_type: &'a str,
-    room_id: &'a str,
+    sensors: &'a [SimulatedSensor],
 }
 
 #[derive(Serialize)]
@@ -95,10 +87,10 @@ async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Dis
         .send()
         .await
         .map_err(|error| DispatchError::Unreachable(error.to_string()))?;
-    match response.status().is_success() {
-        true => Ok(response),
-        false => Err(DispatchError::Status(response.status().as_u16())),
+    if !response.status().is_success() {
+        return Err(DispatchError::Status(response.status().as_u16()));
     }
+    Ok(response)
 }
 
 #[async_trait]
@@ -111,14 +103,7 @@ impl SimulatorControl for HttpSimulators {
     ) -> Result<(), DispatchError> {
         let body = StartBody {
             building_id,
-            sensors: sensors
-                .iter()
-                .map(|sensor| SensorBody {
-                    sensor_id: &sensor.sensor_id,
-                    sensor_type: &sensor.sensor_type,
-                    room_id: &sensor.room_id,
-                })
-                .collect(),
+            sensors,
         };
         let url = self.url(simulator, "/control/start")?;
         send(self.client.post(url).json(&body)).await.map(drop)

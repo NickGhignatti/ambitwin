@@ -15,7 +15,7 @@ Hexagon + microkernel, enforced by `tests/architecture.rs` — read it before re
 |---|---|---|
 | `src/types/` | Plain shapes: reading, sensor, threshold, plugin specs, errors. | anything else in the crate, any IO crate |
 | `src/kernel/` | Use cases: `ingest`, `observations`, `readings`, `thresholds`, `sensors`, `actions`, `registration`, `simulation`, `authz`, `registry` + `ports.rs`. | `crate::plugins`, `crate::adapters`, IO crates |
-| `src/plugins/` | One file per metric: `temperature`, `people_count`, `co2`, `indoor_aqi`, `humidity`, `device_count` (+ `common`). | `crate::kernel`, `crate::adapters`, IO crates, **any sibling plugin** |
+| `src/plugins/` | One file per metric: `temperature`, `people_count`, `co2`, `indoor_aqi`, `humidity`, `device_count`. | `crate::kernel`, `crate::adapters`, IO crates, **any sibling plugin** |
 | `src/adapters/` | Postgres, Kafka, Redis fanout, twin directory, simulators, threshold cache, ingest auth, HTTP API. | — |
 
 IO crates the core may never name: `sqlx`, `redis`, `rdkafka`, `axum`, `reqwest`, `prometheus`.
@@ -52,7 +52,7 @@ actions are the union of its device's metrics' actions.
 `plugins::devices()`.** A plugin with a limit also
 joins `telemetry_schema::ALERTABLE_METRICS` (test-enforced) — that is its delivery path in
 notification. A plugin is data: a `MetricDescriptor` (`key`, `label`, `interface_name`, `unit`, `aggregation`,
-`value_kind`, `limit: LimitSpec`) in one generic `Metric` (`plugins/common.rs`), plus optional
+`value_kind`, `limit: LimitSpec`) in one generic `Metric` (`types/plugin.rs`), plus optional
 `actions`; `PluginRegistry::new` rejects two plugins sharing a key. Plugins never import each other. `/contracts` serves what the registry holds, and dashboard parses that
 same `telemetry_schema` definition, so a rename is a compile error rather than an empty
 catalog at runtime.

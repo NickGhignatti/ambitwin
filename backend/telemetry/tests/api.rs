@@ -1054,9 +1054,8 @@ async fn the_catalog_deserialises_into_the_shape_dashboard_parses() {
     );
 }
 
-// Three producers in three languages build this body by hand and no Rust type describes it,
-// so these bytes are the only agreement between them. A rejected batch is dropped by its
-// producer and logged: readings stop arriving with nothing failing anywhere.
+// three producers in three languages build this body by hand: these bytes are their only contract,
+// and a rejected batch only stops readings arriving, with nothing failing
 const INGEST_FIXTURE: &str = include_str!("../../../schemas/fixtures/ingest-batch.json");
 
 fn ingest_fixture() -> serde_json::Value {
@@ -1239,9 +1238,8 @@ async fn a_wifi_tick_over_one_mebibyte_is_too_large() {
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
-// The shared struct cannot catch a descriptor or handler change: both producers and the
-// consumer would move together and still agree, while the frontend -- which reads these
-// bytes and no Rust type -- silently gets an empty catalog. Only the fixture sees it.
+// the frontend reads these bytes, not the shared struct: only the fixture catches a change
+// that would give it an empty catalog
 #[tokio::test]
 async fn every_metric_the_fixture_pins_is_served_byte_for_byte() {
     const FIXTURE: &str = include_str!("../../../schemas/fixtures/metric-contract.json");
@@ -1366,8 +1364,7 @@ async fn every_room_threshold_can_be_set_in_one_request() {
     assert_eq!(breached, vec![12.0, 20.0]);
 }
 
-/// The reason the endpoint takes a batch at all: one bad bound must not leave half the
-/// rooms written, the way eighteen separate requests would.
+// why the endpoint takes a batch: one bad bound must not leave half the rooms written
 #[tokio::test]
 async fn one_bad_room_rejects_the_whole_batch_and_writes_nothing() {
     let app = test_app(fresh_db("bulkbad").await, vec!["eng"]).await;
