@@ -1,7 +1,7 @@
 pub mod actions;
 pub mod authz;
 pub mod devices;
-#[cfg(test)]
+#[cfg(any(test, feature = "fakes"))]
 pub mod fakes;
 pub mod ingest;
 pub mod observations;

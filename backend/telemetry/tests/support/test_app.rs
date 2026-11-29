@@ -1,6 +1,3 @@
-use super::fakes::{
-    StubAlerts, StubClock, StubDirectory, StubEvents, StubFanout, StubObservations,
-};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
@@ -16,6 +13,9 @@ use telemetry::adapters::ingest_auth::{
     DeviceKeys, IngestKey, SIGNATURE_HEADER, TIMESTAMP_HEADER, collector_message,
 };
 use telemetry::kernel::devices::DeviceCatalog;
+use telemetry::kernel::fakes::{
+    FakeAlerts, FakeDirectory, FakeEvents, FakeFanout, FakeObservationEvents, FixedClock,
+};
 use telemetry::kernel::ports::SensorStore;
 use telemetry::kernel::registry::PluginRegistry;
 use telemetry::kernel::simulation::Simulation;
@@ -26,9 +26,9 @@ pub struct TestApp {
     pub router: Router,
     pub ingest_key: IngestKey,
     pub pool: PgPool,
-    pub alerts: Arc<StubAlerts>,
-    pub fanout: Arc<StubFanout>,
-    pub observations: Arc<StubObservations>,
+    pub alerts: Arc<FakeAlerts>,
+    pub fanout: Arc<FakeFanout>,
+    pub observations: Arc<FakeObservationEvents>,
 }
 
 pub const INGEST_SECRET: &str = "test-ingest-secret-0123456789abcdef";
@@ -58,9 +58,9 @@ pub async fn test_app_with_simulators(
     let buildings = Arc::new(PgBuildings::new(pool.clone()));
     let ingest_key = IngestKey::new(INGEST_SECRET).unwrap();
     let device_keys = DeviceKeys::new(MASTER_KEY, Some(INGEST_SECRET), buildings.clone()).unwrap();
-    let alerts = Arc::new(StubAlerts::default());
-    let fanout = Arc::new(StubFanout::default());
-    let observations = Arc::new(StubObservations::default());
+    let alerts = Arc::new(FakeAlerts::default());
+    let fanout = Arc::new(FakeFanout::default());
+    let observations = Arc::new(FakeObservationEvents::default());
     let (simulators, simulator_specs) = HttpSimulators::from_json(simulators).unwrap();
     let simulation = Simulation::new(
         simulator_specs,
@@ -81,13 +81,14 @@ pub async fn test_app_with_simulators(
         buildings,
         fanout: fanout.clone(),
         alerts: alerts.clone(),
-        registration_events: Arc::new(StubEvents),
+        registration_events: Arc::new(FakeEvents::default()),
         observation_events: observations.clone(),
-        directory: Arc::new(StubDirectory {
+        directory: Arc::new(FakeDirectory {
             domains: domains.iter().map(|d| (*d).to_owned()).collect(),
+            refuse: false,
         }),
         dispatch: Arc::new(HttpDispatch::from_json(pool.clone(), BINDINGS).unwrap()),
-        clock: Arc::new(StubClock::default()),
+        clock: Arc::new(FixedClock::default()),
         device_keys,
         simulation,
     }));

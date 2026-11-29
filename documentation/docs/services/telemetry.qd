@@ -1148,6 +1148,8 @@ just test telemetry-integration   # tests/*.rs against throwaway TimescaleDB, Re
 | `tests/cedar_conformance.rs` | Cedar decisions match the shared golden cases |
 | `tests/architecture.rs` | The layering rules in the table above |
 
+The fakes live once, in `src/kernel/fakes.rs`. `tests/` reaches them through the `fakes` feature, which `Cargo.toml` turns on for its own dev-dependency on the crate.
+
 ---
 
 ## Gaps
