@@ -131,10 +131,10 @@ impl ActionDispatch for HttpDispatch {
             .await
             .map_err(|error| DispatchError::Unreachable(error.to_string()))?;
 
-        match response.status().is_success() {
-            true => Ok(()),
-            false => Err(DispatchError::Status(response.status().as_u16())),
+        if !response.status().is_success() {
+            return Err(DispatchError::Status(response.status().as_u16()));
         }
+        Ok(())
     }
 }
 

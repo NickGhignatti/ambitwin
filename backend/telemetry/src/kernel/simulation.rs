@@ -129,12 +129,12 @@ impl Simulation {
     }
 
     fn configured(&self) -> Result<(), DomainError> {
-        match self.simulators.is_empty() {
-            true => Err(DomainError::NotFound(
+        if self.simulators.is_empty() {
+            return Err(DomainError::NotFound(
                 "no simulator is configured.".to_owned(),
-            )),
-            false => Ok(()),
+            ));
         }
+        Ok(())
     }
 }
 
@@ -151,13 +151,13 @@ fn all_answered(
             Some(name)
         })
         .collect();
-    match failed.is_empty() {
-        true => Ok(()),
-        false => Err(DomainError::BadGateway(format!(
-            "simulator {} did not {action}.",
-            failed.join(", ")
-        ))),
+    if failed.is_empty() {
+        return Ok(());
     }
+    Err(DomainError::BadGateway(format!(
+        "simulator {} did not {action}.",
+        failed.join(", ")
+    )))
 }
 
 #[cfg(test)]

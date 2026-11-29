@@ -155,10 +155,10 @@ pub async fn verify_collector_request(
     let signed = keys
         .accepts(building.as_deref(), message.as_bytes(), &signature)
         .await;
-    match fresh && signed {
-        true => Ok(next.run(request).await),
-        false => Err(StatusCode::UNAUTHORIZED),
+    if !(fresh && signed) {
+        return Err(StatusCode::UNAUTHORIZED);
     }
+    Ok(next.run(request).await)
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {

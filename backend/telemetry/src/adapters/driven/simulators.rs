@@ -87,10 +87,10 @@ async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Dis
         .send()
         .await
         .map_err(|error| DispatchError::Unreachable(error.to_string()))?;
-    match response.status().is_success() {
-        true => Ok(response),
-        false => Err(DispatchError::Status(response.status().as_u16())),
+    if !response.status().is_success() {
+        return Err(DispatchError::Status(response.status().as_u16()));
     }
+    Ok(response)
 }
 
 #[async_trait]
