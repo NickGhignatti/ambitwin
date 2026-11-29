@@ -174,8 +174,9 @@ func TestCreateInviteCode_GeneratesARedeemableCode(t *testing.T) {
 	if ic.Code == "" {
 		t.Fatal("expected a non-empty code")
 	}
-	if ic.ExpiresAt.Before(time.Now()) {
-		t.Fatal("expected a future expiry")
+	untilExpiry := time.Until(ic.ExpiresAt)
+	if untilExpiry < 7*24*time.Hour-time.Minute || untilExpiry > 7*24*time.Hour {
+		t.Fatalf("code expires in %v, want 7 days", untilExpiry)
 	}
 }
 

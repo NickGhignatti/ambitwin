@@ -22,7 +22,7 @@ var (
 	ErrRoleNotGrantable     = errors.New("role is above what this route may grant")
 )
 
-const defaultInviteCodeTTL = 7 * 24 * time.Hour
+const inviteCodeLifetime = 7 * 24 * time.Hour
 
 // Managers hold at least business_admin, so no grant exceeds the granter's role.
 // admin only arrives through the identity provider (Join).
@@ -152,7 +152,6 @@ type CreateInviteCodeInput struct {
 	DomainName string
 	Role       string
 	CreatedBy  string
-	TTL        time.Duration // <=0 defaults to 7 days
 }
 
 func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput) (store.InviteCode, error) {
@@ -164,10 +163,6 @@ func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput
 		return store.InviteCode{}, err
 	}
 
-	ttl := in.TTL
-	if ttl <= 0 {
-		ttl = defaultInviteCodeTTL
-	}
 	code, err := generateInviteCode()
 	if err != nil {
 		return store.InviteCode{}, err
@@ -175,7 +170,7 @@ func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput
 
 	return s.store.CreateInviteCode(ctx, store.InviteCode{
 		DomainID: d.ID, Code: code, Role: in.Role, CreatedBy: in.CreatedBy,
-		ExpiresAt: time.Now().Add(ttl),
+		ExpiresAt: time.Now().Add(inviteCodeLifetime),
 	})
 }
 

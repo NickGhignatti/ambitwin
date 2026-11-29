@@ -344,7 +344,7 @@ This is the trickiest query in the service, so slowly:
 ### The constants
 
 ```go
-const defaultInviteCodeTTL = 7 * 24 * time.Hour
+const inviteCodeLifetime = 7 * 24 * time.Hour
 
 const (
 	inviteCeiling   = "business_admin"
@@ -679,10 +679,6 @@ func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput
 	}
 	d, err := s.domainNamed(ctx, in.DomainName)
 	// … 404 when the domain is missing
-	ttl := in.TTL
-	if ttl <= 0 {
-		ttl = defaultInviteCodeTTL
-	}
 	code, err := generateInviteCode()
 	if err != nil {
 		return store.InviteCode{}, err
@@ -690,12 +686,12 @@ func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput
 
 	return s.store.CreateInviteCode(ctx, store.InviteCode{
 		DomainID: d.ID, Code: code, Role: in.Role, CreatedBy: in.CreatedBy,
-		ExpiresAt: time.Now().Add(ttl),
+		ExpiresAt: time.Now().Add(inviteCodeLifetime),
 	})
 }
 ```
 
-Same ceiling, same domain lookup, then a code and an expiry date. The handler never sets `TTL`, so every code lives 7 days.
+Same ceiling, same domain lookup, then a code and an expiry date. Every code lives 7 days.
 
 ```go
 func generateInviteCode() (string, error) {
