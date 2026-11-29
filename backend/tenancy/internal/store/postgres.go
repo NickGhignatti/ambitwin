@@ -42,23 +42,59 @@ func (p *Postgres) DomainByName(ctx context.Context, name string) (Domain, error
 }
 
 func (p *Postgres) CreateDomain(ctx context.Context, d Domain) (Domain, error) {
-	var parentID *string
-	if d.ParentID != "" {
-		parentID = &d.ParentID
-	}
 	err := p.pool.QueryRow(ctx, `
 		insert into domains (name, display_name, join_policy, parent_id, is_public)
 		values ($1, $2, $3, $4, $5)
 		returning id`,
-		d.Name, d.DisplayName, d.JoinPolicy, parentID, d.IsPublic,
+		d.Name, d.DisplayName, d.JoinPolicy, nullableParentID(d), d.IsPublic,
 	).Scan(&d.ID)
-	if isUniqueViolation(err) {
-		return Domain{}, ErrAlreadyExists
+	if err != nil {
+		return Domain{}, domainInsertError(err)
 	}
-	if isForeignKeyViolation(err) {
-		return Domain{}, ErrNotFound
+
+	return d, nil
+}
+
+func (p *Postgres) CreateDomainWithAdmin(ctx context.Context, d Domain, admin Membership) (Domain, error) {
+	// one statement is atomic: a failed membership insert rolls back the domain too
+	err := p.pool.QueryRow(ctx, `
+		with created as (
+			insert into domains (name, display_name, join_policy, parent_id, is_public)
+			values ($1, $2, $3, $4, $5)
+			returning id
+		), admin as (
+			insert into memberships (account_id, domain_id, role, joined_via)
+			select $6::uuid, id, $7, $8 from created
+		)
+		select id from created`,
+		d.Name, d.DisplayName, d.JoinPolicy, nullableParentID(d), d.IsPublic,
+		admin.AccountID, admin.Role, admin.JoinedVia,
+	).Scan(&d.ID)
+	if err != nil {
+		return Domain{}, domainInsertError(err)
 	}
-	return d, err
+
+	return d, nil
+}
+
+// nullableParentID sends a root domain's parent as NULL: "" is not a uuid.
+func nullableParentID(d Domain) *string {
+	if d.ParentID == "" {
+		return nil
+	}
+
+	return &d.ParentID
+}
+
+func domainInsertError(err error) error {
+	switch {
+	case isUniqueViolation(err):
+		return ErrAlreadyExists
+	case isForeignKeyViolation(err):
+		return ErrNotFound
+	}
+
+	return err
 }
 
 func (p *Postgres) SubdomainsOf(ctx context.Context, parentID string) ([]Domain, error) {

@@ -6,6 +6,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -174,6 +175,37 @@ func TestPostgres_CreateDomain_DuplicateNameMapsToErrAlreadyExists(t *testing.T)
 	_, err := st.CreateDomain(ctx, d)
 	if err != store.ErrAlreadyExists {
 		t.Fatalf("got %v, want ErrAlreadyExists (the real Postgres unique-violation code must map onto this sentinel)", err)
+	}
+}
+
+func TestPostgres_CreateDomainWithAdmin_WritesBothRows(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	admin := store.Membership{AccountID: uuidFor(1), Role: "business_admin", JoinedVia: "local"}
+
+	domain, err := st.CreateDomainWithAdmin(ctx, store.Domain{Name: "acme", DisplayName: "Acme", JoinPolicy: "invite-only"}, admin)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	members, err := st.MembersOf(ctx, domain.ID)
+	if err != nil || len(members) != 1 || members[0].AccountID != admin.AccountID || members[0].Role != "business_admin" {
+		t.Fatalf("got %+v (%v), want only the admin", members, err)
+	}
+}
+
+// a refused admin row must not leave a domain behind: its name would be taken with nobody to manage it
+func TestPostgres_CreateDomainWithAdmin_WritesNothingWhenTheAdminRowFails(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	badAdmin := store.Membership{AccountID: "not-a-uuid", Role: "business_admin", JoinedVia: "local"}
+
+	if _, err := st.CreateDomainWithAdmin(ctx, store.Domain{Name: "acme", DisplayName: "Acme", JoinPolicy: "invite-only"}, badAdmin); err == nil {
+		t.Fatal("want an error for an account id that is not a uuid")
+	}
+
+	if _, err := st.DomainByName(ctx, "acme"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("got %v, want no domain left behind", err)
 	}
 }
 

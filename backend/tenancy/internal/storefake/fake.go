@@ -58,6 +58,18 @@ func (f *Fake) CreateDomain(_ context.Context, d store.Domain) (store.Domain, er
 	return d, nil
 }
 
+// CreateDomainWithAdmin also fails on FailOn["CreateDomain"], before any row is written.
+func (f *Fake) CreateDomainWithAdmin(ctx context.Context, d store.Domain, admin store.Membership) (store.Domain, error) {
+	created, err := f.CreateDomain(ctx, d)
+	if err != nil {
+		return store.Domain{}, err
+	}
+
+	admin.DomainID, admin.DomainName = created.ID, created.Name
+	f.memberships[key(admin.AccountID, created.ID)] = admin
+	return created, nil
+}
+
 func (f *Fake) SubdomainsOf(_ context.Context, parentID string) ([]store.Domain, error) {
 	if err := f.fail("SubdomainsOf"); err != nil {
 		return nil, err

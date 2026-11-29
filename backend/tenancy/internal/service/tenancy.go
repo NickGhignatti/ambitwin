@@ -77,23 +77,19 @@ type CreateOwnDomainInput struct {
 }
 
 func (s *Service) CreateOwnDomain(ctx context.Context, in CreateOwnDomainInput) (store.Domain, error) {
-	d, err := s.store.CreateDomain(ctx, store.Domain{
+	domain := store.Domain{
 		Name:        in.Name,
 		DisplayName: in.DisplayName,
 		JoinPolicy:  joinPolicyOrDefault(in.JoinPolicy, in.IsPublic),
 		IsPublic:    in.IsPublic,
-	})
+	}
+	creator := store.Membership{AccountID: in.AccountID, Role: "business_admin", JoinedVia: "local"}
+
+	d, err := s.store.CreateDomainWithAdmin(ctx, domain, creator)
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
 	}
-	if err != nil {
-		return store.Domain{}, err
-	}
 
-	err = s.store.UpsertMembership(ctx, store.Membership{
-		AccountID: in.AccountID, DomainID: d.ID, DomainName: d.Name,
-		Role: "business_admin", JoinedVia: "local",
-	})
 	return d, err
 }
 

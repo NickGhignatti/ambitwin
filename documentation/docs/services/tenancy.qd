@@ -214,6 +214,8 @@ type InviteCode struct {
 type Store interface {
 	DomainByName(ctx context.Context, name string) (Domain, error)
 	CreateDomain(ctx context.Context, d Domain) (Domain, error)
+	// CreateDomainWithAdmin writes the domain and its first manager together, or neither.
+	CreateDomainWithAdmin(ctx context.Context, d Domain, admin Membership) (Domain, error)
 	SubdomainsOf(ctx context.Context, parentID string) ([]Domain, error)
 	PublicDomains(ctx context.Context) ([]Domain, error)
 	CreateInviteCode(ctx context.Context, ic InviteCode) (InviteCode, error)
@@ -225,7 +227,7 @@ type Store interface {
 }
 ```
 
-Ten things the service may ask of the storage. Each one is a single question or a single change. No rule lives here: "may this person do that?" is decided one layer up.
+Eleven things the service may ask of the storage. Each one is a single question or a single change. No rule lives here: "may this person do that?" is decided one layer up.
 
 ### Three errors, three meanings
 
@@ -250,30 +252,74 @@ These are PostgreSQL's own numbers for "this value already exists" and "this row
 
 ```go
 func (p *Postgres) CreateDomain(ctx context.Context, d Domain) (Domain, error) {
-	var parentID *string
-	if d.ParentID != "" {
-		parentID = &d.ParentID
-	}
 	err := p.pool.QueryRow(ctx, `
 		insert into domains (name, display_name, join_policy, parent_id, is_public)
 		values ($1, $2, $3, $4, $5)
 		returning id`,
-		d.Name, d.DisplayName, d.JoinPolicy, parentID, d.IsPublic,
+		d.Name, d.DisplayName, d.JoinPolicy, nullableParentID(d), d.IsPublic,
 	).Scan(&d.ID)
-	if isUniqueViolation(err) {
-		return Domain{}, ErrAlreadyExists
+	if err != nil {
+		return Domain{}, domainInsertError(err)
 	}
-	if isForeignKeyViolation(err) {
-		return Domain{}, ErrNotFound
+
+	return d, nil
+}
+
+func nullableParentID(d Domain) *string {
+	if d.ParentID == "" {
+		return nil
 	}
-	return d, err
+
+	return &d.ParentID
+}
+
+func domainInsertError(err error) error {
+	switch {
+	case isUniqueViolation(err):
+		return ErrAlreadyExists
+	case isForeignKeyViolation(err):
+		return ErrNotFound
+	}
+
+	return err
 }
 ```
 
-- `parentID` is a pointer on purpose. A `nil` pointer is sent as `NULL`; an empty text would be refused as "not a uuid".
+- `nullableParentID` returns a pointer on purpose. A `nil` pointer is sent as `NULL`; an empty text would be refused as "not a uuid".
 - Unique violation: the name is taken. Becomes `ErrAlreadyExists`.
 - Foreign-key violation: the parent was deleted a moment ago. Becomes `ErrNotFound`.
 - `returning id` brings back the id the database made.
+
+```go
+func (p *Postgres) CreateDomainWithAdmin(ctx context.Context, d Domain, admin Membership) (Domain, error) {
+	err := p.pool.QueryRow(ctx, `
+		with created as (
+			insert into domains (name, display_name, join_policy, parent_id, is_public)
+			values ($1, $2, $3, $4, $5)
+			returning id
+		), admin as (
+			insert into memberships (account_id, domain_id, role, joined_via)
+			select $6::uuid, id, $7, $8 from created
+		)
+		select id from created`,
+		d.Name, d.DisplayName, d.JoinPolicy, nullableParentID(d), d.IsPublic,
+		admin.AccountID, admin.Role, admin.JoinedVia,
+	).Scan(&d.ID)
+	if err != nil {
+		return Domain{}, domainInsertError(err)
+	}
+
+	return d, nil
+}
+```
+
+The domain and its first manager in **one statement**. PostgreSQL runs a statement whole or not at all, so if the membership insert fails, the domain insert is undone too. No transaction to open or close.
+
+- `with created as (...)` inserts the domain and hands its new id to the next part.
+- `admin as (...)` inserts the membership with that id.
+- `$6::uuid`: in an `insert … select` PostgreSQL does not guess the parameter's type from the column, so the cast says it.
+
+**Example.** Ada creates `northfield`, and the database drops the connection halfway. Before: the domain row stayed, Ada got `500`, and every retry answered `409` with nobody able to manage `northfield`. Now: neither row exists, and Ada's retry creates both.
 
 ```go
 func (p *Postgres) UpsertMembership(ctx context.Context, m Membership) error {
@@ -423,28 +469,24 @@ A public domain defaults to open, a private one to invite-only. The caller may s
 
 ```go
 func (s *Service) CreateOwnDomain(ctx context.Context, in CreateOwnDomainInput) (store.Domain, error) {
-	d, err := s.store.CreateDomain(ctx, store.Domain{
+	domain := store.Domain{
 		Name:        in.Name,
 		DisplayName: in.DisplayName,
 		JoinPolicy:  joinPolicyOrDefault(in.JoinPolicy, in.IsPublic),
 		IsPublic:    in.IsPublic,
-	})
+	}
+	creator := store.Membership{AccountID: in.AccountID, Role: "business_admin", JoinedVia: "local"}
+
+	d, err := s.store.CreateDomainWithAdmin(ctx, domain, creator)
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
 	}
-	if err != nil {
-		return store.Domain{}, err
-	}
 
-	err = s.store.UpsertMembership(ctx, store.Membership{
-		AccountID: in.AccountID, DomainID: d.ID, DomainName: d.Name,
-		Role: "business_admin", JoinedVia: "local",
-	})
 	return d, err
 }
 ```
 
-Insert the domain. Then make the creator its `business_admin`, with `joined_via = local`. Without that last step, nobody could ever manage the new domain.
+Insert the domain and make the creator its `business_admin`, with `joined_via = local`, in one write. Without the manager, nobody could ever manage the new domain, so the two rows exist together or not at all.
 
 There is no name lookup before the insert. The unique rule on `name` decides, and `ErrAlreadyExists` becomes `409`. A lookup first could not stop two people taking the same name at once anyway, so it would only cost a query.
 
@@ -1086,7 +1128,7 @@ just test tenancy-integration   # store against a real PostgreSQL, testcontainer
 | `api/handler_test.go` | Every route: status codes, claims required, `CanManageDomain` gates, UUID checks |
 | `api/grants_test.go`, `api/outrank_test.go` | The same rules seen through HTTP |
 | `api/wire_test.go`, `api/wire_routes_test.go` | Bodies match `schemas/fixtures/tenancy-domains.json` |
-| `store/postgres_test.go` | Behind `-tags=integration`. Real SQL: duplicate name, cascades on parent and domain delete, exactly one winner when two redeem at once, live member counts, idempotent upsert |
+| `store/postgres_test.go` | Behind `-tags=integration`. Real SQL: duplicate name, cascades on parent and domain delete, exactly one winner when two redeem at once, a domain and its manager written together or not at all, live member counts, idempotent upsert |
 
 The service tests use `storefake`, so the rules run with no database. The integration tests cover what a fake cannot prove: that the real SQL (cascades, the redeem race, the unique rule) behaves.
 

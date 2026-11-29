@@ -45,6 +45,8 @@ type Membership struct {
 type Store interface {
 	DomainByName(ctx context.Context, name string) (Domain, error)
 	CreateDomain(ctx context.Context, d Domain) (Domain, error)
+	// CreateDomainWithAdmin writes the domain and its first manager together, or neither.
+	CreateDomainWithAdmin(ctx context.Context, d Domain, admin Membership) (Domain, error)
 	SubdomainsOf(ctx context.Context, parentID string) ([]Domain, error)
 	PublicDomains(ctx context.Context) ([]Domain, error)
 	CreateInviteCode(ctx context.Context, ic InviteCode) (InviteCode, error)
