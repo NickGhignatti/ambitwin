@@ -2,7 +2,6 @@ services:
   telemetry:
     build:
       target: dev
-    command: cargo watch -x run
     # The dev image runs `cargo run`, so the release binary's `--health` probe does not exist here.
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:3000/health || exit 1"]

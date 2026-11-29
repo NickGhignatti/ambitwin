@@ -2,8 +2,7 @@ services:
   telemetry:
     cpus: "3"
     build:
-      # Repo-root context: telemetry needs its sibling ../auth-policy and
-      # ../auth-contracts (shared Cedar bundle) during build.
+      # repo-root context: the build reads schemas/ and backend/libs/
       context: ../..
       dockerfile: backend/telemetry/Dockerfile
       additional_contexts:

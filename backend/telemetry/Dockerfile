@@ -38,10 +38,8 @@ COPY backend/telemetry .
 RUN cargo build --release
 
 FROM gcr.io/distroless/cc-debian12:nonroot AS production
-# Distroless: no shell, no package manager, patched upstream - so the cd-registry Trivy
-# scan needs no apt-get upgrade step here. The healthcheck runs `telemetry --health`, which
-# probes /health in-process, so the image needs no probe binary either.
-# ca-certificates and libssl ship in the base image; zlib does not.
+# distroless: patched upstream, no shell or probe binary, so the healthcheck is `telemetry --health`
+# ca-certificates and libssl ship in the base image; zlib does not
 COPY --from=builder /usr/lib/x86_64-linux-gnu/libz.so.1 /usr/lib/x86_64-linux-gnu/libz.so.1
 COPY --from=builder /app/backend/telemetry/target/release/telemetry /usr/local/bin/telemetry
 
