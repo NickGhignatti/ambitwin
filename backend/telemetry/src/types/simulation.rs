@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 /// A sensor as a simulator sees it: always in a room, because readings are room-keyed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SimulatedSensor {
     pub sensor_id: String,
     pub sensor_type: String,
