@@ -19,9 +19,8 @@ impl RedisFanout {
     }
 
     async fn publish(&self, channel: &str, payload: &Value) -> &'static str {
-        // Cloned per publish, not locked: MultiplexedConnection shares one
-        // socket and pipelines concurrent commands. A Mutex here would make
-        // every ingest wait a full round trip for the one before it.
+        // a clone, not a Mutex: the multiplexed connection pipelines concurrent publishes,
+        // a lock would make each ingest wait for the one before
         let mut connection = self.connection.clone();
         let published: redis::RedisResult<()> =
             connection.publish(channel, payload.to_string()).await;
