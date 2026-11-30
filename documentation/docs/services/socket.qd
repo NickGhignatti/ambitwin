@@ -999,7 +999,7 @@ just test socket-integration   # tests/*.rs against a throwaway Redis
 |---|---|
 | `src/core/*.rs` | Claims decoding. Domain overlap. Room names. Ack shapes. The lifetime stays within 787.5 to 900 s for base 900 and is stable per id. Relay plans for every case of `schemas/fixtures/notification.json` |
 | `src/shell/twin.rs` | The lookup URL, `..` escaped, colons kept. A fresh answer (even an empty one) is reused, an expired one asked again. Expired and unanswered lookups are forgotten. `503` is retried once, `404` is not. 5 concurrent lookups make 1 request. One caller's answer is not reused for another |
-| `tests/relay_redis.rs` | Real Redis and a stub `digital-twin`: telemetry and devices reach only that building's subscribers. A scoped notification reaches only its domain, an unscoped one nobody. A refused subscription gets its reason. Unsubscribe stops the feed. No claims, no connection. A bad message does not stop the relay. The relay comes back after Redis drops it. A socket is closed after its lifetime. All metrics at 0 before traffic |
+| `tests/relay_redis.rs` | Real Redis and a stub `digital-twin`: telemetry and devices reach only that building's subscribers. A scoped notification reaches only its domain, an unscoped one nobody. A refused subscription gets its reason. Unsubscribe stops the feed. No claims, no connection. A bad message does not stop the relay. The relay comes back after Redis drops it. A socket is closed after its lifetime. `/metrics` answers |
 | `tests/architecture.rs` | The layering rules above |
 
 The core tests are the cheap ones: they call a function with a string and compare the result. No Redis, no sockets, no timers. That is the reward for keeping the core free of input and output.
