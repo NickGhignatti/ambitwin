@@ -718,20 +718,21 @@ Leave the room. No check and no ack: leaving a room one is not in is harmless.
 
 ## `shell/twin.rs`: "who owns this building?"
 
-`socket` does not know which domain owns a building. `digital-twin` does, so it asks. The object holds three things:
+`socket` does not know which domain owns a building. `digital-twin` does, so it asks. `digital-twin` answers only with the owning domains **the caller belongs to**, so an answer belongs to one building **and** one caller. The object holds:
 
 ```rust
 pub struct BuildingDomains {
     base_url: String,
     client: reqwest::Client,
-    cache: Mutex<HashMap<String, (Instant, Vec<String>)>>,
-    gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    cache: Mutex<HashMap<LookupKey, (Instant, Vec<String>)>>,
+    gates: Mutex<HashMap<LookupKey, Arc<tokio::sync::Mutex<()>>>>,
 }
 ```
 
+- `LookupKey`: the building id and the caller's claims header, `(String, String)`.
 - `client`: an HTTP client with a **2 s timeout**.
-- `cache`: for each building, when the answer arrived and what it was.
-- `gates`: for each building, a lock (see below).
+- `cache`: for each building and caller, when the answer arrived and what it was.
+- `gates`: for each building and caller, a lock (see below).
 
 ### The URL
 
@@ -752,22 +753,23 @@ The building id is added as **one path segment**, which escapes it. A browser ca
 
 ```rust
 pub async fn of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
-    if let Some(domains) = self.cached(building_id) {
+    let key = (building_id.to_owned(), claims.to_owned());
+    if let Some(domains) = self.cached(&key) {
         return Some(domains);
     }
 
-    let gate = self.gate(building_id);
+    let gate = self.gate(&key);
     let _lookup = gate.lock().await;
     // Whoever held the gate may have just answered this exact question.
-    if let Some(domains) = self.cached(building_id) {
+    if let Some(domains) = self.cached(&key) {
         return Some(domains);
     }
     // … ask digital-twin
 }
 ```
 
-1. A fresh answer in the cache (under 60 s old)? Return it. No network.
-2. Otherwise take the **gate** of this building. Only one lookup per building at a time. A subscribe storm after a deploy is exactly when `digital-twin` is slowest, and without the gate every socket would ask the same question separately.
+1. A fresh answer in the cache for this building and caller (under 60 s old)? Return it. No network.
+2. Otherwise take the **gate** of this building and caller. Only one lookup per building and caller at a time. A subscribe storm after a deploy is exactly when `digital-twin` is slowest, and without the gate every socket would ask the same question separately.
 3. After getting the gate, look at the cache **again**: whoever held the gate before may have just filled it.
 
 ```rust
@@ -823,7 +825,7 @@ let domains: Vec<String> = response
     .inspect_err(|error| log::warn!("digital-twin sent no domain list: {error}"))
     .ok()?;
 
-self.remember(building_id, &domains);
+self.remember(key, &domains);
 Some(domains)
 ```
 
@@ -839,11 +841,11 @@ Not a `2xx`: `None` (becomes `lookup_failed`). Body is not a list of text: `None
         participant A as core
         B->>H: emit subscribe_building "b1", with ack
         H->>D: of("b1", stored claims header)
-        D->>D: cached(b1) younger than 60 s?
-        D->>D: lock the gate of b1, check the cache again
+        D->>D: cached((b1, claims)) younger than 60 s?
+        D->>D: lock the gate of (b1, claims), check the cache again
         D->>Tw: GET /domain/b1, x-gateway-claims, 2 s timeout
         Tw-->>D: 200 ["eng"]
-        D->>D: remember(b1, ["eng"])
+        D->>D: remember((b1, claims), ["eng"])
         D-->>H: Some(["eng"])
         H->>A: may_read_building(identity, ["eng"])
         H->>H: join building:b1
@@ -853,7 +855,7 @@ Not a `2xx`: `None` (becomes `lookup_failed`). Body is not a list of text: `None
 .mermaid
     flowchart TD
         C{"answer in cache, under 60 s?"} -- yes --> Dm["domains"]
-        C -- no --> G["wait for the gate of this building"]
+        C -- no --> G["wait for the gate of this building and caller"]
         G --> C2{"cache filled while waiting?"}
         C2 -- yes --> Dm
         C2 -- no --> Q["GET /domain/{id}"]
@@ -874,9 +876,11 @@ Not a `2xx`: `None` (becomes `lookup_failed`). Body is not a list of text: `None
 | No overlap, or empty list | `{"subscribed":false,"buildingId":"b1","reason":"forbidden"}` | `socket_subscriptions_rejected_total{reason="forbidden"}` |
 | `404`, other `4xx`, timeout, bad body | `{"subscribed":false,"buildingId":"b1","reason":"lookup_failed"}` | `{reason="lookup_failed"}` |
 
-**Example, many tabs at once.** After a deploy, 5 sockets ask for `b1` at the same moment. The first takes the gate and calls `digital-twin`. The other 4 wait on the gate, then find the answer in the cache. `digital-twin` gets **1** request, not 5. The test `concurrent_subscribers_to_one_building_make_a_single_request` checks exactly this.
+**Example, many tabs at once.** After a deploy, Ada's 5 tabs reconnect and ask for `b1` at the same moment. The first takes the gate and calls `digital-twin`. The other 4 wait on the gate, then find the answer in the cache. `digital-twin` gets **1** request, not 5. The test `concurrent_subscribers_to_one_building_make_a_single_request` checks exactly this.
 
-**Example, cache.** Ada subscribes to `b1` at 10:00:00 and `eng` is cached. At 10:00:40 Bob subscribes: no call. At 10:01:05 Carla subscribes: the entry is 65 s old, so there is a new call.
+**Example, cache.** Ada subscribes to `b1` at 10:00:00 and `eng` is cached for her. At 10:00:40 Ada opens a second tab: no call. At 10:00:40 Bob subscribes too: his own call, because `digital-twin` may give him another answer. At 10:01:05 Ada subscribes again: her entry is 65 s old, so there is a new call.
+
+**Example, why the caller is in the key.** `b1` is owned by `eng` and `ops`. Eve, in neither, asks first and gets `[]`. Ada, in `eng`, asks 20 s later. With the building alone as the key she would get Eve's `[]` and be refused for up to 60 s. With the caller in the key she gets her own `["eng"]` and joins. The test `one_callers_answer_is_never_reused_for_another_caller` checks this.
 
 ---
 
@@ -971,7 +975,7 @@ just test socket-integration   # tests/*.rs against a throwaway Redis
 | Where | What it checks |
 |---|---|
 | `src/core/*.rs` | Claims decoding. Domain overlap. Room names. Ack shapes. The lifetime stays within 787.5 to 900 s for base 900 and is stable per id. Relay plans for every case of `schemas/fixtures/notification.json` |
-| `src/shell/twin.rs` | The lookup URL, `..` escaped, colons kept. The cache is read back, an empty answer is cached. `503` is retried once, `404` is not. 5 concurrent lookups make 1 request |
+| `src/shell/twin.rs` | The lookup URL, `..` escaped, colons kept. The cache is read back, an empty answer is cached. `503` is retried once, `404` is not. 5 concurrent lookups make 1 request. One caller's answer is not reused for another |
 | `tests/relay_redis.rs` | Real Redis and a stub `digital-twin`: telemetry and devices reach only that building's subscribers. A scoped notification reaches only its domain, an unscoped one nobody. A refused subscription gets its reason. Unsubscribe stops the feed. No claims, no connection. A bad message does not stop the relay. The relay comes back after Redis drops it. A socket is closed after its lifetime. All metrics at 0 before traffic |
 | `tests/architecture.rs` | The layering rules above |
 
@@ -984,5 +988,6 @@ The core tests are the cheap ones: they call a function with a string and compar
 - **One copy only.** `infra/k8s/deployments/socket.yml` runs `replicas: 1`, and rooms live in process memory. A restart closes every socket. Each browser reconnects, subscribes again (`onReconnect` in `stores/commons/sensorData.ts`) and refetches what it missed. Every copy reads every Redis message, so more copies would relay correctly, but nothing tests that setup.
 - **Ownership is cached 60 s.** A building moved out of a domain stays readable for up to 60 s by sockets that ask in that window. An already joined socket stays in the room until it leaves or expires.
 - **A domain room is fixed at connect.** A new membership reaches the socket only after it reconnects.
-- **The ownership cache and the gates are never emptied.** Each building id ever asked about keeps an entry and a lock for the life of the process. A browser can send any text as a building id, so a client that asks for many made-up ids makes both maps grow.
+- **Lookups are shared only within one caller.** A reconnect storm of many users asks `digital-twin` once per user and building, not once per building.
+- **The ownership cache and the gates are never emptied.** Each building id and caller ever asked about keeps an entry and a lock for the life of the process. A browser can send any text as a building id, so a client that asks for many made-up ids makes both maps grow.
 - **The browser never reads the subscription answer.** `stores/commons/sensorData.ts` and `composables/commons/useSensorData.ts` emit `subscribe_building` with no acknowledgement callback, so a `forbidden` or `lookup_failed` refusal is lost and the building just stays silent.

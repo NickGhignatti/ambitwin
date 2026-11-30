@@ -9,11 +9,14 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY_BACKOFF: Duration = Duration::from_millis(50);
 const RETRY_JITTER_MS: u64 = 50;
 
+/// Building id and the caller's claims: digital-twin answers only with the caller's own domains.
+type LookupKey = (String, String);
+
 pub struct BuildingDomains {
     base_url: String,
     client: reqwest::Client,
-    cache: Mutex<HashMap<String, (Instant, Vec<String>)>>,
-    gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    cache: Mutex<HashMap<LookupKey, (Instant, Vec<String>)>>,
+    gates: Mutex<HashMap<LookupKey, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// Spreads a fleet's retries instead of having every pod come back at the same
@@ -40,29 +43,29 @@ impl BuildingDomains {
         }
     }
 
-    /// One lookup per building at a time. A subscribe storm after a deploy is
+    /// One lookup per building and caller at a time. A subscribe storm after a deploy is
     /// exactly when digital-twin is slowest, and without this every socket in
     /// that storm asks it the same question separately.
-    fn gate(&self, building_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    fn gate(&self, key: &LookupKey) -> Arc<tokio::sync::Mutex<()>> {
         self.gates
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .entry(building_id.to_owned())
+            .entry(key.clone())
             .or_default()
             .clone()
     }
 
-    fn cached(&self, building_id: &str) -> Option<Vec<String>> {
+    fn cached(&self, key: &LookupKey) -> Option<Vec<String>> {
         let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        let (fetched_at, domains) = cache.get(building_id)?;
+        let (fetched_at, domains) = cache.get(key)?;
         (fetched_at.elapsed() < TTL).then(|| domains.clone())
     }
 
-    fn remember(&self, building_id: &str, domains: &[String]) {
+    fn remember(&self, key: LookupKey, domains: &[String]) {
         self.cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(building_id.to_owned(), (Instant::now(), domains.to_vec()));
+            .insert(key, (Instant::now(), domains.to_vec()));
     }
 
     fn url(&self, building_id: &str) -> Option<reqwest::Url> {
@@ -75,14 +78,15 @@ impl BuildingDomains {
     }
 
     pub async fn of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
-        if let Some(domains) = self.cached(building_id) {
+        let key = (building_id.to_owned(), claims.to_owned());
+        if let Some(domains) = self.cached(&key) {
             return Some(domains);
         }
 
-        let gate = self.gate(building_id);
+        let gate = self.gate(&key);
         let _lookup = gate.lock().await;
         // Whoever held the gate may have just answered this exact question.
-        if let Some(domains) = self.cached(building_id) {
+        if let Some(domains) = self.cached(&key) {
             return Some(domains);
         }
 
@@ -129,7 +133,7 @@ impl BuildingDomains {
             .inspect_err(|error| log::warn!("digital-twin sent no domain list: {error}"))
             .ok()?;
 
-        self.remember(building_id, &domains);
+        self.remember(key, &domains);
         Some(domains)
     }
 }
@@ -166,23 +170,27 @@ mod tests {
         );
     }
 
+    fn key(building_id: &str) -> LookupKey {
+        (building_id.to_string(), "claims".to_string())
+    }
+
     #[test]
     fn a_remembered_answer_is_read_back() {
         let directory = directory();
-        directory.remember("b1", &["acme".to_string()]);
-        assert_eq!(directory.cached("b1"), Some(vec!["acme".to_string()]));
+        directory.remember(key("b1"), &["acme".to_string()]);
+        assert_eq!(directory.cached(&key("b1")), Some(vec!["acme".to_string()]));
     }
 
     #[test]
     fn an_empty_answer_is_remembered_too() {
         let directory = directory();
-        directory.remember("unknown", &[]);
-        assert_eq!(directory.cached("unknown"), Some(vec![]));
+        directory.remember(key("unknown"), &[]);
+        assert_eq!(directory.cached(&key("unknown")), Some(vec![]));
     }
 
     #[test]
     fn a_building_never_looked_up_is_not_cached() {
-        assert_eq!(directory().cached("b1"), None);
+        assert_eq!(directory().cached(&key("b1")), None);
     }
 
     #[tokio::test]
@@ -222,6 +230,25 @@ mod tests {
             None
         );
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_callers_answer_is_never_reused_for_another_caller() {
+        let server = wiremock::MockServer::start().await;
+        for (claims, domains) in [("eve", vec![]), ("alice", vec!["acme"])] {
+            wiremock::Mock::given(wiremock::matchers::path("/domain/b1"))
+                .and(wiremock::matchers::header(CLAIMS_HEADER, claims))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(domains))
+                .mount(&server)
+                .await;
+        }
+        let directory = BuildingDomains::new(server.uri());
+
+        assert_eq!(directory.of("b1", "eve").await, Some(vec![]));
+        assert_eq!(
+            directory.of("b1", "alice").await,
+            Some(vec!["acme".to_string()])
+        );
     }
 
     #[tokio::test]
