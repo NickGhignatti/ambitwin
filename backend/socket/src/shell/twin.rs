@@ -11,12 +11,13 @@ const RETRY_JITTER_MS: u64 = 50;
 
 /// Building id and the caller's claims: digital-twin answers only with the caller's own domains.
 type LookupKey = (String, String);
+/// Filled once by the first caller; everyone asking meanwhile awaits the same answer.
+type Lookup = Arc<tokio::sync::OnceCell<(Instant, Vec<String>)>>;
 
 pub struct BuildingDomains {
     base_url: String,
     client: reqwest::Client,
-    cache: Mutex<HashMap<LookupKey, (Instant, Vec<String>)>>,
-    gates: Mutex<HashMap<LookupKey, Arc<tokio::sync::Mutex<()>>>>,
+    lookups: Mutex<HashMap<LookupKey, Lookup>>,
 }
 
 /// Spreads a fleet's retries instead of having every pod come back at the same
@@ -30,6 +31,12 @@ fn backoff() -> Duration {
     RETRY_BACKOFF + Duration::from_millis(jitter)
 }
 
+fn is_fresh(lookup: &Lookup) -> bool {
+    lookup
+        .get()
+        .is_some_and(|(fetched_at, _)| fetched_at.elapsed() < TTL)
+}
+
 impl BuildingDomains {
     pub fn new(base_url: String) -> Self {
         Self {
@@ -38,34 +45,36 @@ impl BuildingDomains {
                 .timeout(TIMEOUT)
                 .build()
                 .expect("an HTTP client with a timeout is constructible"),
-            cache: Mutex::new(HashMap::new()),
-            gates: Mutex::new(HashMap::new()),
+            lookups: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Forgets expired answers every `TTL`, so ids nobody asks again do not pile up.
+    pub async fn forget_expired_forever(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(TTL).await;
+            self.forget_expired();
+        }
+    }
+
+    fn forget_expired(&self) {
+        // an unanswered lookup either failed or is in flight; its waiters keep their own Arc
+        self.lookups
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, lookup| is_fresh(lookup));
     }
 
     /// One lookup per building and caller at a time. A subscribe storm after a deploy is
     /// exactly when digital-twin is slowest, and without this every socket in
     /// that storm asks it the same question separately.
-    fn gate(&self, key: &LookupKey) -> Arc<tokio::sync::Mutex<()>> {
-        self.gates
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(key.clone())
-            .or_default()
-            .clone()
-    }
-
-    fn cached(&self, key: &LookupKey) -> Option<Vec<String>> {
-        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        let (fetched_at, domains) = cache.get(key)?;
-        (fetched_at.elapsed() < TTL).then(|| domains.clone())
-    }
-
-    fn remember(&self, key: LookupKey, domains: &[String]) {
-        self.cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, (Instant::now(), domains.to_vec()));
+    fn lookup(&self, key: LookupKey) -> Lookup {
+        let mut lookups = self.lookups.lock().unwrap_or_else(|e| e.into_inner());
+        let lookup = lookups.entry(key).or_default();
+        if lookup.initialized() && !is_fresh(lookup) {
+            *lookup = Lookup::default();
+        }
+        lookup.clone()
     }
 
     fn url(&self, building_id: &str) -> Option<reqwest::Url> {
@@ -78,18 +87,18 @@ impl BuildingDomains {
     }
 
     pub async fn of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
-        let key = (building_id.to_owned(), claims.to_owned());
-        if let Some(domains) = self.cached(&key) {
-            return Some(domains);
-        }
+        let lookup = self.lookup((building_id.to_owned(), claims.to_owned()));
+        let (_, domains) = lookup
+            .get_or_try_init(|| async {
+                let domains = self.fetch(building_id, claims).await.ok_or(())?;
+                Ok::<_, ()>((Instant::now(), domains))
+            })
+            .await
+            .ok()?;
+        Some(domains.clone())
+    }
 
-        let gate = self.gate(&key);
-        let _lookup = gate.lock().await;
-        // Whoever held the gate may have just answered this exact question.
-        if let Some(domains) = self.cached(&key) {
-            return Some(domains);
-        }
-
+    async fn fetch(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
         // One retry, because a GET is safe to repeat and a dropped connection
         // should not cost a subscriber its dashboard. Transport failures and
         // 5xx only: a 404 means the building is not there, and asking again
@@ -133,7 +142,6 @@ impl BuildingDomains {
             .inspect_err(|error| log::warn!("digital-twin sent no domain list: {error}"))
             .ok()?;
 
-        self.remember(key, &domains);
         Some(domains)
     }
 }
@@ -174,23 +182,49 @@ mod tests {
         (building_id.to_string(), "claims".to_string())
     }
 
-    #[test]
-    fn a_remembered_answer_is_read_back() {
-        let directory = directory();
-        directory.remember(key("b1"), &["acme".to_string()]);
-        assert_eq!(directory.cached(&key("b1")), Some(vec!["acme".to_string()]));
+    fn answered_at(fetched_at: Instant) -> Lookup {
+        Arc::new(tokio::sync::OnceCell::new_with(Some((fetched_at, vec![]))))
+    }
+
+    fn expired() -> Instant {
+        Instant::now() - TTL
     }
 
     #[test]
-    fn an_empty_answer_is_remembered_too() {
+    fn expired_and_unanswered_lookups_are_forgotten() {
         let directory = directory();
-        directory.remember(key("unknown"), &[]);
-        assert_eq!(directory.cached(&key("unknown")), Some(vec![]));
+        directory.lookups.lock().unwrap().extend([
+            (key("expired"), answered_at(expired())),
+            (key("unanswered"), Lookup::default()),
+            (key("fresh"), answered_at(Instant::now())),
+        ]);
+
+        directory.forget_expired();
+
+        let left: Vec<_> = directory.lookups.lock().unwrap().keys().cloned().collect();
+        assert_eq!(left, [key("fresh")]);
     }
 
-    #[test]
-    fn a_building_never_looked_up_is_not_cached() {
-        assert_eq!(directory().cached(&key("b1")), None);
+    #[tokio::test]
+    async fn a_fresh_answer_is_reused_and_an_expired_one_is_asked_again() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/domain/unknown"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json([""; 0]))
+            .mount(&server)
+            .await;
+        let directory = BuildingDomains::new(server.uri());
+
+        directory.of("unknown", "claims").await;
+        directory.of("unknown", "claims").await;
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+        directory
+            .lookups
+            .lock()
+            .unwrap()
+            .insert(key("unknown"), answered_at(expired()));
+        assert_eq!(directory.of("unknown", "claims").await, Some(vec![]));
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 
     #[tokio::test]

@@ -62,9 +62,10 @@ where
 {
     metrics::init();
 
-    let (layer, io) = SocketIo::builder()
-        .with_state(Arc::new(BuildingDomains::new(twin_url)))
-        .build_layer();
+    let directory = Arc::new(BuildingDomains::new(twin_url));
+    tokio::spawn(directory.clone().forget_expired_forever());
+
+    let (layer, io) = SocketIo::builder().with_state(directory).build_layer();
     io.ns("/", on_connect.with(authenticate));
 
     tokio::spawn(subscribe_to_redis(io.clone(), redis_url));
