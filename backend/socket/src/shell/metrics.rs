@@ -93,8 +93,11 @@ where
     collector
 }
 
+/// Registers every series at 0 before the first event, so a dashboard or `rate()` sees a flat line, not a gap.
 pub fn init() {
     LazyLock::force(&TELEMETRY_RELAYED_TOTAL);
+    LazyLock::force(&NOTIFICATIONS_RELAYED_TOTAL);
+    LazyLock::force(&DEVICES_RELAYED_TOTAL);
     LazyLock::force(&CONNECTIONS_REJECTED_TOTAL);
     LazyLock::force(&CONNECTED_CLIENTS);
     LazyLock::force(&SOCKETS_EXPIRED_TOTAL);
@@ -111,10 +114,9 @@ pub fn init() {
             SUBSCRIPTIONS_REJECTED_TOTAL.with_label_values(&[reason]);
         }
     }
-    LazyLock::force(&NOTIFICATIONS_RELAYED_TOTAL);
-    LazyLock::force(&DEVICES_RELAYED_TOTAL);
 }
 
+/// The registry in the Prometheus text format, as served on `/metrics`.
 pub fn gather() -> String {
     let mut buffer = Vec::new();
     let encoder = TextEncoder::new();
