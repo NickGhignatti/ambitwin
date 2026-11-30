@@ -2,7 +2,7 @@ services:
   # socket asks twin for a building's domains before any subscription;
   # a stub answers so the suite needs no twin provisioning
   digital-twin:
-    image: nginx:1.31.9-alpine
+    image: nginx:1.31.10-alpine
     volumes:
       - ./stubs/twin.conf:/etc/nginx/conf.d/default.conf:z
     healthcheck:
@@ -14,7 +14,7 @@ services:
   # the real one needs keycloak and tenancy; the suite checks routing, not tokens.
   # /verify always answers 401 with a marker body
   claims-gateway:
-    image: nginx:1.31.9-alpine
+    image: nginx:1.31.10-alpine
     volumes:
       - ./stubs/claims-gateway.conf:/etc/nginx/conf.d/default.conf:z
     healthcheck:
