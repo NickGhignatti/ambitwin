@@ -30,7 +30,7 @@ services:
 
   redis:
     cpus: "3"
-    image: redis:8.10.3-alpine
+    image: redis:8.12.0-alpine
     container_name: ambitwin-redis
     restart: always
     ports: ["6379:6379"]
