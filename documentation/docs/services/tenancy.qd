@@ -998,6 +998,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrInviteCodeInvalid), errors.Is(err, service.ErrUnknownRole):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	default:
+		log.Printf("tenancy: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
 }
@@ -1011,7 +1012,7 @@ Every handler passes its error through this one function. The service never know
 | `ErrInviteOnly`, `ErrRoleNotGrantable`, `ErrMemberOutranksActor` | `403` |
 | `ErrDomainNameTaken`, `ErrLastAdminCannotLeave` | `409` |
 | `ErrInviteCodeInvalid`, `ErrUnknownRole` | `400` |
-| anything else | `500 internal error` (the real error is hidden from the caller) |
+| anything else | `500 internal error`: the caller sees no detail, the service log gets the real error |
 
 The shapes the frontend reads are pinned in `schemas/fixtures/tenancy-domains.json`. `internal/api/wire_test.go` and `wire_routes_test.go` replay that file here, and `frontend/src/utils/domains/domains.spec.ts` replays it in the browser code.
 

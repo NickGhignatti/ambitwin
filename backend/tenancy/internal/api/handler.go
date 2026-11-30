@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"regexp"
 	"time"
@@ -114,6 +115,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrInviteCodeInvalid), errors.Is(err, service.ErrUnknownRole):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	default:
+		log.Printf("tenancy: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
 }

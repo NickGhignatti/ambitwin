@@ -8,8 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -636,6 +639,20 @@ func TestListPublicDomains_StoreFailureIs500(t *testing.T) {
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("got %d, want 500: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestStoreFailureIsLogged(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r, fake := newTestServer(t)
+	fake.FailOn = map[string]error{"PublicDomains": errors.New("connection refused")}
+
+	do(r, userRequest(t, http.MethodGet, "/domains", admin, nil, nil))
+
+	if !strings.Contains(logged.String(), "connection refused") {
+		t.Fatalf("log %q does not name the cause", logged.String())
 	}
 }
 
