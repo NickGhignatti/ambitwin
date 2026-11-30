@@ -1,23 +1,29 @@
 use std::time::Duration;
 
-use crate::core::health::{health_url, is_healthy, wants_health_probe};
-
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Returns the exit code when this process was started as a healthcheck probe,
-/// `None` when it should go on and serve.
+/// `socket --health`: the exit code for the container healthcheck, or `None` to serve.
+/// The image has no shell or curl, so the binary probes its own `/health`.
 pub async fn probe_exit_code(port: u16) -> Option<i32> {
-    if !wants_health_probe(std::env::args()) {
+    if !std::env::args()
+        .skip(1)
+        .any(|argument| argument == "--health")
+    {
         return None;
     }
-
-    let healthy = match reqwest::Client::builder().timeout(PROBE_TIMEOUT).build() {
-        Ok(client) => match client.get(health_url(port)).send().await {
-            Ok(response) => is_healthy(response.status().as_u16()),
-            Err(_) => false,
-        },
-        Err(_) => false,
+    let response = match reqwest::Client::builder().timeout(PROBE_TIMEOUT).build() {
+        Ok(client) => client
+            .get(format!("http://127.0.0.1:{port}/health"))
+            .send()
+            .await
+            .ok(),
+        Err(_) => None,
     };
-
-    Some(if healthy { 0 } else { 1 })
+    Some(
+        if response.is_some_and(|response| response.status().is_success()) {
+            0
+        } else {
+            1
+        },
+    )
 }

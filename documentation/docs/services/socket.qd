@@ -63,7 +63,6 @@ The code is split in two halves, and a test fails the build if one half breaks t
 | `src/core/rooms.rs` | `room_for_building`, `room_for_domain` |
 | `src/core/session.rs` | `lifetime_for`, `sweep_interval` |
 | `src/core/subscription.rs` | `SubscriptionOutcome`, `ack` |
-| `src/core/health.rs` | `wants_health_probe`, `health_url`, `is_healthy` |
 | `src/shell/server.rs` | `serve`, `subscribe_to_redis`, `consume`, `expire_stale_sockets`, CORS, `/metrics` |
 | `src/shell/handlers.rs` | `authenticate`, `on_connect`, `subscribe_building`, `unsubscribe_building`, `deliver` |
 | `src/shell/twin.rs` | `BuildingDomains`: asks `digital-twin` which domains own a building, with a cache |
