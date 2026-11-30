@@ -62,7 +62,7 @@ The code is split in two halves, and a test fails the build if one half breaks t
 | `src/core/relay.rs` | `get_telemetry_delivery_plan`, `get_devices_delivery_plan`, `get_notification_delivery_plan`, `Delivery` |
 | `src/core/rooms.rs` | `room_for_building`, `room_for_domain`, `building_id_from_channel` |
 | `src/core/session.rs` | `lifetime_for`, `sweep_interval` |
-| `src/core/subscription.rs` | `Subscription`, `ack` |
+| `src/core/subscription.rs` | `SubscriptionOutcome`, `ack` |
 | `src/core/health.rs` | `wants_health_probe`, `health_url`, `is_healthy` |
 | `src/shell/server.rs` | `serve`, `subscribe_to_redis`, `consume`, `expire_stale_sockets`, CORS, `/metrics` |
 | `src/shell/handlers.rs` | `authenticate`, `on_connect`, `subscribe_building`, `unsubscribe_building`, `deliver` |
@@ -164,23 +164,23 @@ The access rule is one line: a person may read a building if **any** of the buil
 ## `core/subscription.rs`: the answer to "let me in"
 
 ```rust
-pub enum Subscription {
+pub enum SubscriptionOutcome {
     Joined,
     Forbidden,
-    Unavailable,
+    LookupFailed,
 }
 
-impl Subscription {
+impl SubscriptionOutcome {
     pub fn reason(self) -> Option<&'static str> {
         match self {
-            Subscription::Joined => None,
-            Subscription::Forbidden => Some("forbidden"),
-            Subscription::Unavailable => Some("lookup_failed"),
+            SubscriptionOutcome::Joined => None,
+            SubscriptionOutcome::Forbidden => Some("forbidden"),
+            SubscriptionOutcome::LookupFailed => Some("lookup_failed"),
         }
     }
 }
 
-pub fn ack(building_id: &str, outcome: Subscription) -> Value {
+pub fn ack(building_id: &str, outcome: SubscriptionOutcome) -> Value {
     match outcome.reason() {
         None => json!({ "subscribed": true, "buildingId": building_id }),
         Some(reason) => {
@@ -196,7 +196,7 @@ Three possible outcomes, and the exact JSON the browser gets for each. The shape
 |---|---|
 | `Joined` | `{"subscribed":true,"buildingId":"b1"}` |
 | `Forbidden` | `{"subscribed":false,"buildingId":"b1","reason":"forbidden"}` |
-| `Unavailable` | `{"subscribed":false,"buildingId":"b1","reason":"lookup_failed"}` |
+| `LookupFailed` | `{"subscribed":false,"buildingId":"b1","reason":"lookup_failed"}` |
 
 The difference matters to the browser: `forbidden` means "this person may not, stop asking". `lookup_failed` means "the answer could not be found out, try later".
 
@@ -681,12 +681,12 @@ async fn subscribe_building(
     Data(building_id): Data<String>,
     acknowledge: AckSender,
 ) {
-    let outcome = match directory.of(&building_id, &claims).await {
-        None => Subscription::Unavailable,
-        Some(domains) if !may_read_building(&identity, &domains) => Subscription::Forbidden,
+    let outcome = match directory.domains_of(&building_id, &claims).await {
+        None => SubscriptionOutcome::LookupFailed,
+        Some(domains) if !may_read_building(&identity, &domains) => SubscriptionOutcome::Forbidden,
         Some(_) => {
             s.join(room_for_building(&building_id));
-            Subscription::Joined
+            SubscriptionOutcome::Joined
         }
     };
 
@@ -702,7 +702,7 @@ async fn subscribe_building(
 
 The whole decision is in the `match`:
 
-- `None`: the lookup failed. `Unavailable`.
+- `None`: the lookup failed. `LookupFailed`.
 - `Some(domains)` but the person shares none of them: `Forbidden`.
 - Otherwise: join the room `building:{id}` and report `Joined`.
 
@@ -765,7 +765,7 @@ fn lookup(&self, key: LookupKey) -> Lookup {
     lookup.clone()
 }
 
-pub async fn of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
+pub async fn domains_of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
     let lookup = self.lookup((building_id.to_owned(), claims.to_owned()));
     let (_, domains) = lookup
         .get_or_try_init(|| async {
@@ -831,14 +831,14 @@ response
     .ok()
 ```
 
-Not a `2xx`: `None` (becomes `lookup_failed`). Body is not a list of text: `None`. Otherwise `of` puts the list in the box for 60 s and returns it. An **empty** list is kept too.
+Not a `2xx`: `None` (becomes `lookup_failed`). Body is not a list of text: `None`. Otherwise `domains_of` puts the list in the box for 60 s and returns it. An **empty** list is kept too.
 
 ### Forgetting old answers
 
 ```rust
 pub async fn forget_expired_forever(self: Arc<Self>) {
     loop {
-        tokio::time::sleep(TTL).await;
+        tokio::time::sleep(DOMAINS_CACHE_TTL).await;
         self.forget_expired();
     }
 }
@@ -861,11 +861,11 @@ The 60 s limit in `lookup` only helps someone who asks the same thing again. A b
         autonumber
         participant B as Browser
         participant H as handlers.rs<br/>subscribe_building
-        participant D as twin.rs<br/>BuildingDomains::of
+        participant D as twin.rs<br/>BuildingDomains::domains_of
         participant Tw as digital-twin
         participant A as core
         B->>H: emit subscribe_building "b1", with ack
-        H->>D: of("b1", stored claims header)
+        H->>D: domains_of("b1", stored claims header)
         D->>D: lookup((b1, claims)): box filled under 60 s ago?
         D->>D: empty: this caller fills it, others wait
         D->>Tw: GET /domain/b1, x-gateway-claims, 2 s timeout
@@ -887,7 +887,7 @@ The 60 s limit in `lookup` only helps someone who asks the same thing again. A b
         Q --> T{"network error or 5xx?"}
         T -- "yes, first try" --> W["wait 50 to 100 ms, try once more"]
         W --> Q
-        T -- "yes, second try" --> U["Unavailable: lookup_failed"]
+        T -- "yes, second try" --> U["LookupFailed: lookup_failed"]
         T -- no --> S{"2xx with a list?"}
         S -- no --> U
         S -- yes --> Rem["fill the box"] --> Dm

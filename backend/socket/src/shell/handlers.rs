@@ -8,7 +8,7 @@ use socketioxide::extract::{AckSender, Data, Extension, SocketRef, State};
 use crate::core::auth::{CLAIMS_HEADER, Identity, authenticate_claims_header, may_read_building};
 use crate::core::relay::Delivery;
 use crate::core::rooms::{room_for_building, room_for_domain};
-use crate::core::subscription::{Subscription, ack};
+use crate::core::subscription::{SubscriptionOutcome, ack};
 use crate::shell::metrics::{
     CONNECTED_CLIENTS, CONNECTIONS_REJECTED_TOTAL, SUBSCRIPTIONS_REJECTED_TOTAL,
 };
@@ -67,12 +67,12 @@ async fn subscribe_building(
     Data(building_id): Data<String>,
     acknowledge: AckSender,
 ) {
-    let outcome = match directory.of(&building_id, &claims).await {
-        None => Subscription::Unavailable,
-        Some(domains) if !may_read_building(&identity, &domains) => Subscription::Forbidden,
+    let outcome = match directory.domains_of(&building_id, &claims).await {
+        None => SubscriptionOutcome::LookupFailed,
+        Some(domains) if !may_read_building(&identity, &domains) => SubscriptionOutcome::Forbidden,
         Some(_) => {
             s.join(room_for_building(&building_id));
-            Subscription::Joined
+            SubscriptionOutcome::Joined
         }
     };
 

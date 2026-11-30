@@ -1,23 +1,23 @@
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Subscription {
+pub enum SubscriptionOutcome {
     Joined,
     Forbidden,
-    Unavailable,
+    LookupFailed,
 }
 
-impl Subscription {
+impl SubscriptionOutcome {
     pub fn reason(self) -> Option<&'static str> {
         match self {
-            Subscription::Joined => None,
-            Subscription::Forbidden => Some("forbidden"),
-            Subscription::Unavailable => Some("lookup_failed"),
+            SubscriptionOutcome::Joined => None,
+            SubscriptionOutcome::Forbidden => Some("forbidden"),
+            SubscriptionOutcome::LookupFailed => Some("lookup_failed"),
         }
     }
 }
 
-pub fn ack(building_id: &str, outcome: Subscription) -> Value {
+pub fn ack(building_id: &str, outcome: SubscriptionOutcome) -> Value {
     match outcome.reason() {
         None => json!({ "subscribed": true, "buildingId": building_id }),
         Some(reason) => {
@@ -32,20 +32,27 @@ mod tests {
 
     #[test]
     fn a_join_acknowledges_the_building_it_joined() {
-        let body = ack("b1", Subscription::Joined);
+        let body = ack("b1", SubscriptionOutcome::Joined);
         assert_eq!(body["subscribed"], true);
         assert_eq!(body["buildingId"], "b1");
     }
 
     #[test]
     fn a_successful_join_carries_no_reason() {
-        assert!(ack("b1", Subscription::Joined).get("reason").is_none());
-        assert_eq!(Subscription::Joined.reason(), None);
+        assert!(
+            ack("b1", SubscriptionOutcome::Joined)
+                .get("reason")
+                .is_none()
+        );
+        assert_eq!(SubscriptionOutcome::Joined.reason(), None);
     }
 
     #[test]
     fn a_refusal_tells_the_client_it_is_not_subscribed() {
-        for outcome in [Subscription::Forbidden, Subscription::Unavailable] {
+        for outcome in [
+            SubscriptionOutcome::Forbidden,
+            SubscriptionOutcome::LookupFailed,
+        ] {
             let body = ack("b1", outcome);
             assert_eq!(body["subscribed"], false, "{outcome:?}");
             assert_eq!(body["buildingId"], "b1", "{outcome:?}");
@@ -54,9 +61,12 @@ mod tests {
 
     #[test]
     fn a_refusal_distinguishes_denied_from_undetermined() {
-        assert_eq!(ack("b1", Subscription::Forbidden)["reason"], "forbidden");
         assert_eq!(
-            ack("b1", Subscription::Unavailable)["reason"],
+            ack("b1", SubscriptionOutcome::Forbidden)["reason"],
+            "forbidden"
+        );
+        assert_eq!(
+            ack("b1", SubscriptionOutcome::LookupFailed)["reason"],
             "lookup_failed"
         );
     }
@@ -64,6 +74,6 @@ mod tests {
     #[test]
     fn the_building_id_is_echoed_verbatim() {
         let odd = "site:eu-west:b1";
-        assert_eq!(ack(odd, Subscription::Joined)["buildingId"], odd);
+        assert_eq!(ack(odd, SubscriptionOutcome::Joined)["buildingId"], odd);
     }
 }

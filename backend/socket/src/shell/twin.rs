@@ -4,8 +4,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::core::auth::CLAIMS_HEADER;
 
-const TTL: Duration = Duration::from_secs(60);
-const TIMEOUT: Duration = Duration::from_secs(2);
+const DOMAINS_CACHE_TTL: Duration = Duration::from_secs(60);
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY_BACKOFF: Duration = Duration::from_millis(50);
 const RETRY_JITTER_MS: u64 = 50;
 
@@ -34,7 +34,7 @@ fn backoff() -> Duration {
 fn is_fresh(lookup: &Lookup) -> bool {
     lookup
         .get()
-        .is_some_and(|(fetched_at, _)| fetched_at.elapsed() < TTL)
+        .is_some_and(|(fetched_at, _)| fetched_at.elapsed() < DOMAINS_CACHE_TTL)
 }
 
 impl BuildingDomains {
@@ -42,17 +42,17 @@ impl BuildingDomains {
         Self {
             base_url,
             client: reqwest::Client::builder()
-                .timeout(TIMEOUT)
+                .timeout(LOOKUP_TIMEOUT)
                 .build()
                 .expect("an HTTP client with a timeout is constructible"),
             lookups: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Forgets expired answers every `TTL`, so ids nobody asks again do not pile up.
+    /// Forgets expired answers every `DOMAINS_CACHE_TTL`, so ids nobody asks again do not pile up.
     pub async fn forget_expired_forever(self: Arc<Self>) {
         loop {
-            tokio::time::sleep(TTL).await;
+            tokio::time::sleep(DOMAINS_CACHE_TTL).await;
             self.forget_expired();
         }
     }
@@ -86,7 +86,7 @@ impl BuildingDomains {
         Some(url)
     }
 
-    pub async fn of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
+    pub async fn domains_of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
         let lookup = self.lookup((building_id.to_owned(), claims.to_owned()));
         let (_, domains) = lookup
             .get_or_try_init(|| async {
@@ -176,7 +176,7 @@ mod tests {
     }
 
     fn expired() -> Instant {
-        Instant::now() - TTL
+        Instant::now() - DOMAINS_CACHE_TTL
     }
 
     #[test]
@@ -203,8 +203,8 @@ mod tests {
             .await;
         let directory = BuildingDomains::new(server.uri());
 
-        directory.of("unknown", "claims").await;
-        directory.of("unknown", "claims").await;
+        directory.domains_of("unknown", "claims").await;
+        directory.domains_of("unknown", "claims").await;
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
         directory
@@ -212,7 +212,10 @@ mod tests {
             .lock()
             .unwrap()
             .insert(key("unknown"), answered_at(expired()));
-        assert_eq!(directory.of("unknown", "claims").await, Some(vec![]));
+        assert_eq!(
+            directory.domains_of("unknown", "claims").await,
+            Some(vec![])
+        );
         assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 
@@ -233,7 +236,9 @@ mod tests {
             .mount(&server)
             .await;
 
-        let domains = BuildingDomains::new(server.uri()).of("b1", "claims").await;
+        let domains = BuildingDomains::new(server.uri())
+            .domains_of("b1", "claims")
+            .await;
 
         assert_eq!(domains, Some(vec!["acme".to_string()]));
         assert_eq!(server.received_requests().await.unwrap().len(), 2);
@@ -249,7 +254,9 @@ mod tests {
             .await;
 
         assert_eq!(
-            BuildingDomains::new(server.uri()).of("b1", "claims").await,
+            BuildingDomains::new(server.uri())
+                .domains_of("b1", "claims")
+                .await,
             None
         );
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
@@ -267,9 +274,9 @@ mod tests {
         }
         let directory = BuildingDomains::new(server.uri());
 
-        assert_eq!(directory.of("b1", "eve").await, Some(vec![]));
+        assert_eq!(directory.domains_of("b1", "eve").await, Some(vec![]));
         assert_eq!(
-            directory.of("b1", "alice").await,
+            directory.domains_of("b1", "alice").await,
             Some(vec!["acme".to_string()])
         );
     }
@@ -291,7 +298,7 @@ mod tests {
         let lookups: Vec<_> = (0..5)
             .map(|_| {
                 let directory = directory.clone();
-                tokio::spawn(async move { directory.of("b1", "claims").await })
+                tokio::spawn(async move { directory.domains_of("b1", "claims").await })
             })
             .collect();
 

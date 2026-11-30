@@ -7,7 +7,7 @@ use redis::AsyncCommands;
 use rust_socketio::asynchronous::{Client, ClientBuilder};
 use rust_socketio::{Event, Payload};
 use serde_json::Value;
-use socket::core::subscription::Subscription;
+use socket::core::subscription::SubscriptionOutcome;
 use socket::shell::metrics::{
     CHANNEL_DEVICES, CHANNEL_NOTIFICATIONS, CHANNEL_TELEMETRY, DEVICES_RELAYED_TOTAL,
     RELAY_MESSAGES_SKIPPED_TOTAL, RELAY_PAYLOAD_BYTES_TOTAL, SOCKETS_EXPIRED_TOTAL,
@@ -20,7 +20,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver};
 static SERIALIZE: Mutex<()> = Mutex::const_new(());
 
 fn forbidden() -> &'static str {
-    Subscription::Forbidden.reason().unwrap()
+    SubscriptionOutcome::Forbidden.reason().unwrap()
 }
 
 /// rust_socketio hands ack arguments back wrapped in one array level.
