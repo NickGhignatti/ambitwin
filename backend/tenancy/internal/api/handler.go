@@ -57,6 +57,14 @@ func writeDomain(w http.ResponseWriter, status int, d store.Domain) {
 	writeJSON(w, status, toDomainResponse(d))
 }
 
+func writeDomains(w http.ResponseWriter, domains []store.Domain) {
+	responses := make([]domainResponse, len(domains))
+	for i, domain := range domains {
+		responses[i] = toDomainResponse(domain)
+	}
+	writeJSON(w, http.StatusOK, responses)
+}
+
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func isValidAccountID(id string) bool {
@@ -203,11 +211,7 @@ func (h *handler) listPublicDomains(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	out := make([]domainResponse, len(domains))
-	for i, d := range domains {
-		out[i] = toDomainResponse(d)
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeDomains(w, domains)
 }
 
 func (h *handler) myMemberships(w http.ResponseWriter, r *http.Request) {
@@ -332,11 +336,7 @@ func (h *handler) listSubdomains(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	out := make([]domainResponse, len(subs))
-	for i, d := range subs {
-		out[i] = toDomainResponse(d)
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeDomains(w, subs)
 }
 
 func (h *handler) createInviteCode(w http.ResponseWriter, r *http.Request) {
