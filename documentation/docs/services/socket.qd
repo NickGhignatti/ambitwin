@@ -60,7 +60,7 @@ The code is split in two halves, and a test fails the build if one half breaks t
 | `src/main.rs` | Only composition: the health probe flag, bind port 3000, call `serve` |
 | `src/core/auth.rs` | `authenticate_claims_header`, `may_read_building`, `Identity` |
 | `src/core/relay.rs` | `get_telemetry_delivery_plan`, `get_devices_delivery_plan`, `get_notification_delivery_plan`, `Delivery` |
-| `src/core/rooms.rs` | `room_for_building`, `room_for_domain`, `building_id_from_channel` |
+| `src/core/rooms.rs` | `room_for_building`, `room_for_domain` |
 | `src/core/session.rs` | `lifetime_for`, `sweep_interval` |
 | `src/core/subscription.rs` | `SubscriptionOutcome`, `ack` |
 | `src/core/health.rs` | `wants_health_probe`, `health_url`, `is_healthy` |
@@ -88,8 +88,6 @@ The code is split in two halves, and a test fails the build if one half breaks t
 ## `core/rooms.rs`: names of rooms, in one place
 
 ```rust
-pub use telemetry_schema::building_of_filtered_channel as building_id_from_channel;
-
 pub fn room_for_building(building_id: &str) -> String {
     format!("building:{building_id}")
 }
@@ -101,7 +99,7 @@ pub fn room_for_domain(domain_name: &str) -> String {
 
 Two tiny functions build every room name in the whole service. If a room name were typed by hand in two places, one typo would mean messages that reach nobody, silently. The architecture test enforces that `building:` and `domain:` appear only here.
 
-`building_id_from_channel` comes from the shared `telemetry-schema` crate. It strips the prefix `telemetry:filtered:` and **keeps the rest**:
+The building id of a telemetry channel comes from `building_of_filtered_channel`, in the shared `telemetry-schema` crate, which also tests it. It strips the prefix `telemetry:filtered:` and **keeps the rest**:
 
 | Channel | Building id |
 |---|---|
@@ -221,7 +219,7 @@ pub fn get_telemetry_delivery_plan(channel: &str, message: &str) -> Option<Deliv
     let payload = serde_json::from_str(message).ok()?;
 
     Some(Delivery {
-        room: room_for_building(building_id_from_channel(channel)),
+        room: room_for_building(building_of_filtered_channel(channel)),
         payload,
     })
 }
@@ -541,7 +539,7 @@ pub async fn deliver(io: &SocketIo, event: &'static str, delivery: Delivery) {
         C->>C: payload as String, empty if not text
         C->>P: get_telemetry_delivery_plan(channel, text)
         P->>P: serde_json::from_str into Value
-        P->>P: building_id_from_channel gives b1
+        P->>P: building_of_filtered_channel gives b1
         P->>P: room_for_building gives building:b1
         P-->>C: Delivery {room, payload}
         C->>D: deliver(io, "telemetry", delivery)

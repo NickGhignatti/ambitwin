@@ -1,8 +1,9 @@
 use notification_schema::Notification;
 use serde_json::Value;
+use telemetry_schema::building_of_filtered_channel;
 use twin_schema::{Devices, building_of_devices_channel};
 
-use crate::core::rooms::{building_id_from_channel, room_for_building, room_for_domain};
+use crate::core::rooms::{room_for_building, room_for_domain};
 
 /// A payload and the one room it goes to; nothing is ever sent to every client.
 #[derive(Debug, Clone, PartialEq)]
@@ -15,7 +16,7 @@ pub fn get_telemetry_delivery_plan(channel: &str, message: &str) -> Option<Deliv
     let payload = serde_json::from_str(message).ok()?;
 
     Some(Delivery {
-        room: room_for_building(building_id_from_channel(channel)),
+        room: room_for_building(building_of_filtered_channel(channel)),
         payload,
     })
 }
