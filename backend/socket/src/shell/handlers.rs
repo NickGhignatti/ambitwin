@@ -1,4 +1,3 @@
-use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -20,17 +19,8 @@ pub struct ClaimsHeader(pub String);
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectedAt(pub Instant);
 
-#[derive(Debug)]
-pub struct Unauthorized;
-
-impl fmt::Display for Unauthorized {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "unauthorized")
-    }
-}
-
-pub async fn authenticate(s: SocketRef) -> Result<(), Unauthorized> {
-    let header = s
+pub async fn authenticate(socket: SocketRef) -> Result<(), &'static str> {
+    let header = socket
         .req_parts()
         .headers
         .get(CLAIMS_HEADER)
@@ -38,29 +28,29 @@ pub async fn authenticate(s: SocketRef) -> Result<(), Unauthorized> {
 
     let Some((header, identity)) = header.zip(authenticate_claims_header(header)) else {
         CONNECTIONS_REJECTED_TOTAL.inc();
-        return Err(Unauthorized);
+        return Err("unauthorized");
     };
 
-    s.extensions.insert(ClaimsHeader(header.to_owned()));
-    s.extensions.insert(identity);
+    socket.extensions.insert(ClaimsHeader(header.to_owned()));
+    socket.extensions.insert(identity);
     Ok(())
 }
 
-pub async fn on_connect(s: SocketRef, Extension(identity): Extension<Identity>) {
+pub async fn on_connect(socket: SocketRef, Extension(identity): Extension<Identity>) {
     CONNECTED_CLIENTS.inc();
-    s.extensions.insert(ConnectedAt(Instant::now()));
+    socket.extensions.insert(ConnectedAt(Instant::now()));
 
     for domain in &identity.domains {
-        s.join(room_for_domain(domain));
+        socket.join(room_for_domain(domain));
     }
 
-    s.on("subscribe_building", subscribe_building);
-    s.on("unsubscribe_building", unsubscribe_building);
-    s.on_disconnect(on_disconnect);
+    socket.on("subscribe_building", subscribe_building);
+    socket.on("unsubscribe_building", unsubscribe_building);
+    socket.on_disconnect(on_disconnect);
 }
 
 async fn subscribe_building(
-    s: SocketRef,
+    socket: SocketRef,
     Extension(identity): Extension<Identity>,
     Extension(ClaimsHeader(claims)): Extension<ClaimsHeader>,
     State(directory): State<Arc<BuildingDomains>>,
@@ -71,7 +61,7 @@ async fn subscribe_building(
         None => SubscriptionOutcome::LookupFailed,
         Some(domains) if !may_read_building(&identity, &domains) => SubscriptionOutcome::Forbidden,
         Some(_) => {
-            s.join(room_for_building(&building_id));
+            socket.join(room_for_building(&building_id));
             SubscriptionOutcome::Joined
         }
     };
@@ -85,8 +75,8 @@ async fn subscribe_building(
     let _ = acknowledge.send(&ack(&building_id, outcome));
 }
 
-async fn unsubscribe_building(s: SocketRef, Data(building_id): Data<String>) {
-    s.leave(room_for_building(&building_id));
+async fn unsubscribe_building(socket: SocketRef, Data(building_id): Data<String>) {
+    socket.leave(room_for_building(&building_id));
 }
 
 async fn on_disconnect() {
