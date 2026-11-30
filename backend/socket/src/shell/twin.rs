@@ -20,9 +20,7 @@ pub struct BuildingDomains {
     lookups: Mutex<HashMap<LookupKey, Lookup>>,
 }
 
-/// Spreads a fleet's retries instead of having every pod come back at the same
-/// instant. Taken from the clock rather than a `rand` dependency: this needs to
-/// be uneven, not unpredictable.
+/// Retry delay with clock jitter, so pods do not retry together; uneven is enough, no `rand`.
 fn backoff() -> Duration {
     let jitter = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -65,9 +63,7 @@ impl BuildingDomains {
             .retain(|_, lookup| is_fresh(lookup));
     }
 
-    /// One lookup per building and caller at a time. A subscribe storm after a deploy is
-    /// exactly when digital-twin is slowest, and without this every socket in
-    /// that storm asks it the same question separately.
+    /// The shared lookup of one building and caller, so a reconnect storm asks digital-twin once.
     fn lookup(&self, key: LookupKey) -> Lookup {
         let mut lookups = self.lookups.lock().unwrap_or_else(|e| e.into_inner());
         let lookup = lookups.entry(key).or_default();
@@ -86,6 +82,7 @@ impl BuildingDomains {
         Some(url)
     }
 
+    /// The domains owning `building_id` that the caller belongs to; `None` if digital-twin cannot answer.
     pub async fn domains_of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
         let lookup = self.lookup((building_id.to_owned(), claims.to_owned()));
         let (_, domains) = lookup
