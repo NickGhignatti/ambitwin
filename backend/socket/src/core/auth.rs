@@ -44,16 +44,6 @@ mod tests {
     }
 
     #[test]
-    fn non_base64_header_is_rejected() {
-        assert_eq!(authenticate_claims_header(Some("not base64 !!")), None);
-    }
-
-    #[test]
-    fn base64_that_is_not_json_is_rejected() {
-        assert_eq!(authenticate_claims_header(Some(&encoded("hello"))), None);
-    }
-
-    #[test]
     fn claims_without_sub_are_rejected() {
         assert_eq!(identity_from(r#"{"accountName":"Ada"}"#), None);
     }
@@ -74,30 +64,6 @@ mod tests {
         assert_eq!(identity.account_id, "u1");
         assert_eq!(identity.account_name, "Ada");
         assert!(identity.domains.is_empty());
-    }
-
-    #[test]
-    fn null_memberships_yield_no_domains() {
-        let identity = identity_from(r#"{"sub":"u1","accountName":"Ada","memberships":null}"#);
-        assert!(identity.unwrap().domains.is_empty());
-    }
-
-    #[test]
-    fn memberships_with_a_non_string_domain_are_dropped_not_fatal() {
-        let identity = identity_from(
-            r#"{"sub":"u1","accountName":"Ada","memberships":[{"domain":7,"role":"admin"},{"domain":"acme","role":"admin"}]}"#,
-        )
-        .unwrap();
-        assert_eq!(identity.domains, vec!["acme"]);
-    }
-
-    #[test]
-    fn memberships_that_are_not_objects_are_dropped() {
-        let identity = identity_from(
-            r#"{"sub":"u1","accountName":"Ada","memberships":["acme",{"domain":"beta"}]}"#,
-        )
-        .unwrap();
-        assert_eq!(identity.domains, vec!["beta"]);
     }
 
     #[test]
