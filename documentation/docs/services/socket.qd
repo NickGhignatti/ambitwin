@@ -783,33 +783,28 @@ pub async fn of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
 3. If `fetch` fails, the box stays empty and the next waiter tries again.
 
 ```rust
-let mut attempts = 0;
-let response = loop {
-    let outcome = self
-        .client
-        .get(self.url(building_id)?)
+let url = self.url(building_id)?;
+let ask = || {
+    self.client
+        .get(url.clone())
         .header(CLAIMS_HEADER, claims)
         .send()
-        .await;
-
-    let worth_retrying = match &outcome {
-        Err(_) => true,
-        Ok(response) => response.status().is_server_error(),
-    };
-    if worth_retrying && attempts == 0 {
-        attempts += 1;
-        tokio::time::sleep(backoff()).await;
-        continue;
-    }
-    break outcome
-        .inspect_err(|error| {
-            log::warn!("digital-twin unreachable for {building_id}: {error}")
-        })
-        .ok()?;
 };
+let mut outcome = ask().await;
+// a 404 will not change on retry; a dropped connection or a 5xx may
+if outcome
+    .as_ref()
+    .map_or(true, |response| response.status().is_server_error())
+{
+    tokio::time::sleep(backoff()).await;
+    outcome = ask().await;
+}
+let response = outcome
+    .inspect_err(|error| log::warn!("digital-twin unreachable for {building_id}: {error}"))
+    .ok()?;
 ```
 
-Ask `digital-twin`, passing the **person's own claims header**, so `digital-twin` can apply its own rules for that person. If the call failed (network, or a `5xx`) and this is the first try, wait 50 to 100 ms and try **once more**. A `GET` is safe to repeat, and a dropped connection should not cost a person their dashboard. A `4xx` is **not** retried: `404` means the building is not there, and asking again will not change that.
+Ask `digital-twin`, passing the **person's own claims header**, so `digital-twin` can apply its own rules for that person. If the call failed (network, or a `5xx`), wait 50 to 100 ms and ask **once more**, with no loop and no counter. A `GET` is safe to repeat, and a dropped connection should not cost a person their dashboard. A `4xx` is **not** retried: `404` means the building is not there, and asking again will not change that.
 
 ```rust
 fn backoff() -> Duration {
@@ -829,13 +824,11 @@ if !response.status().is_success() {
     return None;
 }
 
-let domains: Vec<String> = response
+response
     .json()
     .await
     .inspect_err(|error| log::warn!("digital-twin sent no domain list: {error}"))
-    .ok()?;
-
-Some(domains)
+    .ok()
 ```
 
 Not a `2xx`: `None` (becomes `lookup_failed`). Body is not a list of text: `None`. Otherwise `of` puts the list in the box for 60 s and returns it. An **empty** list is kept too.

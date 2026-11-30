@@ -99,34 +99,25 @@ impl BuildingDomains {
     }
 
     async fn fetch(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
-        // One retry, because a GET is safe to repeat and a dropped connection
-        // should not cost a subscriber its dashboard. Transport failures and
-        // 5xx only: a 404 means the building is not there, and asking again
-        // will not change that.
-        let mut attempts = 0;
-        let response = loop {
-            let outcome = self
-                .client
-                .get(self.url(building_id)?)
+        let url = self.url(building_id)?;
+        let ask = || {
+            self.client
+                .get(url.clone())
                 .header(CLAIMS_HEADER, claims)
                 .send()
-                .await;
-
-            let worth_retrying = match &outcome {
-                Err(_) => true,
-                Ok(response) => response.status().is_server_error(),
-            };
-            if worth_retrying && attempts == 0 {
-                attempts += 1;
-                tokio::time::sleep(backoff()).await;
-                continue;
-            }
-            break outcome
-                .inspect_err(|error| {
-                    log::warn!("digital-twin unreachable for {building_id}: {error}")
-                })
-                .ok()?;
         };
+        let mut outcome = ask().await;
+        // a 404 will not change on retry; a dropped connection or a 5xx may
+        if outcome
+            .as_ref()
+            .map_or(true, |response| response.status().is_server_error())
+        {
+            tokio::time::sleep(backoff()).await;
+            outcome = ask().await;
+        }
+        let response = outcome
+            .inspect_err(|error| log::warn!("digital-twin unreachable for {building_id}: {error}"))
+            .ok()?;
 
         if !response.status().is_success() {
             log::warn!(
@@ -136,13 +127,11 @@ impl BuildingDomains {
             return None;
         }
 
-        let domains: Vec<String> = response
+        response
             .json()
             .await
             .inspect_err(|error| log::warn!("digital-twin sent no domain list: {error}"))
-            .ok()?;
-
-        Some(domains)
+            .ok()
     }
 }
 
