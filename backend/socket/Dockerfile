@@ -21,9 +21,6 @@ RUN --mount=type=cache,target=/sccache,sharing=shared \
     RUSTC_WRAPPER=sccache SCCACHE_DIR=/sccache CARGO_INCREMENTAL=0 \
     cargo chef cook --recipe-path recipe.json
 
-# Integration-test stage: deliberately does NOT install cargo-watch. It runs
-# tests/*.rs once and exits, so compiling cargo-watch from source here is
-# ~2 minutes of pure waste on every cold build.
 FROM debug-deps AS test
 COPY backend/socket .
 
@@ -44,10 +41,8 @@ COPY backend/socket .
 RUN cargo build --release
 
 FROM gcr.io/distroless/cc-debian12:nonroot AS production
-# Distroless: no shell, no package manager, patched upstream - so the cd-registry Trivy
-# scan needs no apt-get upgrade step here. The healthcheck runs `socket --health`, which
-# probes /health in-process, so the image needs no probe binary either.
-# ca-certificates and libssl ship in the base image; zlib does not.
+# no shell or package manager: `socket --health` probes itself
+# ca-certificates and libssl ship in the base image; zlib does not
 COPY --from=builder /usr/lib/x86_64-linux-gnu/libz.so.1 /usr/lib/x86_64-linux-gnu/libz.so.1
 COPY --from=builder /app/backend/socket/target/release/socket /usr/local/bin/socket
 

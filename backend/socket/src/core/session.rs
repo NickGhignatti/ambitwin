@@ -1,11 +1,13 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
-const JITTER_FRACTION: u32 = 8;
+const JITTER_DIVISOR: u32 = 8;
 const MAX_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
+/// How long one socket may stay open: `base` minus up to `base / JITTER_DIVISOR`, never more than `base`.
+/// Fixed per socket id, so sockets opened in the same second do not all expire in the same second.
 pub fn lifetime_for(socket_id: &str, base: Duration) -> Duration {
-    let spread = base / JITTER_FRACTION;
+    let spread = base / JITTER_DIVISOR;
     if spread.is_zero() {
         return base;
     }
@@ -15,6 +17,7 @@ pub fn lifetime_for(socket_id: &str, base: Duration) -> Duration {
     base - Duration::from_nanos(hasher.finish() % spread.as_nanos() as u64)
 }
 
+/// How often to look for expired sockets: a tenth of `base`, at most 30 s; a socket overstays by at most that.
 pub fn sweep_interval(base: Duration) -> Duration {
     (base / 10).min(MAX_SWEEP_INTERVAL)
 }
@@ -35,7 +38,7 @@ mod tests {
     #[test]
     fn a_lifetime_stays_within_one_jitter_window_of_the_base() {
         for id in ["a", "b", "c", "socket-1", "socket-2", ""] {
-            assert!(lifetime_for(id, BASE) >= BASE - BASE / JITTER_FRACTION);
+            assert!(lifetime_for(id, BASE) >= BASE - BASE / JITTER_DIVISOR);
         }
     }
 

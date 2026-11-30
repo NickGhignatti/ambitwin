@@ -10,8 +10,6 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
 
-    // `socket --health` is the container healthcheck: the image carries no shell and
-    // no probe binary, so the service probes itself.
     if let Some(code) = probe_exit_code(PORT).await {
         std::process::exit(code);
     }
@@ -39,6 +37,7 @@ async fn shutdown_signal() {
 
     tokio::spawn(async {
         tokio::time::sleep(SHUTDOWN_GRACE).await;
-        std::process::exit(1);
+        // a held long-polling request can outlast the grace; cutting it is normal, not a failure
+        std::process::exit(0);
     });
 }

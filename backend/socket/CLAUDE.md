@@ -27,8 +27,8 @@ channel is `notification_schema::NOTIFICATIONS_CHANNEL`, never a literal. Device
 naming the channel's building, and go out as the `devices` event.
 
 **Room names are built only in `core/rooms.rs`** (`room_for_building`, `room_for_domain`),
-test-enforced. A building id is the channel minus the telemetry prefix, and colons that
-belong to the id survive that split.
+test-enforced. The building id of a channel comes from the schema crates
+(`building_of_filtered_channel`, `building_of_devices_channel`), never parsed here.
 
 **Subscription ack fields are built only in `core/subscription.rs`**, test-enforced — the
 browser's contract lives in one file.

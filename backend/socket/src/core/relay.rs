@@ -1,8 +1,10 @@
 use notification_schema::Notification;
+use serde::Deserialize;
 use serde_json::Value;
+use telemetry_schema::building_of_filtered_channel;
 use twin_schema::{Devices, building_of_devices_channel};
 
-use crate::core::rooms::{building_id_from_channel, room_for_building, room_for_domain};
+use crate::core::rooms::{room_for_building, room_for_domain};
 
 /// A payload and the one room it goes to; nothing is ever sent to every client.
 #[derive(Debug, Clone, PartialEq)]
@@ -15,31 +17,33 @@ pub fn get_telemetry_delivery_plan(channel: &str, message: &str) -> Option<Deliv
     let payload = serde_json::from_str(message).ok()?;
 
     Some(Delivery {
-        room: room_for_building(building_id_from_channel(channel)),
+        room: room_for_building(building_of_filtered_channel(channel)),
         payload,
     })
 }
 
 pub fn get_notification_delivery_plan(message: &str) -> Option<Delivery> {
-    let notification: Notification = serde_json::from_str(message).ok()?;
+    let payload: Value = serde_json::from_str(message).ok()?;
+    let notification = Notification::deserialize(&payload).ok()?;
 
     Some(Delivery {
         room: room_for_domain(&notification.domain_name),
-        payload: serde_json::from_str(message).ok()?,
+        payload,
     })
 }
 
 /// Routes a building's devices by their channel, only if the body is a `Devices` for that building.
 pub fn get_devices_delivery_plan(channel: &str, message: &str) -> Option<Delivery> {
     let building_id = building_of_devices_channel(channel)?;
-    let devices: Devices = serde_json::from_str(message).ok()?;
+    let payload: Value = serde_json::from_str(message).ok()?;
+    let devices = Devices::deserialize(&payload).ok()?;
     if devices.building_id != building_id {
         return None;
     }
 
     Some(Delivery {
         room: room_for_building(building_id),
-        payload: serde_json::from_str(message).ok()?,
+        payload,
     })
 }
 

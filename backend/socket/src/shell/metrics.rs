@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use prometheus::{Encoder, Gauge, IntCounter, IntCounterVec, Opts, Registry, TextEncoder};
 
-use crate::core::subscription::Subscription;
+use crate::core::subscription::SubscriptionOutcome;
 
 pub const CHANNEL_TELEMETRY: &str = "telemetry";
 pub const CHANNEL_NOTIFICATIONS: &str = "notifications";
@@ -93,8 +93,11 @@ where
     collector
 }
 
+/// Registers every series at 0 before the first event, so a dashboard or `rate()` sees a flat line, not a gap.
 pub fn init() {
     LazyLock::force(&TELEMETRY_RELAYED_TOTAL);
+    LazyLock::force(&NOTIFICATIONS_RELAYED_TOTAL);
+    LazyLock::force(&DEVICES_RELAYED_TOTAL);
     LazyLock::force(&CONNECTIONS_REJECTED_TOTAL);
     LazyLock::force(&CONNECTED_CLIENTS);
     LazyLock::force(&SOCKETS_EXPIRED_TOTAL);
@@ -103,15 +106,17 @@ pub fn init() {
         RELAY_PAYLOAD_BYTES_TOTAL.with_label_values(&[channel]);
         RELAY_MESSAGES_SKIPPED_TOTAL.with_label_values(&[channel]);
     }
-    for outcome in [Subscription::Forbidden, Subscription::Unavailable] {
+    for outcome in [
+        SubscriptionOutcome::Forbidden,
+        SubscriptionOutcome::LookupFailed,
+    ] {
         if let Some(reason) = outcome.reason() {
             SUBSCRIPTIONS_REJECTED_TOTAL.with_label_values(&[reason]);
         }
     }
-    LazyLock::force(&NOTIFICATIONS_RELAYED_TOTAL);
-    LazyLock::force(&DEVICES_RELAYED_TOTAL);
 }
 
+/// The registry in the Prometheus text format, as served on `/metrics`.
 pub fn gather() -> String {
     let mut buffer = Vec::new();
     let encoder = TextEncoder::new();
@@ -148,7 +153,10 @@ mod tests {
             assert!(text.contains(series), "missing series: {series}");
         }
 
-        for outcome in [Subscription::Forbidden, Subscription::Unavailable] {
+        for outcome in [
+            SubscriptionOutcome::Forbidden,
+            SubscriptionOutcome::LookupFailed,
+        ] {
             let reason = outcome.reason().unwrap();
             let series = format!("socket_subscriptions_rejected_total{{reason=\"{reason}\"}} 0");
             assert!(text.contains(&series), "missing series: {series}");

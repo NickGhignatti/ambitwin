@@ -124,7 +124,7 @@ Every call a tick goes through, from the sensor batch to the browser. Names are 
         D->>R: PUBLISH telemetry:filtered:b1, same text
         R->>S: message on telemetry:filtered:* pattern
         S->>S: consume, then get_telemetry_delivery_plan(channel, text)
-        S->>S: building_id_from_channel gives b1, room_for_building gives building:b1
+        S->>S: building_of_filtered_channel gives b1, room_for_building gives building:b1
         S->>B: emit "telemetry" to room building:b1
         B->>B: readingsFor(tick, room) in utils/commons/telemetry.ts
 

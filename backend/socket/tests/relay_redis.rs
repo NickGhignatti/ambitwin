@@ -2,12 +2,13 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use claims_schema::CLAIMS_HEADER;
 use futures_util::FutureExt;
 use redis::AsyncCommands;
 use rust_socketio::asynchronous::{Client, ClientBuilder};
 use rust_socketio::{Event, Payload};
 use serde_json::Value;
-use socket::core::subscription::Subscription;
+use socket::core::subscription::SubscriptionOutcome;
 use socket::shell::metrics::{
     CHANNEL_DEVICES, CHANNEL_NOTIFICATIONS, CHANNEL_TELEMETRY, DEVICES_RELAYED_TOTAL,
     RELAY_MESSAGES_SKIPPED_TOTAL, RELAY_PAYLOAD_BYTES_TOTAL, SOCKETS_EXPIRED_TOTAL,
@@ -20,12 +21,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver};
 static SERIALIZE: Mutex<()> = Mutex::const_new(());
 
 fn forbidden() -> &'static str {
-    Subscription::Forbidden.reason().unwrap()
-}
-
-/// rust_socketio hands ack arguments back wrapped in one array level.
-fn ack_body(raw: &Value) -> &Value {
-    raw.get(0).unwrap_or(raw)
+    SubscriptionOutcome::Forbidden.reason().unwrap()
 }
 
 const SETTLE: Duration = Duration::from_millis(300);
@@ -102,7 +98,7 @@ async fn connect(
     let (sender, receiver) = mpsc::unbounded_channel();
 
     let client = ClientBuilder::new(url)
-        .opening_header("x-gateway-claims", header)
+        .opening_header(CLAIMS_HEADER, header)
         .on(event, move |payload, _| {
             let sender = sender.clone();
             async move {
@@ -152,10 +148,10 @@ fn notification(message: &str, domain_name: &str) -> String {
     .to_string()
 }
 
-async fn publish(channel: &str, message: &str) {
+async fn publish(channel: &str, message: impl AsRef<[u8]>) {
     let client = redis::Client::open(redis_url()).unwrap();
     let mut connection = client.get_multiplexed_async_connection().await.unwrap();
-    let _: () = connection.publish(channel, message).await.unwrap();
+    let _: () = connection.publish(channel, message.as_ref()).await.unwrap();
 }
 
 async fn next_delivery(receiver: &mut UnboundedReceiver<Value>) -> Value {
@@ -163,6 +159,31 @@ async fn next_delivery(receiver: &mut UnboundedReceiver<Value>) -> Value {
         .await
         .expect("a message is delivered before the timeout")
         .expect("the channel stays open")
+}
+
+/// Subscribes to a building and returns the ack body; a refusal is acknowledged too.
+async fn subscribe_with_ack(client: &Client, building_id: &str) -> Value {
+    let (sender, mut acks) = mpsc::unbounded_channel();
+    client
+        .emit_with_ack(
+            "subscribe_building",
+            building_id,
+            DELIVERY_TIMEOUT,
+            move |payload, _| {
+                let sender = sender.clone();
+                async move {
+                    if let Payload::Text(values) = payload {
+                        let _ = sender.send(values[0].clone());
+                    }
+                }
+                .boxed()
+            },
+        )
+        .await
+        .unwrap();
+    let raw = next_delivery(&mut acks).await;
+    // rust_socketio wraps ack arguments in one array level
+    raw.get(0).cloned().unwrap_or(raw)
 }
 
 async fn assert_silent(receiver: &mut UnboundedReceiver<Value>) {
@@ -175,7 +196,7 @@ async fn assert_silent(receiver: &mut UnboundedReceiver<Value>) {
 }
 
 #[tokio::test]
-async fn every_metric_series_is_exposed_before_any_traffic() {
+async fn the_metrics_route_serves_the_registry() {
     let _guard = SERIALIZE.lock().await;
     let url = start_server().await;
 
@@ -186,23 +207,8 @@ async fn every_metric_series_is_exposed_before_any_traffic() {
         .await
         .unwrap();
 
-    for series in [
-        "telemetry_relayed_total",
-        "socket_connected_clients",
-        "socket_connections_rejected_total",
-        "notifications_relayed_total",
-        r#"relay_payload_bytes_total{channel="telemetry"}"#,
-        r#"relay_payload_bytes_total{channel="notifications"}"#,
-        r#"relay_messages_skipped_total{channel="telemetry"}"#,
-        r#"relay_messages_skipped_total{channel="notifications"}"#,
-        "devices_relayed_total",
-        r#"relay_payload_bytes_total{channel="devices"}"#,
-        r#"relay_messages_skipped_total{channel="devices"}"#,
-        r#"socket_subscriptions_rejected_total{reason="forbidden"}"#,
-        r#"socket_subscriptions_rejected_total{reason="lookup_failed"}"#,
-    ] {
-        assert!(body.contains(series), "missing series: {series}");
-    }
+    // the full series list is the unit test in shell/metrics.rs
+    assert!(body.contains("telemetry_relayed_total"));
 }
 
 #[tokio::test]
@@ -353,31 +359,8 @@ async fn subscribing_acknowledges_the_join_before_any_telemetry_is_published() {
 
     let (client, mut events) = connect(&url, &claims_header(&["acme"]), "telemetry").await;
 
-    let (ack_sender, mut acks) = mpsc::unbounded_channel();
-    client
-        .emit_with_ack(
-            "subscribe_building",
-            "b1",
-            Duration::from_secs(5),
-            move |payload, _| {
-                let sender = ack_sender.clone();
-                async move {
-                    if let Payload::Text(values) = payload {
-                        let _ = sender.send(values[0].clone());
-                    }
-                }
-                .boxed()
-            },
-        )
-        .await
-        .unwrap();
-
-    let raw = tokio::time::timeout(Duration::from_secs(5), acks.recv())
-        .await
-        .expect("the subscribe ack arrives")
-        .expect("the ack carries a payload");
-    let ack = ack_body(&raw);
-    assert_eq!(ack["subscribed"], true, "ack payload was {raw}");
+    let ack = subscribe_with_ack(&client, "b1").await;
+    assert_eq!(ack["subscribed"], true, "ack payload was {ack}");
     assert_eq!(ack["buildingId"], "b1");
 
     // No settle sleep: the ack is the proof the room join landed, which is the
@@ -395,31 +378,8 @@ async fn a_refused_subscription_is_acknowledged_with_its_reason() {
 
     let (client, _events) = connect(&url, &claims_header(&["other"]), "telemetry").await;
 
-    let (ack_sender, mut acks) = mpsc::unbounded_channel();
-    client
-        .emit_with_ack(
-            "subscribe_building",
-            "b1",
-            Duration::from_secs(5),
-            move |payload, _| {
-                let sender = ack_sender.clone();
-                async move {
-                    if let Payload::Text(values) = payload {
-                        let _ = sender.send(values[0].clone());
-                    }
-                }
-                .boxed()
-            },
-        )
-        .await
-        .unwrap();
-
-    let raw = tokio::time::timeout(Duration::from_secs(5), acks.recv())
-        .await
-        .expect("a refusal is acknowledged too, not silently dropped")
-        .expect("the ack carries a payload");
-    let ack = ack_body(&raw);
-    assert_eq!(ack["subscribed"], false, "ack payload was {raw}");
+    let ack = subscribe_with_ack(&client, "b1").await;
+    assert_eq!(ack["subscribed"], false, "ack payload was {ack}");
     assert_eq!(ack["reason"], forbidden());
 
     client.disconnect().await.unwrap();
@@ -493,6 +453,7 @@ async fn a_malformed_message_does_not_stop_the_relay() {
         .with_label_values(&[CHANNEL_NOTIFICATIONS])
         .get();
 
+    publish("notifications", [0xff_u8, 0xfe]).await;
     publish("notifications", "{not json").await;
     publish("notifications", &notification("still alive", "acme")).await;
 
@@ -501,8 +462,8 @@ async fn a_malformed_message_does_not_stop_the_relay() {
         RELAY_MESSAGES_SKIPPED_TOTAL
             .with_label_values(&[CHANNEL_NOTIFICATIONS])
             .get(),
-        skipped_before + 1,
-        "the dropped message must be visible in metrics, not just the log"
+        skipped_before + 2,
+        "dropped messages, text or not, must be visible in metrics"
     );
 
     client.disconnect().await.unwrap();

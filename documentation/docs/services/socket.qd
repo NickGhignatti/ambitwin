@@ -60,10 +60,9 @@ The code is split in two halves, and a test fails the build if one half breaks t
 | `src/main.rs` | Only composition: the health probe flag, bind port 3000, call `serve` |
 | `src/core/auth.rs` | `authenticate_claims_header`, `may_read_building`, `Identity` |
 | `src/core/relay.rs` | `get_telemetry_delivery_plan`, `get_devices_delivery_plan`, `get_notification_delivery_plan`, `Delivery` |
-| `src/core/rooms.rs` | `room_for_building`, `room_for_domain`, `building_id_from_channel` |
+| `src/core/rooms.rs` | `room_for_building`, `room_for_domain` |
 | `src/core/session.rs` | `lifetime_for`, `sweep_interval` |
-| `src/core/subscription.rs` | `Subscription`, `ack` |
-| `src/core/health.rs` | `wants_health_probe`, `health_url`, `is_healthy` |
+| `src/core/subscription.rs` | `SubscriptionOutcome`, `ack` |
 | `src/shell/server.rs` | `serve`, `subscribe_to_redis`, `consume`, `expire_stale_sockets`, CORS, `/metrics` |
 | `src/shell/handlers.rs` | `authenticate`, `on_connect`, `subscribe_building`, `unsubscribe_building`, `deliver` |
 | `src/shell/twin.rs` | `BuildingDomains`: asks `digital-twin` which domains own a building, with a cache |
@@ -88,8 +87,6 @@ The code is split in two halves, and a test fails the build if one half breaks t
 ## `core/rooms.rs`: names of rooms, in one place
 
 ```rust
-pub use telemetry_schema::building_of_filtered_channel as building_id_from_channel;
-
 pub fn room_for_building(building_id: &str) -> String {
     format!("building:{building_id}")
 }
@@ -101,7 +98,7 @@ pub fn room_for_domain(domain_name: &str) -> String {
 
 Two tiny functions build every room name in the whole service. If a room name were typed by hand in two places, one typo would mean messages that reach nobody, silently. The architecture test enforces that `building:` and `domain:` appear only here.
 
-`building_id_from_channel` comes from the shared `telemetry-schema` crate. It strips the prefix `telemetry:filtered:` and **keeps the rest**:
+The building id of a telemetry channel comes from `building_of_filtered_channel`, in the shared `telemetry-schema` crate, which also tests it. It strips the prefix `telemetry:filtered:` and **keeps the rest**:
 
 | Channel | Building id |
 |---|---|
@@ -164,23 +161,23 @@ The access rule is one line: a person may read a building if **any** of the buil
 ## `core/subscription.rs`: the answer to "let me in"
 
 ```rust
-pub enum Subscription {
+pub enum SubscriptionOutcome {
     Joined,
     Forbidden,
-    Unavailable,
+    LookupFailed,
 }
 
-impl Subscription {
+impl SubscriptionOutcome {
     pub fn reason(self) -> Option<&'static str> {
         match self {
-            Subscription::Joined => None,
-            Subscription::Forbidden => Some("forbidden"),
-            Subscription::Unavailable => Some("lookup_failed"),
+            SubscriptionOutcome::Joined => None,
+            SubscriptionOutcome::Forbidden => Some("forbidden"),
+            SubscriptionOutcome::LookupFailed => Some("lookup_failed"),
         }
     }
 }
 
-pub fn ack(building_id: &str, outcome: Subscription) -> Value {
+pub fn ack(building_id: &str, outcome: SubscriptionOutcome) -> Value {
     match outcome.reason() {
         None => json!({ "subscribed": true, "buildingId": building_id }),
         Some(reason) => {
@@ -196,7 +193,7 @@ Three possible outcomes, and the exact JSON the browser gets for each. The shape
 |---|---|
 | `Joined` | `{"subscribed":true,"buildingId":"b1"}` |
 | `Forbidden` | `{"subscribed":false,"buildingId":"b1","reason":"forbidden"}` |
-| `Unavailable` | `{"subscribed":false,"buildingId":"b1","reason":"lookup_failed"}` |
+| `LookupFailed` | `{"subscribed":false,"buildingId":"b1","reason":"lookup_failed"}` |
 
 The difference matters to the browser: `forbidden` means "this person may not, stop asking". `lookup_failed` means "the answer could not be found out, try later".
 
@@ -221,7 +218,7 @@ pub fn get_telemetry_delivery_plan(channel: &str, message: &str) -> Option<Deliv
     let payload = serde_json::from_str(message).ok()?;
 
     Some(Delivery {
-        room: room_for_building(building_id_from_channel(channel)),
+        room: room_for_building(building_of_filtered_channel(channel)),
         payload,
     })
 }
@@ -233,32 +230,34 @@ Parse the message as JSON (any JSON). Fail: `None`, the message is skipped. Then
 
 ```rust
 pub fn get_notification_delivery_plan(message: &str) -> Option<Delivery> {
-    let notification: Notification = serde_json::from_str(message).ok()?;
+    let payload: Value = serde_json::from_str(message).ok()?;
+    let notification = Notification::deserialize(&payload).ok()?;
 
     Some(Delivery {
         room: room_for_domain(&notification.domain_name),
-        payload: serde_json::from_str(message).ok()?,
+        payload,
     })
 }
 ```
 
 Here the message must parse as the shared `Notification` type. That type **requires a non-empty `domainName`**. A notification with no domain, a `null` one, or an empty one does not parse, so it is skipped. Why so strict? Without a domain it would have no room, and the "easy" fix, sending it to everyone, would show one organization's alert to every other organization.
 
-The payload sent is the parsed message **as it came** (read a second time as plain JSON), not the `Notification` struct. So fields the struct does not know about still reach the browser.
+The text is read once, as plain JSON (`Value`). `Notification::deserialize(&payload)` then checks that JSON against the type, with no second read of the text. The payload sent is that JSON **as it came**, not the `Notification` struct. So fields the struct does not know about still reach the browser.
 
 ### Devices
 
 ```rust
 pub fn get_devices_delivery_plan(channel: &str, message: &str) -> Option<Delivery> {
     let building_id = building_of_devices_channel(channel)?;
-    let devices: Devices = serde_json::from_str(message).ok()?;
+    let payload: Value = serde_json::from_str(message).ok()?;
+    let devices = Devices::deserialize(&payload).ok()?;
     if devices.building_id != building_id {
         return None;
     }
 
     Some(Delivery {
         room: room_for_building(building_id),
-        payload: serde_json::from_str(message).ok()?,
+        payload,
     })
 }
 ```
@@ -303,11 +302,11 @@ The channel says one building (`twin:devices:b1`), the body says another (`"buil
 The edge checks the JWT only at the handshake. A socket that stays open would keep receiving long after the pass expired. So each socket is closed after a limit.
 
 ```rust
-const JITTER_FRACTION: u32 = 8;
+const JITTER_DIVISOR: u32 = 8;
 const MAX_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
 pub fn lifetime_for(socket_id: &str, base: Duration) -> Duration {
-    let spread = base / JITTER_FRACTION;
+    let spread = base / JITTER_DIVISOR;
     if spread.is_zero() {
         return base;
     }
@@ -322,7 +321,7 @@ pub fn sweep_interval(base: Duration) -> Duration {
 }
 ```
 
-- `spread` is one eighth of the base. With a base of 900 s, that is 112.5 s.
+- `spread` is the base divided by `JITTER_DIVISOR`, one eighth. With a base of 900 s, that is 112.5 s.
 - The lifetime is the base **minus** a part of the spread, picked from a hash of the socket id. So each socket gets a lifetime between `base - spread` and `base`. The same id always gets the same lifetime.
 - The jitter only goes *down*, never above the base, so no socket outlives the pass.
 - `sweep_interval` is how often to look: a tenth of the base, at most 30 s.
@@ -373,9 +372,10 @@ where
 {
     metrics::init();
 
-    let (layer, io) = SocketIo::builder()
-        .with_state(Arc::new(BuildingDomains::new(twin_url)))
-        .build_layer();
+    let directory = Arc::new(BuildingDomains::new(twin_url));
+    tokio::spawn(directory.clone().forget_expired_forever());
+
+    let (layer, io) = SocketIo::builder().with_state(directory).build_layer();
     io.ns("/", on_connect.with(authenticate));
 
     tokio::spawn(subscribe_to_redis(io.clone(), redis_url));
@@ -396,7 +396,7 @@ where
 Step by step:
 
 1. `metrics::init()` creates every counter at zero, so a graph shows `0` and not "no data".
-2. Build the Socket.IO layer. `with_state` puts a shared `BuildingDomains` (the ownership lookup with its cache) where every handler can reach it.
+2. Make the shared `BuildingDomains` (the ownership lookup with its cache) and start its task that forgets old answers. Build the Socket.IO layer: `with_state` puts `BuildingDomains` where every handler can reach it.
 3. `io.ns("/", on_connect.with(authenticate))` says: for the main namespace, **run `authenticate` first**. If it fails, the connection is refused and `on_connect` never runs.
 4. Start two background tasks: one listens to Redis, one removes old sockets.
 5. Mount the HTTP routes and wrap them in the Socket.IO and CORS layers.
@@ -412,6 +412,7 @@ Step by step:
         M->>M: bind 0.0.0.0:3000
         M->>S: serve(listener, REDIS_URL, DIGITAL_TWIN_URL, lifetime, shutdown)
         S->>S: metrics::init, every series registered at 0
+        S->>S: tokio::spawn(forget_expired_forever)
         S->>S: SocketIo layer, state BuildingDomains, namespace "/" with authenticate
         S->>S: tokio::spawn(subscribe_to_redis)
         S->>R: SUBSCRIBE notifications
@@ -464,30 +465,58 @@ An endless loop. Connect and subscribe to the three sources. `subscribe` takes o
 ```rust
 async fn consume(io: &SocketIo, mut messages: impl Stream<Item = redis::Msg> + Unpin) {
     while let Some(message) = messages.next().await {
-        let channel = message.get_channel_name().to_string();
-        let Ok(payload) = message.get_payload::<String>() else {
+        // not text: an empty payload fails every plan, so it counts as skipped
+        let payload = message.get_payload::<String>().unwrap_or_default();
+        let (event, label, relayed, delivery) = route(message.get_channel_name(), &payload);
+
+        let Some(delivery) = delivery else {
+            RELAY_MESSAGES_SKIPPED_TOTAL
+                .with_label_values(&[label])
+                .inc();
             continue;
         };
+        deliver(io, event, delivery).await;
+        relayed.inc();
+        RELAY_PAYLOAD_BYTES_TOTAL
+            .with_label_values(&[label])
+            .inc_by(payload.len() as u64);
+    }
+}
 
-        if channel == notification_schema::NOTIFICATIONS_CHANNEL {
-            match get_notification_delivery_plan(&payload) {
-                Some(delivery) => {
-                    deliver(io, "notification", delivery).await;
-                    NOTIFICATIONS_RELAYED_TOTAL.inc();
-                    record_payload(metrics::CHANNEL_NOTIFICATIONS, payload.len());
-                }
-                None => skip(metrics::CHANNEL_NOTIFICATIONS),
-            }
-        } else if channel.starts_with(twin_schema::DEVICES_CHANNEL_PREFIX) {
-            // … same shape, get_devices_delivery_plan, event "devices"
-        } else {
-            // … same shape, get_telemetry_delivery_plan, event "telemetry"
-        }
+/// Picks the event name, metric label, relay counter and delivery plan for one Redis message.
+fn route(
+    channel: &str,
+    payload: &str,
+) -> (
+    &'static str,
+    &'static str,
+    &'static IntCounter,
+    Option<Delivery>,
+) {
+    if channel == notification_schema::NOTIFICATIONS_CHANNEL {
+        let delivery = get_notification_delivery_plan(payload);
+        (
+            "notification",
+            CHANNEL_NOTIFICATIONS,
+            &NOTIFICATIONS_RELAYED_TOTAL,
+            delivery,
+        )
+    } else if channel.starts_with(twin_schema::DEVICES_CHANNEL_PREFIX) {
+        let delivery = get_devices_delivery_plan(channel, payload);
+        ("devices", CHANNEL_DEVICES, &DEVICES_RELAYED_TOTAL, delivery)
+    } else {
+        let delivery = get_telemetry_delivery_plan(channel, payload);
+        (
+            "telemetry",
+            CHANNEL_TELEMETRY,
+            &TELEMETRY_RELAYED_TOTAL,
+            delivery,
+        )
     }
 }
 ```
 
-This is the shell asking the core. For each message: read the channel name and the text (not text: skip, no metric). Then by channel, ask the matching **plan** function. A `Some(delivery)` is sent and counted. A `None` is counted as skipped. The `else` branch catches every other channel as telemetry: the subscriptions only allow the three kinds in, so that is safe.
+This is the shell asking the core. For each message: read the channel name and the text. A message that is not text becomes empty text, which no plan accepts, so it is counted as skipped too. Then `route` looks at the channel, once, and picks the event name, the metric label, the counter and the matching **plan** function. A `Some(delivery)` is sent and counted. A `None` is counted as skipped. The `else` branch catches every other channel as telemetry: the subscriptions only allow the three kinds in, so that is safe.
 
 ```rust
 pub async fn deliver(io: &SocketIo, event: &'static str, delivery: Delivery) {
@@ -508,10 +537,10 @@ pub async fn deliver(io: &SocketIo, event: &'static str, delivery: Delivery) {
         participant D as handlers.rs<br/>deliver
         participant B as Browsers in the room
         R->>C: message on telemetry:filtered:b1
-        C->>C: payload as String, skip if not text
+        C->>C: payload as String, empty if not text
         C->>P: get_telemetry_delivery_plan(channel, text)
         P->>P: serde_json::from_str into Value
-        P->>P: building_id_from_channel gives b1
+        P->>P: building_of_filtered_channel gives b1
         P->>P: room_for_building gives building:b1
         P-->>C: Delivery {room, payload}
         C->>D: deliver(io, "telemetry", delivery)
@@ -571,8 +600,8 @@ Socket.IO clients do **not** reconnect on their own after a server-side close (t
 ### Connecting
 
 ```rust
-pub async fn authenticate(s: SocketRef) -> Result<(), Unauthorized> {
-    let header = s
+pub async fn authenticate(socket: SocketRef) -> Result<(), &'static str> {
+    let header = socket
         .req_parts()
         .headers
         .get(CLAIMS_HEADER)
@@ -580,34 +609,34 @@ pub async fn authenticate(s: SocketRef) -> Result<(), Unauthorized> {
 
     let Some((header, identity)) = header.zip(authenticate_claims_header(header)) else {
         CONNECTIONS_REJECTED_TOTAL.inc();
-        return Err(Unauthorized);
+        return Err("unauthorized");
     };
 
-    s.extensions.insert(ClaimsHeader(header.to_owned()));
-    s.extensions.insert(identity);
+    socket.extensions.insert(ClaimsHeader(header.to_owned()));
+    socket.extensions.insert(identity);
     Ok(())
 }
 ```
 
 1. Read `x-gateway-claims` from the handshake request.
 2. Ask the core for an `Identity`. `header.zip(…)` gives something only when **both** exist.
-3. No identity: count a rejected connection and refuse.
+3. No identity: count a rejected connection and refuse it with the text `unauthorized`.
 4. Otherwise store two things **on the socket** (`extensions`): the raw header text and the `Identity`. Every later handler on this socket can read them.
 
 The raw header is kept because the subscribe step forwards it to `digital-twin`.
 
 ```rust
-pub async fn on_connect(s: SocketRef, Extension(identity): Extension<Identity>) {
+pub async fn on_connect(socket: SocketRef, Extension(identity): Extension<Identity>) {
     CONNECTED_CLIENTS.inc();
-    s.extensions.insert(ConnectedAt(Instant::now()));
+    socket.extensions.insert(ConnectedAt(Instant::now()));
 
     for domain in &identity.domains {
-        s.join(room_for_domain(domain));
+        socket.join(room_for_domain(domain));
     }
 
-    s.on("subscribe_building", subscribe_building);
-    s.on("unsubscribe_building", unsubscribe_building);
-    s.on_disconnect(on_disconnect);
+    socket.on("subscribe_building", subscribe_building);
+    socket.on("unsubscribe_building", unsubscribe_building);
+    socket.on_disconnect(on_disconnect);
 }
 ```
 
@@ -623,7 +652,7 @@ The connection passed. Count it, stamp the time (for the expiry sweep), join one
         B->>E: GET /socket.io/?EIO=4, cookie authentication_token
         E->>E: check JWT, set x-gateway-claims
         E->>H: handshake, x-gateway-claims
-        H->>A: authenticate(s): authenticate_claims_header(header)
+        H->>A: authenticate(socket): authenticate_claims_header(header)
         A-->>H: Identity {account_id, account_name, domains}
         H->>H: store ClaimsHeader and Identity on the socket
         H->>H: on_connect: CONNECTED_CLIENTS + 1, ConnectedAt = now
@@ -644,19 +673,19 @@ The `client` opens the socket only after sign-in (`autoConnect: false` in `front
 
 ```rust
 async fn subscribe_building(
-    s: SocketRef,
+    socket: SocketRef,
     Extension(identity): Extension<Identity>,
     Extension(ClaimsHeader(claims)): Extension<ClaimsHeader>,
     State(directory): State<Arc<BuildingDomains>>,
     Data(building_id): Data<String>,
     acknowledge: AckSender,
 ) {
-    let outcome = match directory.of(&building_id, &claims).await {
-        None => Subscription::Unavailable,
-        Some(domains) if !may_read_building(&identity, &domains) => Subscription::Forbidden,
+    let outcome = match directory.domains_of(&building_id, &claims).await {
+        None => SubscriptionOutcome::LookupFailed,
+        Some(domains) if !may_read_building(&identity, &domains) => SubscriptionOutcome::Forbidden,
         Some(_) => {
-            s.join(room_for_building(&building_id));
-            Subscription::Joined
+            socket.join(room_for_building(&building_id));
+            SubscriptionOutcome::Joined
         }
     };
 
@@ -672,15 +701,15 @@ async fn subscribe_building(
 
 The whole decision is in the `match`:
 
-- `None`: the lookup failed. `Unavailable`.
+- `None`: the lookup failed. `LookupFailed`.
 - `Some(domains)` but the person shares none of them: `Forbidden`.
 - Otherwise: join the room `building:{id}` and report `Joined`.
 
 Then count a rejection by reason, and send the ack back. The handler's arguments (`Extension`, `State`, `Data`, `AckSender`) are Socket.IO extractors: they pull the stored identity, the shared directory, the building id the browser sent, and a function to reply.
 
 ```rust
-async fn unsubscribe_building(s: SocketRef, Data(building_id): Data<String>) {
-    s.leave(room_for_building(&building_id));
+async fn unsubscribe_building(socket: SocketRef, Data(building_id): Data<String>) {
+    socket.leave(room_for_building(&building_id));
 }
 ```
 
@@ -690,20 +719,23 @@ Leave the room. No check and no ack: leaving a room one is not in is harmless.
 
 ## `shell/twin.rs`: "who owns this building?"
 
-`socket` does not know which domain owns a building. `digital-twin` does, so it asks. The object holds three things:
+`socket` does not know which domain owns a building. `digital-twin` does, so it asks. `digital-twin` answers only with the owning domains **the caller belongs to**, so an answer belongs to one building **and** one caller. The object holds:
 
 ```rust
+type LookupKey = (String, String);
+type Lookup = Arc<tokio::sync::OnceCell<(Instant, Vec<String>)>>;
+
 pub struct BuildingDomains {
     base_url: String,
     client: reqwest::Client,
-    cache: Mutex<HashMap<String, (Instant, Vec<String>)>>,
-    gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    lookups: Mutex<HashMap<LookupKey, Lookup>>,
 }
 ```
 
+- `LookupKey`: the building id and the caller's claims header.
+- `Lookup`: one answer, shared. A `OnceCell` is a box that is filled **once**: the first caller fills it, and everyone who asks meanwhile waits for that same filling. It holds when the answer arrived and the domains.
 - `client`: an HTTP client with a **2 s timeout**.
-- `cache`: for each building, when the answer arrived and what it was.
-- `gates`: for each building, a lock (see below).
+- `lookups`: for each building and caller, its `Lookup`.
 
 ### The URL
 
@@ -723,53 +755,55 @@ The building id is added as **one path segment**, which escapes it. A browser ca
 ### The lookup
 
 ```rust
-pub async fn of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
-    if let Some(domains) = self.cached(building_id) {
-        return Some(domains);
+fn lookup(&self, key: LookupKey) -> Lookup {
+    let mut lookups = self.lookups.lock().unwrap_or_else(|e| e.into_inner());
+    let lookup = lookups.entry(key).or_default();
+    if lookup.initialized() && !is_fresh(lookup) {
+        *lookup = Lookup::default();
     }
+    lookup.clone()
+}
 
-    let gate = self.gate(building_id);
-    let _lookup = gate.lock().await;
-    // Whoever held the gate may have just answered this exact question.
-    if let Some(domains) = self.cached(building_id) {
-        return Some(domains);
-    }
-    // … ask digital-twin
+pub async fn domains_of(&self, building_id: &str, claims: &str) -> Option<Vec<String>> {
+    let lookup = self.lookup((building_id.to_owned(), claims.to_owned()));
+    let (_, domains) = lookup
+        .get_or_try_init(|| async {
+            let domains = self.fetch(building_id, claims).await.ok_or(())?;
+            Ok::<_, ()>((Instant::now(), domains))
+        })
+        .await
+        .ok()?;
+    Some(domains.clone())
 }
 ```
 
-1. A fresh answer in the cache (under 60 s old)? Return it. No network.
-2. Otherwise take the **gate** of this building. Only one lookup per building at a time. A subscribe storm after a deploy is exactly when `digital-twin` is slowest, and without the gate every socket would ask the same question separately.
-3. After getting the gate, look at the cache **again**: whoever held the gate before may have just filled it.
+1. `lookup` finds the box of this building and caller, or makes an empty one. A box filled more than 60 s ago is swapped for an empty one: this is where the **60 s limit** is applied.
+2. `get_or_try_init`: a filled box is returned at once, with no network. An empty box is filled by **one** caller running `fetch`, while the others wait for it. A subscribe storm after a deploy is exactly when `digital-twin` is slowest, and without this every socket would ask the same question separately.
+3. If `fetch` fails, the box stays empty and the next waiter tries again.
 
 ```rust
-let mut attempts = 0;
-let response = loop {
-    let outcome = self
-        .client
-        .get(self.url(building_id)?)
+let url = self.url(building_id)?;
+let ask = || {
+    self.client
+        .get(url.clone())
         .header(CLAIMS_HEADER, claims)
         .send()
-        .await;
-
-    let worth_retrying = match &outcome {
-        Err(_) => true,
-        Ok(response) => response.status().is_server_error(),
-    };
-    if worth_retrying && attempts == 0 {
-        attempts += 1;
-        tokio::time::sleep(backoff()).await;
-        continue;
-    }
-    break outcome
-        .inspect_err(|error| {
-            log::warn!("digital-twin unreachable for {building_id}: {error}")
-        })
-        .ok()?;
 };
+let mut outcome = ask().await;
+// a 404 will not change on retry; a dropped connection or a 5xx may
+if outcome
+    .as_ref()
+    .map_or(true, |response| response.status().is_server_error())
+{
+    tokio::time::sleep(backoff()).await;
+    outcome = ask().await;
+}
+let response = outcome
+    .inspect_err(|error| log::warn!("digital-twin unreachable for {building_id}: {error}"))
+    .ok()?;
 ```
 
-Ask `digital-twin`, passing the **person's own claims header**, so `digital-twin` can apply its own rules for that person. If the call failed (network, or a `5xx`) and this is the first try, wait 50 to 100 ms and try **once more**. A `GET` is safe to repeat, and a dropped connection should not cost a person their dashboard. A `4xx` is **not** retried: `404` means the building is not there, and asking again will not change that.
+Ask `digital-twin`, passing the **person's own claims header**, so `digital-twin` can apply its own rules for that person. If the call failed (network, or a `5xx`), wait 50 to 100 ms and ask **once more**, with no loop and no counter. A `GET` is safe to repeat, and a dropped connection should not cost a person their dashboard. A `4xx` is **not** retried: `404` means the building is not there, and asking again will not change that.
 
 ```rust
 fn backoff() -> Duration {
@@ -789,33 +823,53 @@ if !response.status().is_success() {
     return None;
 }
 
-let domains: Vec<String> = response
+response
     .json()
     .await
     .inspect_err(|error| log::warn!("digital-twin sent no domain list: {error}"))
-    .ok()?;
-
-self.remember(building_id, &domains);
-Some(domains)
+    .ok()
 ```
 
-Not a `2xx`: `None` (becomes `lookup_failed`). Body is not a list of text: `None`. Otherwise cache the list for 60 s and return it. An **empty** list is cached too.
+Not a `2xx`: `None` (becomes `lookup_failed`). Body is not a list of text: `None`. Otherwise `domains_of` puts the list in the box for 60 s and returns it. An **empty** list is kept too.
+
+### Forgetting old answers
+
+```rust
+pub async fn forget_expired_forever(self: Arc<Self>) {
+    loop {
+        tokio::time::sleep(DOMAINS_CACHE_TTL).await;
+        self.forget_expired();
+    }
+}
+
+fn forget_expired(&self) {
+    // an unanswered lookup either failed or is in flight; its waiters keep their own Arc
+    self.lookups
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|_, lookup| is_fresh(lookup));
+}
+```
+
+The 60 s limit in `lookup` only helps someone who asks the same thing again. A box nobody asks for again would stay forever, and a browser can send any text as a building id. So every 60 s a background task throws away every box that is not filled and fresh. An empty box is thrown away too: its fetch failed, or it is still running, and whoever waits on it holds their own copy.
+
+**Example, forgetting.** At 10:00:10 Eve asks for `x1` to `x1000`, 1000 boxes. They expire at 10:01:10. The task runs at 10:01:00 (they are still fresh) and at 10:02:00, when all 1000 go. A box lives at most 120 s.
 
 .mermaid
     sequenceDiagram
         autonumber
         participant B as Browser
         participant H as handlers.rs<br/>subscribe_building
-        participant D as twin.rs<br/>BuildingDomains::of
+        participant D as twin.rs<br/>BuildingDomains::domains_of
         participant Tw as digital-twin
         participant A as core
         B->>H: emit subscribe_building "b1", with ack
-        H->>D: of("b1", stored claims header)
-        D->>D: cached(b1) younger than 60 s?
-        D->>D: lock the gate of b1, check the cache again
+        H->>D: domains_of("b1", stored claims header)
+        D->>D: lookup((b1, claims)): box filled under 60 s ago?
+        D->>D: empty: this caller fills it, others wait
         D->>Tw: GET /domain/b1, x-gateway-claims, 2 s timeout
         Tw-->>D: 200 ["eng"]
-        D->>D: remember(b1, ["eng"])
+        D->>D: fill the box with (now, ["eng"])
         D-->>H: Some(["eng"])
         H->>A: may_read_building(identity, ["eng"])
         H->>H: join building:b1
@@ -824,18 +878,18 @@ Not a `2xx`: `None` (becomes `lookup_failed`). Body is not a list of text: `None
 
 .mermaid
     flowchart TD
-        C{"answer in cache, under 60 s?"} -- yes --> Dm["domains"]
-        C -- no --> G["wait for the gate of this building"]
-        G --> C2{"cache filled while waiting?"}
+        C{"box filled, under 60 s?"} -- yes --> Dm["domains"]
+        C -- no --> G["someone else filling it?"]
+        G --> C2{"wait, then: filled?"}
         C2 -- yes --> Dm
         C2 -- no --> Q["GET /domain/{id}"]
         Q --> T{"network error or 5xx?"}
         T -- "yes, first try" --> W["wait 50 to 100 ms, try once more"]
         W --> Q
-        T -- "yes, second try" --> U["Unavailable: lookup_failed"]
+        T -- "yes, second try" --> U["LookupFailed: lookup_failed"]
         T -- no --> S{"2xx with a list?"}
         S -- no --> U
-        S -- yes --> Rem["cache 60 s"] --> Dm
+        S -- yes --> Rem["fill the box"] --> Dm
         Dm --> M{"any building domain in the caller's domains?"}
         M -- no --> F["Forbidden: forbidden"]
         M -- yes --> J["join building:{id}, Joined"]
@@ -846,9 +900,11 @@ Not a `2xx`: `None` (becomes `lookup_failed`). Body is not a list of text: `None
 | No overlap, or empty list | `{"subscribed":false,"buildingId":"b1","reason":"forbidden"}` | `socket_subscriptions_rejected_total{reason="forbidden"}` |
 | `404`, other `4xx`, timeout, bad body | `{"subscribed":false,"buildingId":"b1","reason":"lookup_failed"}` | `{reason="lookup_failed"}` |
 
-**Example, many tabs at once.** After a deploy, 5 sockets ask for `b1` at the same moment. The first takes the gate and calls `digital-twin`. The other 4 wait on the gate, then find the answer in the cache. `digital-twin` gets **1** request, not 5. The test `concurrent_subscribers_to_one_building_make_a_single_request` checks exactly this.
+**Example, many tabs at once.** After a deploy, Ada's 5 tabs reconnect and ask for `b1` at the same moment. The first finds an empty box and calls `digital-twin`. The other 4 wait on the same box and read its answer. `digital-twin` gets **1** request, not 5. The test `concurrent_subscribers_to_one_building_make_a_single_request` checks exactly this.
 
-**Example, cache.** Ada subscribes to `b1` at 10:00:00 and `eng` is cached. At 10:00:40 Bob subscribes: no call. At 10:01:05 Carla subscribes: the entry is 65 s old, so there is a new call.
+**Example, cache.** Ada subscribes to `b1` at 10:00:00 and `eng` is kept for her. At 10:00:40 Ada opens a second tab: no call. At 10:00:40 Bob subscribes too: his own call, because `digital-twin` may give him another answer. At 10:01:05 Ada subscribes again: her box is 65 s old, so there is a new call.
+
+**Example, why the caller is in the key.** `b1` is owned by `eng` and `ops`. Eve, in neither, asks first and gets `[]`. Ada, in `eng`, asks 20 s later. With the building alone as the key she would get Eve's `[]` and be refused for up to 60 s. With the caller in the key she gets her own `["eng"]` and joins. The test `one_callers_answer_is_never_reused_for_another_caller` checks this.
 
 ---
 
@@ -876,12 +932,21 @@ async fn shutdown_signal() {
 
     tokio::spawn(async {
         tokio::time::sleep(SHUTDOWN_GRACE).await;
-        std::process::exit(1);
+        // a held long-polling request can outlast the grace; cutting it is normal, not a failure
+        std::process::exit(0);
     });
 }
 ```
 
-Wait for `Ctrl+C` or `SIGTERM`. Then start a 10 second timer in the background that kills the process with exit code `1`. So open sockets get 10 seconds to close politely, and then the process leaves anyway. (Sockets do not close on their own during a graceful shutdown, which is why the timer is needed.)
+Wait for `Ctrl+C` or `SIGTERM`. Then start a 10 second timer in the background that ends the process. The graceful shutdown waits for open HTTP requests, but not for websockets: those are cut at once.
+
+| Client at `SIGTERM` | Process ends | Exit code |
+|---|---|---|
+| none | at once | `0` |
+| websocket (the frontend: `transports: ['websocket']`) | at once | `0` |
+| long-polling, a request held open | after 10 s, by the timer | `0` |
+
+The timer exits `0` too: cutting a held request is the usual way a busy server stops, not a crash, so it must not show as one in `docker ps` or the pod status. Checked by hand with `socket.io-client` against the debug binary.
 
 ---
 
@@ -943,8 +1008,8 @@ just test socket-integration   # tests/*.rs against a throwaway Redis
 | Where | What it checks |
 |---|---|
 | `src/core/*.rs` | Claims decoding. Domain overlap. Room names. Ack shapes. The lifetime stays within 787.5 to 900 s for base 900 and is stable per id. Relay plans for every case of `schemas/fixtures/notification.json` |
-| `src/shell/twin.rs` | The lookup URL, `..` escaped, colons kept. The cache is read back, an empty answer is cached. `503` is retried once, `404` is not. 5 concurrent lookups make 1 request |
-| `tests/relay_redis.rs` | Real Redis and a stub `digital-twin`: telemetry and devices reach only that building's subscribers. A scoped notification reaches only its domain, an unscoped one nobody. A refused subscription gets its reason. Unsubscribe stops the feed. No claims, no connection. A bad message does not stop the relay. The relay comes back after Redis drops it. A socket is closed after its lifetime. All metrics at 0 before traffic |
+| `src/shell/twin.rs` | The lookup URL, `..` escaped, colons kept. A fresh answer (even an empty one) is reused, an expired one asked again. Expired and unanswered lookups are forgotten. `503` is retried once, `404` is not. 5 concurrent lookups make 1 request. One caller's answer is not reused for another |
+| `tests/relay_redis.rs` | Real Redis and a stub `digital-twin`: telemetry and devices reach only that building's subscribers. A scoped notification reaches only its domain, an unscoped one nobody. A refused subscription gets its reason. Unsubscribe stops the feed. No claims, no connection. A bad message does not stop the relay. The relay comes back after Redis drops it. A socket is closed after its lifetime. `/metrics` answers |
 | `tests/architecture.rs` | The layering rules above |
 
 The core tests are the cheap ones: they call a function with a string and compare the result. No Redis, no sockets, no timers. That is the reward for keeping the core free of input and output.
@@ -956,6 +1021,5 @@ The core tests are the cheap ones: they call a function with a string and compar
 - **One copy only.** `infra/k8s/deployments/socket.yml` runs `replicas: 1`, and rooms live in process memory. A restart closes every socket. Each browser reconnects, subscribes again (`onReconnect` in `stores/commons/sensorData.ts`) and refetches what it missed. Every copy reads every Redis message, so more copies would relay correctly, but nothing tests that setup.
 - **Ownership is cached 60 s.** A building moved out of a domain stays readable for up to 60 s by sockets that ask in that window. An already joined socket stays in the room until it leaves or expires.
 - **A domain room is fixed at connect.** A new membership reaches the socket only after it reconnects.
-- **The ownership cache and the gates are never emptied.** Each building id ever asked about keeps an entry and a lock for the life of the process. A browser can send any text as a building id, so a client that asks for many made-up ids makes both maps grow.
-- **Messages that are not text are dropped without a trace.** `consume` skips them with no log and no counter.
+- **Lookups are shared only within one caller.** A reconnect storm of many users asks `digital-twin` once per user and building, not once per building.
 - **The browser never reads the subscription answer.** `stores/commons/sensorData.ts` and `composables/commons/useSensorData.ts` emit `subscribe_building` with no acknowledgement callback, so a `forbidden` or `lookup_failed` refusal is lost and the building just stays silent.

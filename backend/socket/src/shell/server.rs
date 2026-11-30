@@ -5,19 +5,22 @@ use axum::Router;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::routing::get;
 use futures_util::{Stream, StreamExt};
+use prometheus::IntCounter;
 use socketioxide::SocketIo;
 use socketioxide::handler::ConnectHandler;
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 
 use crate::core::relay::{
-    get_devices_delivery_plan, get_notification_delivery_plan, get_telemetry_delivery_plan,
+    Delivery, get_devices_delivery_plan, get_notification_delivery_plan,
+    get_telemetry_delivery_plan,
 };
 use crate::core::session::{lifetime_for, sweep_interval};
 use crate::shell::handlers::{ConnectedAt, authenticate, deliver, on_connect};
 use crate::shell::metrics::{
-    self, DEVICES_RELAYED_TOTAL, NOTIFICATIONS_RELAYED_TOTAL, RELAY_MESSAGES_SKIPPED_TOTAL,
-    RELAY_PAYLOAD_BYTES_TOTAL, SOCKETS_EXPIRED_TOTAL, TELEMETRY_RELAYED_TOTAL, gather,
+    self, CHANNEL_DEVICES, CHANNEL_NOTIFICATIONS, CHANNEL_TELEMETRY, DEVICES_RELAYED_TOTAL,
+    NOTIFICATIONS_RELAYED_TOTAL, RELAY_MESSAGES_SKIPPED_TOTAL, RELAY_PAYLOAD_BYTES_TOTAL,
+    SOCKETS_EXPIRED_TOTAL, TELEMETRY_RELAYED_TOTAL, gather,
 };
 use crate::shell::twin::BuildingDomains;
 
@@ -59,9 +62,10 @@ where
 {
     metrics::init();
 
-    let (layer, io) = SocketIo::builder()
-        .with_state(Arc::new(BuildingDomains::new(twin_url)))
-        .build_layer();
+    let directory = Arc::new(BuildingDomains::new(twin_url));
+    tokio::spawn(directory.clone().forget_expired_forever());
+
+    let (layer, io) = SocketIo::builder().with_state(directory).build_layer();
     io.ns("/", on_connect.with(authenticate));
 
     tokio::spawn(subscribe_to_redis(io.clone(), redis_url));
@@ -132,52 +136,54 @@ async fn subscribe_to_redis(io: SocketIo, url: String) {
 
 async fn consume(io: &SocketIo, mut messages: impl Stream<Item = redis::Msg> + Unpin) {
     while let Some(message) = messages.next().await {
-        let channel = message.get_channel_name().to_string();
-        let Ok(payload) = message.get_payload::<String>() else {
+        // not text: an empty payload fails every plan, so it counts as skipped
+        let payload = message.get_payload::<String>().unwrap_or_default();
+        let (event, label, relayed, delivery) = route(message.get_channel_name(), &payload);
+
+        let Some(delivery) = delivery else {
+            RELAY_MESSAGES_SKIPPED_TOTAL
+                .with_label_values(&[label])
+                .inc();
             continue;
         };
-
-        if channel == notification_schema::NOTIFICATIONS_CHANNEL {
-            match get_notification_delivery_plan(&payload) {
-                Some(delivery) => {
-                    deliver(io, "notification", delivery).await;
-                    NOTIFICATIONS_RELAYED_TOTAL.inc();
-                    record_payload(metrics::CHANNEL_NOTIFICATIONS, payload.len());
-                }
-                None => skip(metrics::CHANNEL_NOTIFICATIONS),
-            }
-        } else if channel.starts_with(twin_schema::DEVICES_CHANNEL_PREFIX) {
-            match get_devices_delivery_plan(&channel, &payload) {
-                Some(delivery) => {
-                    deliver(io, "devices", delivery).await;
-                    DEVICES_RELAYED_TOTAL.inc();
-                    record_payload(metrics::CHANNEL_DEVICES, payload.len());
-                }
-                None => skip(metrics::CHANNEL_DEVICES),
-            }
-        } else {
-            match get_telemetry_delivery_plan(&channel, &payload) {
-                Some(delivery) => {
-                    deliver(io, "telemetry", delivery).await;
-                    TELEMETRY_RELAYED_TOTAL.inc();
-                    record_payload(metrics::CHANNEL_TELEMETRY, payload.len());
-                }
-                None => skip(metrics::CHANNEL_TELEMETRY),
-            }
-        }
+        deliver(io, event, delivery).await;
+        relayed.inc();
+        RELAY_PAYLOAD_BYTES_TOTAL
+            .with_label_values(&[label])
+            .inc_by(payload.len() as u64);
     }
 }
 
-fn record_payload(channel: &str, bytes: usize) {
-    RELAY_PAYLOAD_BYTES_TOTAL
-        .with_label_values(&[channel])
-        .inc_by(bytes as u64);
-}
-
-fn skip(channel: &str) {
-    RELAY_MESSAGES_SKIPPED_TOTAL
-        .with_label_values(&[channel])
-        .inc();
+/// Picks the event name, metric label, relay counter and delivery plan for one Redis message.
+fn route(
+    channel: &str,
+    payload: &str,
+) -> (
+    &'static str,
+    &'static str,
+    &'static IntCounter,
+    Option<Delivery>,
+) {
+    if channel == notification_schema::NOTIFICATIONS_CHANNEL {
+        let delivery = get_notification_delivery_plan(payload);
+        (
+            "notification",
+            CHANNEL_NOTIFICATIONS,
+            &NOTIFICATIONS_RELAYED_TOTAL,
+            delivery,
+        )
+    } else if channel.starts_with(twin_schema::DEVICES_CHANNEL_PREFIX) {
+        let delivery = get_devices_delivery_plan(channel, payload);
+        ("devices", CHANNEL_DEVICES, &DEVICES_RELAYED_TOTAL, delivery)
+    } else {
+        let delivery = get_telemetry_delivery_plan(channel, payload);
+        (
+            "telemetry",
+            CHANNEL_TELEMETRY,
+            &TELEMETRY_RELAYED_TOTAL,
+            delivery,
+        )
+    }
 }
 
 async fn connect_pubsub(url: &str) -> redis::RedisResult<redis::aio::PubSub> {
