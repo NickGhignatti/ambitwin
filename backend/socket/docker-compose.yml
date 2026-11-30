@@ -2,7 +2,7 @@ services:
   socket:
     cpus: "3"
     build:
-      # Repo-root context: the service needs schemas/claims-schema during build.
+      # repo-root context: the build copies the schema crates under schemas/
       context: ../..
       dockerfile: backend/socket/Dockerfile
       additional_contexts:
