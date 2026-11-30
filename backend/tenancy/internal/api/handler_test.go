@@ -265,16 +265,17 @@ func TestInviteCode_RedeemUnknownCodeIsBadRequest(t *testing.T) {
 	}
 }
 
-// TestInternalMemberships_RejectsMalformedAccountID: a non-UUID accountId reaching Postgres's
-// `uuid` column used to surface as an opaque 500 instead of a clean 400.
-func TestInternalMemberships_RejectsMalformedAccountID(t *testing.T) {
-	r, _ := newTestServer(t)
-	req := signedInternalRequest(t, http.MethodGet, "/internal/memberships?accountId=not-a-uuid", nil)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
+// a non-UUID accountId must stop here: Postgres's `uuid` column would turn it into a 500
+func TestInternalMemberships_RejectsMissingOrMalformedAccountID(t *testing.T) {
+	for _, query := range []string{"", "?accountId=", "?accountId=not-a-uuid"} {
+		r, _ := newTestServer(t)
+		req := signedInternalRequest(t, http.MethodGet, "/internal/memberships"+query, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("got %d, want 400", rec.Code)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%q: got %d, want 400", query, rec.Code)
+		}
 	}
 }
 

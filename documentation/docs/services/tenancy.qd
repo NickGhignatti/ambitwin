@@ -1135,10 +1135,6 @@ What a domain looks like on the wire. `omitempty` leaves out `parentId` for a ro
 ```go
 func (h *handler) internalMemberships(w http.ResponseWriter, r *http.Request) {
 	accountID := r.URL.Query().Get("accountId")
-	if accountID == "" {
-		http.Error(w, "accountId is required", http.StatusBadRequest)
-		return
-	}
 	if !isValidAccountID(accountID) {
 		http.Error(w, "accountId must be a UUID", http.StatusBadRequest)
 		return

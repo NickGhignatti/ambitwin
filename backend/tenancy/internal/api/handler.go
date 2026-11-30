@@ -132,10 +132,6 @@ func writeErr(w http.ResponseWriter, err error) {
 
 func (h *handler) internalMemberships(w http.ResponseWriter, r *http.Request) {
 	accountID := r.URL.Query().Get("accountId")
-	if accountID == "" {
-		http.Error(w, "accountId is required", http.StatusBadRequest)
-		return
-	}
 	if !isValidAccountID(accountID) {
 		http.Error(w, "accountId must be a UUID", http.StatusBadRequest)
 		return
