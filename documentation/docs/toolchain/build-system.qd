@@ -9,7 +9,7 @@
     | Ambient tool | A tool found on the machine's own `PATH`, installed by someone else | A Node from `nvm` |
     | Activation | A shell hook that puts the pinned tools on `PATH` whenever the shell is inside the repo | `mise activate bash` |
     | `mise exec` | Run one command with the pinned tools first on `PATH` | `mise exec -- cargo test` |
-    | Backend | Where `mise` downloads a tool from | `ubi:moonrepo/moon` is a GitHub release |
+    | Backend | Where `mise` downloads a tool from | `github:moonrepo/moon` is a GitHub release |
     | Project | One package registered with `moon` | `telemetry` at `backend/telemetry` |
     | Task | A named job of one project | `build`, `test`, `lint` |
     | Target | Project and task written together | `telemetry:test`; `:test` means every project's `test` |
@@ -59,11 +59,11 @@ GitHub Actions calls the language tools directly, without `moon` or `just`, but 
 [tools]
 node = "24"
 python = "3.14.8"
-rust = "1.99.1"
-go = "1.27.3"
-"ubi:moonrepo/moon" = "2.6.4"
-uv = "0.13.5"
-istioctl = "1.31.3"
+rust = "1.100.0"
+go = "1.27.4"
+"github:moonrepo/moon" = "2.6.5"
+uv = "0.13.9"
+istioctl = "1.32.0"
 
 [env]
 QUARKDOWN_VERSION = "2.7.0"
@@ -73,9 +73,9 @@ QUARKDOWN_VERSION = "2.7.0"
 |---|---|---|
 | `node = "24"` | `frontend`, `sensor-simulator`, `eslint-config` | Only the major is pinned: `mise` takes the newest 24, today 24.21.0 |
 | `python = "3.14.8"` | `agent`, simulators, `ap-collector`, `scripts/*.py` | CI's `setup-python` action |
-| `rust = "1.99.1"` | The six Rust services and four schema crates | CI's `setup-rust` action; `cd-registry.yml` builds the Rust base image with it |
-| `go = "1.27.3"` | The four Go services and three Go libraries | CI's `setup-go` action; the `golang` tag in the four Go `Dockerfile`s must match by hand |
-| `ubi:moonrepo/moon` | `moon` itself, from its GitHub release | |
+| `rust = "1.100.0"` | The six Rust services and four schema crates | CI's `setup-rust` action; `cd-registry.yml` builds the Rust base image with it |
+| `go = "1.27.4"` | The four Go services and three Go libraries | CI's `setup-go` action; the `golang` tag in the four Go `Dockerfile`s must match by hand |
+| `github:moonrepo/moon` | `moon` itself, from its GitHub release | The `ubi` backend was removed in mise 2026.11.16; naming it fails the install |
 | `uv` | Python packages and virtual environments | |
 | `istioctl` | `just k8s istio-install` | |
 | `QUARKDOWN_VERSION` | Not a tool: an environment variable | `just docs build` and the docs workflows compare the installed Quarkdown to it |
