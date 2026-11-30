@@ -6,7 +6,7 @@ services:
     image: mongo:8.3.17
 
   dashboard-redis:
-    image: redis:8.10.3-alpine
+    image: redis:8.12.0-alpine
 
   # tunnel.rs needs both -- it resolves a channel from Mongo, then fans out on Redis.
   dashboard-test:
