@@ -932,12 +932,21 @@ async fn shutdown_signal() {
 
     tokio::spawn(async {
         tokio::time::sleep(SHUTDOWN_GRACE).await;
-        std::process::exit(1);
+        // a held long-polling request can outlast the grace; cutting it is normal, not a failure
+        std::process::exit(0);
     });
 }
 ```
 
-Wait for `Ctrl+C` or `SIGTERM`. Then start a 10 second timer in the background that kills the process with exit code `1`. So open sockets get 10 seconds to close politely, and then the process leaves anyway. (Sockets do not close on their own during a graceful shutdown, which is why the timer is needed.)
+Wait for `Ctrl+C` or `SIGTERM`. Then start a 10 second timer in the background that ends the process. The graceful shutdown waits for open HTTP requests, but not for websockets: those are cut at once.
+
+| Client at `SIGTERM` | Process ends | Exit code |
+|---|---|---|
+| none | at once | `0` |
+| websocket (the frontend: `transports: ['websocket']`) | at once | `0` |
+| long-polling, a request held open | after 10 s, by the timer | `0` |
+
+The timer exits `0` too: cutting a held request is the usual way a busy server stops, not a crash, so it must not show as one in `docker ps` or the pod status. Checked by hand with `socket.io-client` against the debug binary.
 
 ---
 
