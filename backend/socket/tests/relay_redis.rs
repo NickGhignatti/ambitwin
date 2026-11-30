@@ -208,7 +208,7 @@ async fn the_metrics_route_serves_the_registry() {
         .unwrap();
 
     // the full series list is the unit test in shell/metrics.rs
-    assert!(body.contains("telemetry_relayed_total"), "body was {body}");
+    assert!(body.contains("telemetry_relayed_total"));
 }
 
 #[tokio::test]
