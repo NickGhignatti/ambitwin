@@ -152,10 +152,10 @@ fn notification(message: &str, domain_name: &str) -> String {
     .to_string()
 }
 
-async fn publish(channel: &str, message: &str) {
+async fn publish(channel: &str, message: impl AsRef<[u8]>) {
     let client = redis::Client::open(redis_url()).unwrap();
     let mut connection = client.get_multiplexed_async_connection().await.unwrap();
-    let _: () = connection.publish(channel, message).await.unwrap();
+    let _: () = connection.publish(channel, message.as_ref()).await.unwrap();
 }
 
 async fn next_delivery(receiver: &mut UnboundedReceiver<Value>) -> Value {
@@ -493,6 +493,7 @@ async fn a_malformed_message_does_not_stop_the_relay() {
         .with_label_values(&[CHANNEL_NOTIFICATIONS])
         .get();
 
+    publish("notifications", [0xff_u8, 0xfe]).await;
     publish("notifications", "{not json").await;
     publish("notifications", &notification("still alive", "acme")).await;
 
@@ -501,8 +502,8 @@ async fn a_malformed_message_does_not_stop_the_relay() {
         RELAY_MESSAGES_SKIPPED_TOTAL
             .with_label_values(&[CHANNEL_NOTIFICATIONS])
             .get(),
-        skipped_before + 1,
-        "the dropped message must be visible in metrics, not just the log"
+        skipped_before + 2,
+        "dropped messages, text or not, must be visible in metrics"
     );
 
     client.disconnect().await.unwrap();

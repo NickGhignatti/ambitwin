@@ -464,30 +464,58 @@ An endless loop. Connect and subscribe to the three sources. `subscribe` takes o
 ```rust
 async fn consume(io: &SocketIo, mut messages: impl Stream<Item = redis::Msg> + Unpin) {
     while let Some(message) = messages.next().await {
-        let channel = message.get_channel_name().to_string();
-        let Ok(payload) = message.get_payload::<String>() else {
+        // not text: an empty payload fails every plan, so it counts as skipped
+        let payload = message.get_payload::<String>().unwrap_or_default();
+        let (event, label, relayed, delivery) = route(message.get_channel_name(), &payload);
+
+        let Some(delivery) = delivery else {
+            RELAY_MESSAGES_SKIPPED_TOTAL
+                .with_label_values(&[label])
+                .inc();
             continue;
         };
+        deliver(io, event, delivery).await;
+        relayed.inc();
+        RELAY_PAYLOAD_BYTES_TOTAL
+            .with_label_values(&[label])
+            .inc_by(payload.len() as u64);
+    }
+}
 
-        if channel == notification_schema::NOTIFICATIONS_CHANNEL {
-            match get_notification_delivery_plan(&payload) {
-                Some(delivery) => {
-                    deliver(io, "notification", delivery).await;
-                    NOTIFICATIONS_RELAYED_TOTAL.inc();
-                    record_payload(metrics::CHANNEL_NOTIFICATIONS, payload.len());
-                }
-                None => skip(metrics::CHANNEL_NOTIFICATIONS),
-            }
-        } else if channel.starts_with(twin_schema::DEVICES_CHANNEL_PREFIX) {
-            // … same shape, get_devices_delivery_plan, event "devices"
-        } else {
-            // … same shape, get_telemetry_delivery_plan, event "telemetry"
-        }
+/// Picks the event name, metric label, relay counter and delivery plan for one Redis message.
+fn route(
+    channel: &str,
+    payload: &str,
+) -> (
+    &'static str,
+    &'static str,
+    &'static IntCounter,
+    Option<Delivery>,
+) {
+    if channel == notification_schema::NOTIFICATIONS_CHANNEL {
+        let delivery = get_notification_delivery_plan(payload);
+        (
+            "notification",
+            CHANNEL_NOTIFICATIONS,
+            &NOTIFICATIONS_RELAYED_TOTAL,
+            delivery,
+        )
+    } else if channel.starts_with(twin_schema::DEVICES_CHANNEL_PREFIX) {
+        let delivery = get_devices_delivery_plan(channel, payload);
+        ("devices", CHANNEL_DEVICES, &DEVICES_RELAYED_TOTAL, delivery)
+    } else {
+        let delivery = get_telemetry_delivery_plan(channel, payload);
+        (
+            "telemetry",
+            CHANNEL_TELEMETRY,
+            &TELEMETRY_RELAYED_TOTAL,
+            delivery,
+        )
     }
 }
 ```
 
-This is the shell asking the core. For each message: read the channel name and the text (not text: skip, no metric). Then by channel, ask the matching **plan** function. A `Some(delivery)` is sent and counted. A `None` is counted as skipped. The `else` branch catches every other channel as telemetry: the subscriptions only allow the three kinds in, so that is safe.
+This is the shell asking the core. For each message: read the channel name and the text. A message that is not text becomes empty text, which no plan accepts, so it is counted as skipped too. Then `route` looks at the channel, once, and picks the event name, the metric label, the counter and the matching **plan** function. A `Some(delivery)` is sent and counted. A `None` is counted as skipped. The `else` branch catches every other channel as telemetry: the subscriptions only allow the three kinds in, so that is safe.
 
 ```rust
 pub async fn deliver(io: &SocketIo, event: &'static str, delivery: Delivery) {
@@ -508,7 +536,7 @@ pub async fn deliver(io: &SocketIo, event: &'static str, delivery: Delivery) {
         participant D as handlers.rs<br/>deliver
         participant B as Browsers in the room
         R->>C: message on telemetry:filtered:b1
-        C->>C: payload as String, skip if not text
+        C->>C: payload as String, empty if not text
         C->>P: get_telemetry_delivery_plan(channel, text)
         P->>P: serde_json::from_str into Value
         P->>P: building_id_from_channel gives b1
@@ -957,5 +985,4 @@ The core tests are the cheap ones: they call a function with a string and compar
 - **Ownership is cached 60 s.** A building moved out of a domain stays readable for up to 60 s by sockets that ask in that window. An already joined socket stays in the room until it leaves or expires.
 - **A domain room is fixed at connect.** A new membership reaches the socket only after it reconnects.
 - **The ownership cache and the gates are never emptied.** Each building id ever asked about keeps an entry and a lock for the life of the process. A browser can send any text as a building id, so a client that asks for many made-up ids makes both maps grow.
-- **Messages that are not text are dropped without a trace.** `consume` skips them with no log and no counter.
 - **The browser never reads the subscription answer.** `stores/commons/sensorData.ts` and `composables/commons/useSensorData.ts` emit `subscribe_building` with no acknowledgement callback, so a `forbidden` or `lookup_failed` refusal is lost and the building just stays silent.
