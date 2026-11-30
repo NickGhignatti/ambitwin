@@ -230,32 +230,34 @@ Parse the message as JSON (any JSON). Fail: `None`, the message is skipped. Then
 
 ```rust
 pub fn get_notification_delivery_plan(message: &str) -> Option<Delivery> {
-    let notification: Notification = serde_json::from_str(message).ok()?;
+    let payload: Value = serde_json::from_str(message).ok()?;
+    let notification = Notification::deserialize(&payload).ok()?;
 
     Some(Delivery {
         room: room_for_domain(&notification.domain_name),
-        payload: serde_json::from_str(message).ok()?,
+        payload,
     })
 }
 ```
 
 Here the message must parse as the shared `Notification` type. That type **requires a non-empty `domainName`**. A notification with no domain, a `null` one, or an empty one does not parse, so it is skipped. Why so strict? Without a domain it would have no room, and the "easy" fix, sending it to everyone, would show one organization's alert to every other organization.
 
-The payload sent is the parsed message **as it came** (read a second time as plain JSON), not the `Notification` struct. So fields the struct does not know about still reach the browser.
+The text is read once, as plain JSON (`Value`). `Notification::deserialize(&payload)` then checks that JSON against the type, with no second read of the text. The payload sent is that JSON **as it came**, not the `Notification` struct. So fields the struct does not know about still reach the browser.
 
 ### Devices
 
 ```rust
 pub fn get_devices_delivery_plan(channel: &str, message: &str) -> Option<Delivery> {
     let building_id = building_of_devices_channel(channel)?;
-    let devices: Devices = serde_json::from_str(message).ok()?;
+    let payload: Value = serde_json::from_str(message).ok()?;
+    let devices = Devices::deserialize(&payload).ok()?;
     if devices.building_id != building_id {
         return None;
     }
 
     Some(Delivery {
         room: room_for_building(building_id),
-        payload: serde_json::from_str(message).ok()?,
+        payload,
     })
 }
 ```
