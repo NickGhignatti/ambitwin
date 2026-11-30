@@ -302,11 +302,11 @@ The channel says one building (`twin:devices:b1`), the body says another (`"buil
 The edge checks the JWT only at the handshake. A socket that stays open would keep receiving long after the pass expired. So each socket is closed after a limit.
 
 ```rust
-const JITTER_FRACTION: u32 = 8;
+const JITTER_DIVISOR: u32 = 8;
 const MAX_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
 pub fn lifetime_for(socket_id: &str, base: Duration) -> Duration {
-    let spread = base / JITTER_FRACTION;
+    let spread = base / JITTER_DIVISOR;
     if spread.is_zero() {
         return base;
     }
@@ -321,7 +321,7 @@ pub fn sweep_interval(base: Duration) -> Duration {
 }
 ```
 
-- `spread` is one eighth of the base. With a base of 900 s, that is 112.5 s.
+- `spread` is the base divided by `JITTER_DIVISOR`, one eighth. With a base of 900 s, that is 112.5 s.
 - The lifetime is the base **minus** a part of the spread, picked from a hash of the socket id. So each socket gets a lifetime between `base - spread` and `base`. The same id always gets the same lifetime.
 - The jitter only goes *down*, never above the base, so no socket outlives the pass.
 - `sweep_interval` is how often to look: a tenth of the base, at most 30 s.
