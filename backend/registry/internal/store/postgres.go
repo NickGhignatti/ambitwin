@@ -19,10 +19,10 @@ func NewPostgres(pool *pgxpool.Pool) *Postgres {
 
 func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, error) {
 	err := p.pool.QueryRow(ctx, `
-		insert into organizations (name, display_name, tier, host, identity_mode, issuer, license_status, status)
-		values ($1, $2, $3, nullif($4, ''), $5, nullif($6, ''), $7, $8)
+		insert into organizations (name, display_name, tier, identity_mode, issuer, license_status, status)
+		values ($1, $2, $3, $4, nullif($5, ''), $6, $7)
 		returning id`,
-		org.Name, org.DisplayName, org.Tier, org.Host, org.IdentityMode, org.Issuer, org.LicenseStatus, org.Status,
+		org.Name, org.DisplayName, org.Tier, org.IdentityMode, org.Issuer, org.LicenseStatus, org.Status,
 	).Scan(&org.ID)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: name is the only unique column
@@ -34,10 +34,10 @@ func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, 
 func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
 	var org Organization
 	err := p.pool.QueryRow(ctx, `
-		select id, name, display_name, tier, coalesce(host,''), identity_mode,
+		select id, name, display_name, tier, identity_mode,
 		       coalesce(issuer,''), license_status, status, coalesce(status_detail,'')
 		from organizations where id = $1`, id,
-	).Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.Host, &org.IdentityMode,
+	).Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.IdentityMode,
 		&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Organization{}, ErrNotFound
@@ -47,7 +47,7 @@ func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
 
 func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
 	rows, err := p.pool.Query(ctx, `
-		select id, name, display_name, tier, coalesce(host,''), identity_mode,
+		select id, name, display_name, tier, identity_mode,
 		       coalesce(issuer,''), license_status, status, coalesce(status_detail,'')
 		from organizations where status = 'provisioning'`)
 	if err != nil {
@@ -58,7 +58,7 @@ func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
 	var out []Organization
 	for rows.Next() {
 		var org Organization
-		if err := rows.Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.Host, &org.IdentityMode,
+		if err := rows.Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.IdentityMode,
 			&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail); err != nil {
 			return nil, err
 		}

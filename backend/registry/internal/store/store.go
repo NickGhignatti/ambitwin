@@ -16,7 +16,6 @@ type Organization struct {
 	Name          string
 	DisplayName   string
 	Tier          string // "pooled" | "dedicated" | "on-prem"
-	Host          string
 	IdentityMode  string // "platform" | "byo-idp"
 	Issuer        string
 	LicenseStatus string // "active" | "suspended" | "expired"

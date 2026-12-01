@@ -116,7 +116,7 @@ Column by column:
 | `name` | required, **unique** | The short name (`northfield`). Becomes the domain name later, so two organizations cannot share it |
 | `display_name` | required | The human name (`Northfield Library`) |
 | `tier` | one of three values | The database refuses anything else, even if the code forgets to check |
-| `host` | optional | Nothing writes it today |
+| `host` | optional | Kept in the table, but the code neither writes nor reads it |
 | `identity_mode` | `platform` by default, or `byo-idp` | `platform`: Ambitwin's Keycloak checks passwords. `byo-idp`: the organization's own provider does |
 | `issuer` | optional | The address of that own provider, when there is one |
 | `license_status` | `active` by default | Whether the customer may use the product |
@@ -192,7 +192,6 @@ type Organization struct {
 	Name          string
 	DisplayName   string
 	Tier          string // "pooled" | "dedicated" | "on-prem"
-	Host          string
 	IdentityMode  string // "platform" | "byo-idp"
 	Issuer        string
 	LicenseStatus string // "active" | "suspended" | "expired"
@@ -220,10 +219,10 @@ The **port**: five things the service may ask of "the storage". There is no SQL 
 ```go
 func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, error) {
 	err := p.pool.QueryRow(ctx, `
-		insert into organizations (name, display_name, tier, host, identity_mode, issuer, license_status, status)
-		values ($1, $2, $3, nullif($4, ''), $5, nullif($6, ''), $7, $8)
+		insert into organizations (name, display_name, tier, identity_mode, issuer, license_status, status)
+		values ($1, $2, $3, $4, nullif($5, ''), $6, $7)
 		returning id`,
-		org.Name, org.DisplayName, org.Tier, org.Host, org.IdentityMode, org.Issuer, org.LicenseStatus, org.Status,
+		org.Name, org.DisplayName, org.Tier, org.IdentityMode, org.Issuer, org.LicenseStatus, org.Status,
 	).Scan(&org.ID)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: name is the only unique column
@@ -235,7 +234,7 @@ func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, 
 
 - `insert … returning id` writes the line and gets back the id the database made, in one round trip.
 - `$1, $2, …` are placeholders. The values travel apart from the SQL text, so a name like `x'); drop table organizations; --` is just a strange name, never code.
-- `nullif($4, '')` turns an empty string into `NULL`. So an empty `host` or `issuer` is stored as "nothing", not as an empty text.
+- `nullif($5, '')` turns an empty string into `NULL`. So an empty `issuer` is stored as "nothing", not as an empty text.
 - `.Scan(&org.ID)` puts the returned id into the struct, and the function returns the struct.
 - `23505` is Postgres's code for "this value breaks a unique rule". `name` is the only unique column, so the store answers `ErrNameTaken`: a caller mistake, not a crash.
 
@@ -245,10 +244,10 @@ func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, 
 func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
 	var org Organization
 	err := p.pool.QueryRow(ctx, `
-		select id, name, display_name, tier, coalesce(host,''), identity_mode,
+		select id, name, display_name, tier, identity_mode,
 		       coalesce(issuer,''), license_status, status, coalesce(status_detail,'')
 		from organizations where id = $1`, id,
-	).Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.Host, &org.IdentityMode,
+	).Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.IdentityMode,
 		&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Organization{}, ErrNotFound
@@ -257,13 +256,13 @@ func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
 }
 ```
 
-- `coalesce(host,'')` is the mirror of `nullif`: a `NULL` in the database becomes `""` in Go.
+- `coalesce(issuer,'')` is the mirror of `nullif`: a `NULL` in the database becomes `""` in Go.
 - No row found is a normal event, not a crash. `pgx` says `ErrNoRows`, and the store turns it into its own `ErrNotFound`. Upper layers match on that one, so they never need to know about `pgx`.
 
 ```go
 func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
 	rows, err := p.pool.Query(ctx, `
-		select id, name, display_name, tier, coalesce(host,''), identity_mode,
+		select id, name, display_name, tier, identity_mode,
 		       coalesce(issuer,''), license_status, status, coalesce(status_detail,'')
 		from organizations where status = 'provisioning'`)
 	if err != nil {
@@ -274,7 +273,7 @@ func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
 	var out []Organization
 	for rows.Next() {
 		var org Organization
-		if err := rows.Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.Host, &org.IdentityMode,
+		if err := rows.Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.IdentityMode,
 			&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail); err != nil {
 			return nil, err
 		}
@@ -366,7 +365,7 @@ In order:
 | In | `SignupInput{Name:"northfield", DisplayName:"Northfield Library", Tier:"pooled", IdentityMode:"", Issuer:""}` |
 | Tier check | `validTiers["pooled"]` is `true`, go on |
 | Identity mode | `""` becomes `"platform"` |
-| Stored | `insert … values ('northfield','Northfield Library','pooled',NULL,'platform',NULL,'active','provisioning')` |
+| Stored | `insert … values ('northfield','Northfield Library','pooled','platform',NULL,'active','provisioning')` |
 | Out | `Organization` with the new `ID`, e.g. `6f1c0a52-…` (made-up id for this page) |
 
 ### Status changes
@@ -741,7 +740,7 @@ Serve in the background. The main function waits on `<-ctx.Done()` until a stop 
 | 1 | `{"name":"northfield","displayName":"Northfield Library","tier":"pooled"}` |
 | 2 | `SignupInput{Name:"northfield", DisplayName:"Northfield Library", Tier:"pooled", IdentityMode:"", Issuer:""}` |
 | 5 | `IdentityMode` becomes `platform` |
-| 7 | `insert … values ('northfield','Northfield Library','pooled',NULL,'platform',NULL,'active','provisioning')` |
+| 7 | `insert … values ('northfield','Northfield Library','pooled','platform',NULL,'active','provisioning')` |
 | 11 | `201 {"id":"6f1c…", …, "status":"provisioning","licenseStatus":"active"}` |
 
 ### Status update
@@ -798,4 +797,4 @@ The unit tests need no database because `service` talks to the `Store` port and 
 - **A malformed id is `500`, not `404`.** The `id` column is a `uuid`. Postgres refuses text that is not shaped like one, and that error is not mapped. This comes from reading the code, not from a test.
 - **No caller for signup.** Nothing in the repository calls `POST /organizations`, and the edge has no route to it.
 - **`pending` has no `order by` and no `limit`.** Fine today with a handful of organizations.
-- **`host` and `expired` are never set.**
+- **`expired` is never set, and `host` is an unused column.**
