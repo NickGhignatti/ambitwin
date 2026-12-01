@@ -79,9 +79,11 @@ func (p *Postgres) SetStatus(ctx context.Context, id, status, detail string) err
 	return nil
 }
 
-func (p *Postgres) SetLicenseStatus(ctx context.Context, id, licenseStatus string) error {
-	tag, err := p.pool.Exec(ctx,
-		`update organizations set license_status = $2 where id = $1`, id, licenseStatus)
+func (p *Postgres) Suspend(ctx context.Context, id string) error {
+	tag, err := p.pool.Exec(ctx, `
+		update organizations
+		set license_status = 'suspended', status = 'suspended', status_detail = null
+		where id = $1`, id)
 	if err != nil {
 		return err
 	}

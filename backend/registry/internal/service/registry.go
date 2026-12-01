@@ -64,8 +64,5 @@ func (s *Service) MarkFailed(ctx context.Context, id, detail string) error {
 }
 
 func (s *Service) Suspend(ctx context.Context, id string) error {
-	if err := s.store.SetLicenseStatus(ctx, id, "suspended"); err != nil {
-		return err
-	}
-	return s.store.SetStatus(ctx, id, "suspended", "")
+	return s.store.Suspend(ctx, id)
 }

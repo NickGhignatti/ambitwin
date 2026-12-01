@@ -14,11 +14,11 @@ type Fake struct {
 
 	// Error hooks: set one to force the corresponding method to fail, so a test
 	// can reach the handlers' 500 branches without a real broken database.
-	CreateErr           error
-	GetErr              error
-	PendingErr          error
-	SetStatusErr        error
-	SetLicenseStatusErr error
+	CreateErr    error
+	GetErr       error
+	PendingErr   error
+	SetStatusErr error
+	SuspendErr   error
 
 	// Every status written, in order. Recorded because some behaviour is only
 	// visible in the sequence, not the final row — a provisioner reporting
@@ -83,15 +83,16 @@ func (f *Fake) SetStatus(_ context.Context, id, status, detail string) error {
 	return nil
 }
 
-func (f *Fake) SetLicenseStatus(_ context.Context, id, licenseStatus string) error {
-	if f.SetLicenseStatusErr != nil {
-		return f.SetLicenseStatusErr
+func (f *Fake) Suspend(_ context.Context, id string) error {
+	if f.SuspendErr != nil {
+		return f.SuspendErr
 	}
 	org, ok := f.orgs[id]
 	if !ok {
 		return store.ErrNotFound
 	}
-	org.LicenseStatus = licenseStatus
+	f.StatusWrites = append(f.StatusWrites, "suspended")
+	org.LicenseStatus, org.Status, org.StatusDetail = "suspended", "suspended", ""
 	f.orgs[id] = org
 	return nil
 }

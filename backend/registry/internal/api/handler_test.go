@@ -250,8 +250,6 @@ func TestInternalSuspend_RequiresSignature(t *testing.T) {
 	}
 }
 
-// Suspension is two writes — the licence and the status — and the route is the
-// only thing that drives both, so it is asserted here rather than only in service.
 func TestInternalSuspend_SetsBothLicenceAndStatus(t *testing.T) {
 	r, fake := newTestServer(t)
 	id := createOrg(t, r, "unibo")
@@ -281,7 +279,7 @@ func TestInternalSuspend_UnknownOrgIs404(t *testing.T) {
 func TestInternalSuspend_StoreFailureIs500(t *testing.T) {
 	r, fake := newTestServer(t)
 	id := createOrg(t, r, "unibo")
-	fake.SetLicenseStatusErr = errors.New("connection refused")
+	fake.SuspendErr = errors.New("connection refused")
 
 	rec := postSigned(t, r, "/internal/organizations/"+id+"/suspend", nil)
 

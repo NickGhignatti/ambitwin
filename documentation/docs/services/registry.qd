@@ -209,7 +209,7 @@ type Store interface {
 	Get(ctx context.Context, id string) (Organization, error)
 	Pending(ctx context.Context) ([]Organization, error)
 	SetStatus(ctx context.Context, id, status, detail string) error
-	SetLicenseStatus(ctx context.Context, id, licenseStatus string) error
+	Suspend(ctx context.Context, id string) error
 }
 ```
 
@@ -283,7 +283,7 @@ The same select, many rows. The `where status = 'provisioning'` is the whole mea
 
 Note there is no `order by` and no `limit`. The list comes back in whatever order Postgres likes, and all at once.
 
-### Changing: `SetStatus` and `SetLicenseStatus`
+### Changing: `SetStatus` and `Suspend`
 
 ```go
 func (p *Postgres) SetStatus(ctx context.Context, id, status, detail string) error {
@@ -304,7 +304,7 @@ func (p *Postgres) SetStatus(ctx context.Context, id, status, detail string) err
 - `RowsAffected() == 0` means no line has that id. That is `ErrNotFound`, and later a `404`.
 - Because of `nullif`, passing an empty `detail` **clears** the old reason. That is how `ready` wipes an old failure.
 
-`SetLicenseStatus` is the same shape, for the `license_status` column.
+`Suspend` is the same shape, but one `update` sets `license_status` and `status` to `suspended` and clears `status_detail`. One statement, so the database writes all three or none.
 
 ---
 
@@ -371,19 +371,11 @@ func (s *Service) MarkFailed(ctx context.Context, id, detail string) error {
 
 ```go
 func (s *Service) Suspend(ctx context.Context, id string) error {
-	if err := s.store.SetLicenseStatus(ctx, id, "suspended"); err != nil {
-		return err
-	}
-	return s.store.SetStatus(ctx, id, "suspended", "")
+	return s.store.Suspend(ctx, id)
 }
 ```
 
-Two writes, one after the other:
-
-1. `license_status = 'suspended'`. If this fails, stop. `status` is untouched.
-2. `status = 'suspended'`, with an empty detail.
-
-These two are **not** in one transaction. If step 2 fails, the license is suspended but `status` still says `ready`. See *Gaps*.
+One store call. License and status change together or not at all, so a crash halfway cannot leave `license_status = suspended` next to `status = ready`.
 
 ---
 
@@ -768,9 +760,9 @@ just test registry-integration   # store against a real PostgreSQL, testcontaine
 
 | File | What it checks |
 |---|---|
-| `service/registry_test.go` | A new organization is `provisioning`. An empty identity mode becomes `platform`. An unknown tier is refused. The fake refuses a duplicate name. Status changes work. Suspend sets both fields, and leaves `status` alone when the license write fails |
+| `service/registry_test.go` | A new organization is `provisioning`. An empty identity mode becomes `platform`. An unknown tier is refused. The fake refuses a duplicate name. Status changes work. Suspend sets both fields |
 | `api/handler_test.go` | `201` on signup. Bad tier and bad body give `400`. Internal routes need a signature. Only `ready` and `failed` are accepted, and a missing status is refused. Unknown id is `404`. Store errors are `500` |
-| `store/postgres_test.go` | Behind `-tags=integration`, so it needs Docker. Create and get. The name is unique. Pending lists only `provisioning`. Not-found on update. A license change leaves `status` alone |
+| `store/postgres_test.go` | Behind `-tags=integration`, so it needs Docker. Create and get. The name is unique. Pending lists only `provisioning`. Not-found on update. Suspend sets license and status and clears the detail |
 
 The unit tests need no database because `service` talks to the `Store` port and tests plug in `storefake`. The integration tests exist for the one thing a fake cannot prove: that the real SQL does what the fake pretends.
 
@@ -782,6 +774,5 @@ The unit tests need no database because `service` talks to the `Store` port and 
 - **Unknown identity mode is `500`.** Only the database `check` refuses it.
 - **A malformed id is `500`, not `404`.** The `id` column is a `uuid`. Postgres refuses text that is not shaped like one, and that error is not mapped. This comes from reading the code, not from a test.
 - **No caller for signup.** Nothing in the repository calls `POST /organizations`, and the edge has no route to it.
-- **Suspend is two writes, not one transaction.** A failure between them leaves `license_status = suspended` and `status = ready`.
 - **`pending` has no `order by` and no `limit`.** Fine today with a handful of organizations.
 - **`host` and `expired` are never set.**
