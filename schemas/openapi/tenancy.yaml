@@ -177,7 +177,7 @@ paths:
       responses:
         '204': { $ref: '#/components/responses/Done' }
         '400':
-          description: '`unknown role`'
+          description: '`bad body`, or `unknown role`'
           content: { text/plain: { schema: { type: string } } }
         '403':
           description: '`domain is invite-only`, or `role is above what this route may grant`'

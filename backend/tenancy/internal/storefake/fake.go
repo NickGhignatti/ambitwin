@@ -14,9 +14,7 @@ type Fake struct {
 	inviteCodes map[string]store.InviteCode // by code
 	nextID      int
 
-	// FailOn forces one method to return an error, keyed by method name, so a
-	// test can drive a handler's 500 branch without a genuinely broken database.
-	// A map rather than a field per method: the interface has eleven of them.
+	// FailOn makes the named method return this error, to test outage branches.
 	FailOn map[string]error
 }
 
@@ -33,12 +31,6 @@ func New() *Fake {
 func key(accountID, domainID string) string { return accountID + "|" + domainID }
 
 func (f *Fake) DomainByName(_ context.Context, name string) (store.Domain, error) {
-	// Also addressable per name ("DomainByName:eng"): CreateSubdomain looks the
-	// parent up and then the new name, and only the second lookup failing is what
-	// distinguishes its store-error branch from its not-found branch.
-	if err := f.fail("DomainByName:" + name); err != nil {
-		return store.Domain{}, err
-	}
 	if err := f.fail("DomainByName"); err != nil {
 		return store.Domain{}, err
 	}
@@ -62,6 +54,18 @@ func (f *Fake) CreateDomain(_ context.Context, d store.Domain) (store.Domain, er
 	}
 	f.domains[d.Name] = d
 	return d, nil
+}
+
+// CreateDomainWithAdmin also fails on FailOn["CreateDomain"], before any row is written.
+func (f *Fake) CreateDomainWithAdmin(ctx context.Context, d store.Domain, admin store.Membership) (store.Domain, error) {
+	created, err := f.CreateDomain(ctx, d)
+	if err != nil {
+		return store.Domain{}, err
+	}
+
+	admin.DomainID, admin.DomainName = created.ID, created.Name
+	f.memberships[key(admin.AccountID, created.ID)] = admin
+	return created, nil
 }
 
 func (f *Fake) SubdomainsOf(_ context.Context, parentID string) ([]store.Domain, error) {
@@ -109,16 +113,14 @@ func (f *Fake) CreateInviteCode(_ context.Context, ic store.InviteCode) (store.I
 	return ic, nil
 }
 
-func (f *Fake) RedeemInviteCode(_ context.Context, code, accountID string) (store.InviteCode, error) {
-	if err := f.fail("RedeemInviteCode"); err != nil {
+func (f *Fake) InviteCode(_ context.Context, code string) (store.InviteCode, error) {
+	if err := f.fail("InviteCode"); err != nil {
 		return store.InviteCode{}, err
 	}
 	ic, ok := f.inviteCodes[code]
 	if !ok || ic.RedeemedBy != "" || time.Now().After(ic.ExpiresAt) {
 		return store.InviteCode{}, store.ErrInviteCodeInvalid
 	}
-	ic.RedeemedBy = accountID
-	f.inviteCodes[code] = ic
 
 	for _, d := range f.domains {
 		if d.ID == ic.DomainID {
@@ -127,6 +129,27 @@ func (f *Fake) RedeemInviteCode(_ context.Context, code, accountID string) (stor
 		}
 	}
 	return ic, nil
+}
+
+func (f *Fake) RedeemInviteCode(ctx context.Context, code string, member store.Membership) error {
+	if err := f.fail("RedeemInviteCode"); err != nil {
+		return err
+	}
+	ic, err := f.InviteCode(ctx, code)
+	if err != nil {
+		return err
+	}
+
+	ic.RedeemedBy = member.AccountID
+	f.inviteCodes[code] = ic
+
+	membershipKey := key(member.AccountID, ic.DomainID)
+	if existing, ok := f.memberships[membershipKey]; ok {
+		existing.Role = member.Role
+		member = existing
+	}
+	f.memberships[membershipKey] = member
+	return nil
 }
 
 func (f *Fake) ExpireInviteCodeForTests(code string) {

@@ -2,8 +2,6 @@
 FROM golang:1.27.4-bookworm AS tools
 ARG TARGETARCH
 ARG AIR_VERSION=1.67.1
-# Prebuilt, checksum-pinned: `go install` compiled air in all four Go images. This stage is
-# byte-identical in each, so BuildKit builds it once and every dev stage copies the binary.
 RUN set -eux; \
     case "${TARGETARCH}" in \
       amd64) air_sha=b9c1856a3fb3a7eedb8f632508957ee0800e16040f7829e0f610d4adba59a4d8;; \

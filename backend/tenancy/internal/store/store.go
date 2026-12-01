@@ -45,10 +45,16 @@ type Membership struct {
 type Store interface {
 	DomainByName(ctx context.Context, name string) (Domain, error)
 	CreateDomain(ctx context.Context, d Domain) (Domain, error)
+	// CreateDomainWithAdmin writes the domain and its first manager together, or neither.
+	CreateDomainWithAdmin(ctx context.Context, d Domain, admin Membership) (Domain, error)
 	SubdomainsOf(ctx context.Context, parentID string) ([]Domain, error)
 	PublicDomains(ctx context.Context) ([]Domain, error)
 	CreateInviteCode(ctx context.Context, ic InviteCode) (InviteCode, error)
-	RedeemInviteCode(ctx context.Context, code, accountID string) (InviteCode, error)
+	// InviteCode returns an unspent, unexpired code with its domain name, or ErrInviteCodeInvalid.
+	InviteCode(ctx context.Context, code string) (InviteCode, error)
+	// RedeemInviteCode spends the code and gives member its role in one write, or does neither.
+	// It changes only the role of an existing membership; a spent or expired code is ErrInviteCodeInvalid.
+	RedeemInviteCode(ctx context.Context, code string, member Membership) error
 	UpsertMembership(ctx context.Context, m Membership) error
 	DeleteMembership(ctx context.Context, accountID, domainID string) error
 	MembershipsFor(ctx context.Context, accountID string) ([]Membership, error)

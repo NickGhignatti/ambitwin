@@ -8,10 +8,7 @@ create table domains (
   created_at   timestamptz not null default now()
 );
 
--- account_id is a Keycloak subject id, deliberately NOT a foreign key: identity
--- lives in Keycloak, a separate service with its own database (Postgres-per-
--- service). Cross-service cleanup happens via the account.deleted event
--- consumer (internal/events), not a database constraint.
+-- account_id is a Keycloak id, not a foreign key: accounts live in Keycloak's own database
 create table memberships (
   account_id  uuid not null,
   domain_id   uuid not null references domains(id) on delete cascade,

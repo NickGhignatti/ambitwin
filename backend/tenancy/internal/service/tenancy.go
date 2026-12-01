@@ -22,10 +22,9 @@ var (
 	ErrRoleNotGrantable     = errors.New("role is above what this route may grant")
 )
 
-const defaultInviteCodeTTL = 7 * 24 * time.Hour
+const inviteCodeLifetime = 7 * 24 * time.Hour
 
-// Managers hold at least business_admin, so no grant exceeds the granter's role.
-// admin only arrives through the identity provider (Join).
+// grants stop at business_admin, the lowest manager role; admin comes only from the identity provider
 const (
 	inviteCeiling   = "business_admin"
 	selfJoinCeiling = "standard_customer"
@@ -52,24 +51,14 @@ func (s *Service) CreateDomain(ctx context.Context, in CreateDomainInput) (store
 		return store.Domain{}, err
 	}
 
-	policy := in.JoinPolicy
-	if policy == "" {
-		policy = "invite-only"
-	}
-	d, err := s.store.CreateDomain(ctx, store.Domain{
-		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: policy,
+	domain, err := s.store.CreateDomain(ctx, store.Domain{
+		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: joinPolicyOrDefault(in.JoinPolicy, false),
 	})
-	// The existence check above and this insert are separate statements, so a
-	// concurrent creator can win in between and the unique constraint fires here
-	// instead. Same outcome, later: report it as the name being taken, like
-	// CreateOwnDomain and CreateSubdomain do. Leaving it as the raw store error
-	// makes writeErr answer 500, and provisioner treats anything but 201/409 as a
-	// failed reconcile (tenancyclient/client.go) — so a race would mark an
-	// organization failed over a domain that exists.
+	// a concurrent create won the race: answer 409, which provisioner counts as done
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
 	}
-	return d, err
+	return domain, err
 }
 
 type CreateOwnDomainInput struct {
@@ -81,34 +70,19 @@ type CreateOwnDomainInput struct {
 }
 
 func (s *Service) CreateOwnDomain(ctx context.Context, in CreateOwnDomainInput) (store.Domain, error) {
-	if _, err := s.store.DomainByName(ctx, in.Name); err == nil {
-		return store.Domain{}, ErrDomainNameTaken
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, err
+	domain := store.Domain{
+		Name:        in.Name,
+		DisplayName: in.DisplayName,
+		JoinPolicy:  joinPolicyOrDefault(in.JoinPolicy, in.IsPublic),
+		IsPublic:    in.IsPublic,
 	}
+	creator := store.Membership{AccountID: in.AccountID, Role: "business_admin", JoinedVia: "local"}
 
-	policy := in.JoinPolicy
-	if policy == "" {
-		if in.IsPublic {
-			policy = "open-via-idp"
-		} else {
-			policy = "invite-only"
-		}
-	}
-	d, err := s.store.CreateDomain(ctx, store.Domain{
-		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: policy, IsPublic: in.IsPublic,
-	})
+	d, err := s.store.CreateDomainWithAdmin(ctx, domain, creator)
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
 	}
-	if err != nil {
-		return store.Domain{}, err
-	}
 
-	err = s.store.UpsertMembership(ctx, store.Membership{
-		AccountID: in.AccountID, DomainID: d.ID, DomainName: d.Name,
-		Role: "business_admin", JoinedVia: "local",
-	})
 	return d, err
 }
 
@@ -121,30 +95,17 @@ type CreateSubdomainInput struct {
 }
 
 func (s *Service) CreateSubdomain(ctx context.Context, in CreateSubdomainInput) (store.Domain, error) {
-	parent, err := s.store.DomainByName(ctx, in.ParentDomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, ErrDomainNotFound
-	}
+	parent, err := s.domainNamed(ctx, in.ParentDomainName)
 	if err != nil {
 		return store.Domain{}, err
 	}
 
-	if _, err := s.store.DomainByName(ctx, in.Name); err == nil {
-		return store.Domain{}, ErrDomainNameTaken
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, err
-	}
-
-	policy := in.JoinPolicy
-	if policy == "" {
-		if in.IsPublic {
-			policy = "open-via-idp"
-		} else {
-			policy = "invite-only"
-		}
-	}
 	d, err := s.store.CreateDomain(ctx, store.Domain{
-		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: policy, ParentID: parent.ID, IsPublic: in.IsPublic,
+		Name:        in.Name,
+		DisplayName: in.DisplayName,
+		JoinPolicy:  joinPolicyOrDefault(in.JoinPolicy, in.IsPublic),
+		ParentID:    parent.ID,
+		IsPublic:    in.IsPublic,
 	})
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
@@ -152,11 +113,20 @@ func (s *Service) CreateSubdomain(ctx context.Context, in CreateSubdomainInput) 
 	return d, err
 }
 
-func (s *Service) ListSubdomains(ctx context.Context, parentDomainName string) ([]store.Domain, error) {
-	parent, err := s.store.DomainByName(ctx, parentDomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, ErrDomainNotFound
+// a public domain nobody can join would list a dead end, so public opens by default
+func joinPolicyOrDefault(policy string, isPublic bool) string {
+	switch {
+	case policy != "":
+		return policy
+	case isPublic:
+		return "open-via-idp"
+	default:
+		return "invite-only"
 	}
+}
+
+func (s *Service) ListSubdomains(ctx context.Context, parentDomainName string) ([]store.Domain, error) {
+	parent, err := s.domainNamed(ctx, parentDomainName)
 	if err != nil {
 		return nil, err
 	}
@@ -171,25 +141,17 @@ type CreateInviteCodeInput struct {
 	DomainName string
 	Role       string
 	CreatedBy  string
-	TTL        time.Duration // <=0 defaults to 7 days
 }
 
 func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput) (store.InviteCode, error) {
 	if err := checkGrantable(in.Role, inviteCeiling); err != nil {
 		return store.InviteCode{}, err
 	}
-	d, err := s.store.DomainByName(ctx, in.DomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.InviteCode{}, ErrDomainNotFound
-	}
+	d, err := s.domainNamed(ctx, in.DomainName)
 	if err != nil {
 		return store.InviteCode{}, err
 	}
 
-	ttl := in.TTL
-	if ttl <= 0 {
-		ttl = defaultInviteCodeTTL
-	}
 	code, err := generateInviteCode()
 	if err != nil {
 		return store.InviteCode{}, err
@@ -197,22 +159,42 @@ func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput
 
 	return s.store.CreateInviteCode(ctx, store.InviteCode{
 		DomainID: d.ID, Code: code, Role: in.Role, CreatedBy: in.CreatedBy,
-		ExpiresAt: time.Now().Add(ttl),
+		ExpiresAt: time.Now().Add(inviteCodeLifetime),
 	})
 }
 
+// RedeemInviteCode gives accountID the code's role. Every check runs before the code is
+// spent, so a refused code stays usable; a member who already ranks higher keeps their role.
 func (s *Service) RedeemInviteCode(ctx context.Context, code, accountID string) error {
-	ic, err := s.store.RedeemInviteCode(ctx, code, accountID)
+	invite, err := s.store.InviteCode(ctx, code)
 	if err != nil {
 		return err
 	}
-	if err := checkGrantable(ic.Role, inviteCeiling); err != nil {
+
+	if err := checkGrantable(invite.Role, inviteCeiling); err != nil {
 		return err
 	}
-	return s.store.UpsertMembership(ctx, store.Membership{
-		AccountID: accountID, DomainID: ic.DomainID, DomainName: ic.DomainName,
-		Role: ic.Role, JoinedVia: "invite",
+
+	members, err := s.store.MembersOf(ctx, invite.DomainID)
+	if err != nil {
+		return err
+	}
+
+	return s.store.RedeemInviteCode(ctx, code, store.Membership{
+		AccountID:  accountID,
+		DomainID:   invite.DomainID,
+		DomainName: invite.DomainName,
+		Role:       higherRole(roleOf(members, accountID), invite.Role),
+		JoinedVia:  "invite",
 	})
+}
+
+func higherRole(currentRole, offeredRole string) string {
+	if outranks(currentRole, offeredRole) {
+		return currentRole
+	}
+
+	return offeredRole
 }
 
 func checkGrantable(role, ceiling string) error {
@@ -242,10 +224,7 @@ type JoinInput struct {
 }
 
 func (s *Service) Join(ctx context.Context, in JoinInput) error {
-	d, err := s.store.DomainByName(ctx, in.DomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrDomainNotFound
-	}
+	d, err := s.domainNamed(ctx, in.DomainName)
 	if err != nil {
 		return err
 	}
@@ -281,14 +260,7 @@ func (s *Service) Invite(ctx context.Context, in InviteInput) error {
 	if err := checkGrantable(in.Role, inviteCeiling); err != nil {
 		return err
 	}
-	d, err := s.store.DomainByName(ctx, in.DomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrDomainNotFound
-	}
-	if err != nil {
-		return err
-	}
-	members, err := s.store.MembersOf(ctx, d.ID)
+	d, members, err := s.domainMembers(ctx, in.DomainName)
 	if err != nil {
 		return err
 	}
@@ -305,31 +277,36 @@ func (s *Service) Invite(ctx context.Context, in InviteInput) error {
 }
 
 func (s *Service) Leave(ctx context.Context, accountID, domainName string) error {
-	d, members, err := s.domainMembers(ctx, domainName)
+	domain, members, err := s.domainMembers(ctx, domainName)
 	if err != nil {
 		return err
 	}
-	return s.drop(ctx, d, members, accountID)
+	return s.removeMember(ctx, domain.ID, members, accountID)
 }
 
-// Remove takes someone else out of a domain. It is not Leave with a flag: the
-// actor's role is a required argument, so an empty one cannot skip the rank check.
+// Remove takes another member out; nobody may remove a member who outranks them.
 func (s *Service) Remove(ctx context.Context, actorRole, accountID, domainName string) error {
-	d, members, err := s.domainMembers(ctx, domainName)
+	domain, members, err := s.domainMembers(ctx, domainName)
 	if err != nil {
 		return err
 	}
 	if outranks(roleOf(members, accountID), actorRole) {
 		return ErrMemberOutranksActor
 	}
-	return s.drop(ctx, d, members, accountID)
+	return s.removeMember(ctx, domain.ID, members, accountID)
+}
+
+// domainNamed turns a missing domain into ErrDomainNotFound, so callers answer 404, not 500.
+func (s *Service) domainNamed(ctx context.Context, name string) (store.Domain, error) {
+	domain, err := s.store.DomainByName(ctx, name)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Domain{}, ErrDomainNotFound
+	}
+	return domain, err
 }
 
 func (s *Service) domainMembers(ctx context.Context, domainName string) (store.Domain, []store.Membership, error) {
-	d, err := s.store.DomainByName(ctx, domainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, nil, ErrDomainNotFound
-	}
+	d, err := s.domainNamed(ctx, domainName)
 	if err != nil {
 		return store.Domain{}, nil, err
 	}
@@ -337,11 +314,11 @@ func (s *Service) domainMembers(ctx context.Context, domainName string) (store.D
 	return d, members, err
 }
 
-func (s *Service) drop(ctx context.Context, d store.Domain, members []store.Membership, accountID string) error {
+func (s *Service) removeMember(ctx context.Context, domainID string, members []store.Membership, accountID string) error {
 	if isLastManager(members, accountID) {
 		return ErrLastAdminCannotLeave
 	}
-	return s.store.DeleteMembership(ctx, accountID, d.ID)
+	return s.store.DeleteMembership(ctx, accountID, domainID)
 }
 
 func roleOf(members []store.Membership, accountID string) string {
@@ -353,8 +330,8 @@ func roleOf(members []store.Membership, accountID string) string {
 	return ""
 }
 
-func outranks(role, than string) bool {
-	return authcontracts.RoleWeights[role] > authcontracts.RoleWeights[than]
+func outranks(role, otherRole string) bool {
+	return authcontracts.RoleWeights[role] > authcontracts.RoleWeights[otherRole]
 }
 
 func isLastManager(members []store.Membership, accountID string) bool {

@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"time"
@@ -56,6 +58,14 @@ func writeDomain(w http.ResponseWriter, status int, d store.Domain) {
 	writeJSON(w, status, toDomainResponse(d))
 }
 
+func writeDomains(w http.ResponseWriter, domains []store.Domain) {
+	responses := make([]domainResponse, len(domains))
+	for i, domain := range domains {
+		responses[i] = toDomainResponse(domain)
+	}
+	writeJSON(w, http.StatusOK, responses)
+}
+
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func isValidAccountID(id string) bool {
@@ -72,20 +82,11 @@ func roleIn(memberships []authcontracts.Membership, domain string) string {
 	return best
 }
 
-type Config struct {
-	InternalSecret []byte
-	TenancyEnabled bool
-}
-
-func Mount(r chi.Router, svc *service.Service, cfg Config) {
+func Mount(r chi.Router, svc *service.Service, internalSecret []byte) {
 	h := &handler{svc: svc}
 
-	if !cfg.TenancyEnabled {
-		return
-	}
-
 	r.Group(func(r chi.Router) {
-		r.Use(authcontracts.RequireSignature(cfg.InternalSecret))
+		r.Use(authcontracts.RequireSignature(internalSecret))
 		r.Get("/internal/memberships", h.internalMemberships)
 		r.Post("/internal/provision", h.internalProvision)
 		r.Post("/internal/domains", h.internalCreateDomain)
@@ -114,17 +115,16 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrDomainNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, service.ErrInviteOnly):
+	case errors.Is(err, service.ErrInviteOnly),
+		errors.Is(err, service.ErrRoleNotGrantable),
+		errors.Is(err, service.ErrMemberOutranksActor):
 		http.Error(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, service.ErrDomainNameTaken):
+	case errors.Is(err, service.ErrDomainNameTaken), errors.Is(err, service.ErrLastAdminCannotLeave):
 		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, service.ErrLastAdminCannotLeave):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, service.ErrRoleNotGrantable), errors.Is(err, service.ErrMemberOutranksActor):
-		http.Error(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, service.ErrInviteCodeInvalid), errors.Is(err, service.ErrUnknownRole):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	default:
+		log.Printf("tenancy: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
 }
@@ -133,10 +133,6 @@ func writeErr(w http.ResponseWriter, err error) {
 
 func (h *handler) internalMemberships(w http.ResponseWriter, r *http.Request) {
 	accountID := r.URL.Query().Get("accountId")
-	if accountID == "" {
-		http.Error(w, "accountId is required", http.StatusBadRequest)
-		return
-	}
 	if !isValidAccountID(accountID) {
 		http.Error(w, "accountId must be a UUID", http.StatusBadRequest)
 		return
@@ -212,11 +208,7 @@ func (h *handler) listPublicDomains(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	out := make([]domainResponse, len(domains))
-	for i, d := range domains {
-		out[i] = toDomainResponse(d)
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeDomains(w, domains)
 }
 
 func (h *handler) myMemberships(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +224,11 @@ func (h *handler) myMemberships(w http.ResponseWriter, r *http.Request) {
 func (h *handler) joinDomain(w http.ResponseWriter, r *http.Request) {
 	claims, _ := authmiddleware.FromContext(r.Context())
 	var body joinRequest
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	// no body means standard_customer
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "bad body", http.StatusBadRequest)
+		return
+	}
 
 	err := h.svc.SelfJoin(r.Context(), service.JoinInput{
 		AccountID: claims.Sub, DomainName: chi.URLParam(r, "domain"),
@@ -341,11 +337,7 @@ func (h *handler) listSubdomains(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	out := make([]domainResponse, len(subs))
-	for i, d := range subs {
-		out[i] = toDomainResponse(d)
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeDomains(w, subs)
 }
 
 func (h *handler) createInviteCode(w http.ResponseWriter, r *http.Request) {

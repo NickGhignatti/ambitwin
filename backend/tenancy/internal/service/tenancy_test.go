@@ -174,8 +174,9 @@ func TestCreateInviteCode_GeneratesARedeemableCode(t *testing.T) {
 	if ic.Code == "" {
 		t.Fatal("expected a non-empty code")
 	}
-	if ic.ExpiresAt.Before(time.Now()) {
-		t.Fatal("expected a future expiry")
+	untilExpiry := time.Until(ic.ExpiresAt)
+	if untilExpiry < 7*24*time.Hour-time.Minute || untilExpiry > 7*24*time.Hour {
+		t.Fatalf("code expires in %v, want 7 days", untilExpiry)
 	}
 }
 
@@ -202,6 +203,49 @@ func TestRedeemInviteCode_GrantsTheStatedRole(t *testing.T) {
 	ms, _ := svc.MembershipsFor(ctx, "new-hire")
 	if len(ms) != 1 || ms[0].Domain != "acme" || ms[0].Role != "business_staff" {
 		t.Fatalf("got %+v", ms)
+	}
+}
+
+// an invite grants access and never takes it: a member keeps a higher role they already hold
+func TestRedeemInviteCode_NeverLowersARole(t *testing.T) {
+	cases := []struct{ codeRole, want string }{
+		{"standard_customer", "business_admin"},
+		{"business_admin", "business_admin"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.codeRole, func(t *testing.T) {
+			svc, _ := newSvc()
+			ctx := context.Background()
+			_, _ = svc.CreateOwnDomain(ctx, service.CreateOwnDomainInput{AccountID: "admin-1", Name: "acme", DisplayName: "Acme"})
+			ic, _ := svc.CreateInviteCode(ctx, service.CreateInviteCodeInput{DomainName: "acme", Role: tc.codeRole, CreatedBy: "admin-1"})
+
+			if err := svc.RedeemInviteCode(ctx, ic.Code, "admin-1"); err != nil {
+				t.Fatalf("redeem: %v", err)
+			}
+
+			memberships, _ := svc.MembershipsFor(ctx, "admin-1")
+			if len(memberships) != 1 || memberships[0].Role != tc.want {
+				t.Fatalf("got %+v, want only %s", memberships, tc.want)
+			}
+		})
+	}
+}
+
+func TestRedeemInviteCode_RaisesALowerRole(t *testing.T) {
+	svc, _ := newSvc()
+	ctx := context.Background()
+	_, _ = svc.CreateOwnDomain(ctx, service.CreateOwnDomainInput{AccountID: "admin-1", Name: "acme", DisplayName: "Acme"})
+	staffCode, _ := svc.CreateInviteCode(ctx, service.CreateInviteCodeInput{DomainName: "acme", Role: "business_staff", CreatedBy: "admin-1"})
+	customerCode, _ := svc.CreateInviteCode(ctx, service.CreateInviteCodeInput{DomainName: "acme", Role: "standard_customer", CreatedBy: "admin-1"})
+	_ = svc.RedeemInviteCode(ctx, customerCode.Code, "u1")
+
+	if err := svc.RedeemInviteCode(ctx, staffCode.Code, "u1"); err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+
+	memberships, _ := svc.MembershipsFor(ctx, "u1")
+	if len(memberships) != 1 || memberships[0].Role != "business_staff" {
+		t.Fatalf("got %+v, want only business_staff", memberships)
 	}
 }
 
@@ -541,7 +585,7 @@ func TestServiceMethods_PropagateStoreFailuresDistinctlyFromNotFound(t *testing.
 			_, err := s.CreateDomain(context.Background(), service.CreateDomainInput{Name: "unibo", DisplayName: "UniBO"})
 			return err
 		}},
-		{"CreateOwnDomain", "DomainByName", func(s *service.Service) error {
+		{"CreateOwnDomain", "CreateDomain", func(s *service.Service) error {
 			_, err := s.CreateOwnDomain(context.Background(), service.CreateOwnDomainInput{AccountID: "a", Name: "unibo", DisplayName: "UniBO"})
 			return err
 		}},
@@ -566,7 +610,7 @@ func TestServiceMethods_PropagateStoreFailuresDistinctlyFromNotFound(t *testing.
 		{"Leave", "DomainByName", func(s *service.Service) error {
 			return s.Leave(context.Background(), "a", "acme")
 		}},
-		{"RedeemInviteCode", "RedeemInviteCode", func(s *service.Service) error {
+		{"RedeemInviteCode", "InviteCode", func(s *service.Service) error {
 			return s.RedeemInviteCode(context.Background(), "some-code", "a")
 		}},
 		{"MembershipsFor", "MembershipsFor", func(s *service.Service) error {
@@ -718,19 +762,18 @@ func TestLeave_AbortsWhenTheMemberListCannotBeRead(t *testing.T) {
 	}
 }
 
-// The parent resolves but the name-collision check fails. That is a store outage,
-// not a free name — creating anyway would rely on the unique constraint alone.
-func TestCreateSubdomain_StoreFailureOnTheNameCheckIsNotTreatedAsFree(t *testing.T) {
+// Invite also counts managers before writing; reading no list must not demote the last one.
+func TestInvite_AbortsWhenTheMemberListCannotBeRead(t *testing.T) {
 	svc, fake := newSvc()
 	ctx := context.Background()
-	if _, err := svc.CreateDomain(ctx, service.CreateDomainInput{Name: "acme", DisplayName: "Acme"}); err != nil {
-		t.Fatalf("parent: %v", err)
+	if _, err := svc.CreateOwnDomain(ctx, service.CreateOwnDomainInput{AccountID: "admin-1", Name: "acme", DisplayName: "Acme"}); err != nil {
+		t.Fatalf("domain: %v", err)
 	}
 	boom := errors.New("connection refused")
-	fake.FailOn = map[string]error{"DomainByName:eng": boom}
+	fake.FailOn = map[string]error{"MembersOf": boom}
 
-	_, err := svc.CreateSubdomain(ctx, service.CreateSubdomainInput{
-		ParentDomainName: "acme", Name: "eng", DisplayName: "Eng",
+	err := svc.Invite(ctx, service.InviteInput{
+		AccountID: "admin-1", DomainName: "acme", Role: "standard_customer", ActorRole: "business_admin",
 	})
 
 	if !errors.Is(err, boom) {

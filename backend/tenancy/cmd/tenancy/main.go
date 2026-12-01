@@ -45,15 +45,11 @@ func main() {
 	r := chi.NewRouter()
 	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 
-	if cfg.TenancyEnabled {
-		api.Mount(r, svc, api.Config{
-			InternalSecret: cfg.InternalSecret, TenancyEnabled: true,
-		})
-	}
+	api.Mount(r, svc, cfg.InternalSecret)
 
 	srv := &http.Server{Addr: cfg.Addr, Handler: r}
 	go func() {
-		log.Printf("tenancy listening on %s (tenancy=%v)", cfg.Addr, cfg.TenancyEnabled)
+		log.Printf("tenancy listening on %s", cfg.Addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("server: %v", err)
 		}

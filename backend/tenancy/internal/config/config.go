@@ -9,7 +9,6 @@ type Config struct {
 	Addr           string
 	DatabaseURL    string
 	InternalSecret []byte
-	TenancyEnabled bool
 }
 
 func Load() (Config, error) {
@@ -31,8 +30,5 @@ func Load() (Config, error) {
 		Addr:           addr,
 		DatabaseURL:    dbURL,
 		InternalSecret: []byte(secret),
-		// Absent (not "false") means enabled: explicit opt-out for tiers that
-		// disable tenancy, not opt-in.
-		TenancyEnabled: os.Getenv("CV_TENANCY") != "disabled",
 	}, nil
 }

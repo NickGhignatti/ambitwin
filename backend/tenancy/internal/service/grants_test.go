@@ -86,6 +86,9 @@ func TestRedeemInviteCode_RefusesACodeMintedWithAdmin(t *testing.T) {
 	if ms, _ := svc.MembershipsFor(ctx, "u1"); len(ms) != 0 {
 		t.Fatalf("got memberships %+v, want none", ms)
 	}
+	if _, err := fake.InviteCode(ctx, "minted-before-the-fix"); err != nil {
+		t.Fatalf("a refused redeem spent the code: %v", err)
+	}
 }
 
 func TestSelfJoin_RefusesAnyRoleAboveStandardCustomer(t *testing.T) {

@@ -57,7 +57,7 @@ Picture an office building with a front desk and a membership book.
 | Path | What it does |
 |---|---|
 | `cmd/tenancy/main.go` | Config, migrations, database pool, routes, clean shutdown |
-| `internal/config/config.go` | Reads the environment, including `CV_TENANCY` |
+| `internal/config/config.go` | Reads the environment |
 | `internal/api/handler.go` | `Mount`, every handler, and `writeErr` (service error to HTTP status) |
 | `internal/service/tenancy.go` | The rules: who may join, grant ceilings, outranking, the last manager |
 | `internal/store/store.go` | `Domain`, `Membership`, `InviteCode`, and the `Store` port |
@@ -142,14 +142,13 @@ A code belongs to a domain and carries a role. `redeemed_by` stays empty until s
 
 ---
 
-## `config.go`: four variables
+## `config.go`: three variables
 
 ```go
 type Config struct {
 	Addr           string
 	DatabaseURL    string
 	InternalSecret []byte
-	TenancyEnabled bool
 }
 ```
 
@@ -158,18 +157,10 @@ type Config struct {
 		Addr:           addr,
 		DatabaseURL:    dbURL,
 		InternalSecret: []byte(secret),
-		// Absent (not "false") means enabled: explicit opt-out for tiers that
-		// disable tenancy, not opt-in.
-		TenancyEnabled: os.Getenv("CV_TENANCY") != "disabled",
 	}, nil
 ```
 
-`DATABASE_URL` and `INTERNAL_SIGNING_SECRET` are required, and `ADDR` defaults to `:3000`, exactly as in `registry`. The new one is `CV_TENANCY`:
-
-- Unset, empty, `true`, `banana`: tenancy is **on**.
-- Exactly `disabled`: tenancy is **off**, and the service mounts only `/health`.
-
-The default is "on" so a forgotten variable never silently turns off access control. Only a deliberate opt-out does.
+`DATABASE_URL` and `INTERNAL_SIGNING_SECRET` are required, and `ADDR` defaults to `:3000`, exactly as in `registry`.
 
 ---
 
@@ -223,10 +214,13 @@ type InviteCode struct {
 type Store interface {
 	DomainByName(ctx context.Context, name string) (Domain, error)
 	CreateDomain(ctx context.Context, d Domain) (Domain, error)
+	// CreateDomainWithAdmin writes the domain and its first manager together, or neither.
+	CreateDomainWithAdmin(ctx context.Context, d Domain, admin Membership) (Domain, error)
 	SubdomainsOf(ctx context.Context, parentID string) ([]Domain, error)
 	PublicDomains(ctx context.Context) ([]Domain, error)
 	CreateInviteCode(ctx context.Context, ic InviteCode) (InviteCode, error)
-	RedeemInviteCode(ctx context.Context, code, accountID string) (InviteCode, error)
+	InviteCode(ctx context.Context, code string) (InviteCode, error)
+	RedeemInviteCode(ctx context.Context, code string, member Membership) error
 	UpsertMembership(ctx context.Context, m Membership) error
 	DeleteMembership(ctx context.Context, accountID, domainID string) error
 	MembershipsFor(ctx context.Context, accountID string) ([]Membership, error)
@@ -234,7 +228,7 @@ type Store interface {
 }
 ```
 
-Ten things the service may ask of the storage. Each one is a single question or a single change. No rule lives here: "may this person do that?" is decided one layer up.
+Twelve things the service may ask of the storage. Each one is a single question or a single change. No rule lives here: "may this person do that?" is decided one layer up.
 
 ### Three errors, three meanings
 
@@ -259,30 +253,83 @@ These are PostgreSQL's own numbers for "this value already exists" and "this row
 
 ```go
 func (p *Postgres) CreateDomain(ctx context.Context, d Domain) (Domain, error) {
-	var parentID *string
-	if d.ParentID != "" {
-		parentID = &d.ParentID
-	}
 	err := p.pool.QueryRow(ctx, `
 		insert into domains (name, display_name, join_policy, parent_id, is_public)
 		values ($1, $2, $3, $4, $5)
 		returning id`,
-		d.Name, d.DisplayName, d.JoinPolicy, parentID, d.IsPublic,
+		d.Name, d.DisplayName, d.JoinPolicy, nullableParentID(d), d.IsPublic,
 	).Scan(&d.ID)
-	if isUniqueViolation(err) {
-		return Domain{}, ErrAlreadyExists
+	if err != nil {
+		return Domain{}, domainInsertError(err)
 	}
-	if isForeignKeyViolation(err) {
-		return Domain{}, ErrNotFound
+
+	return d, nil
+}
+
+func nullableParentID(d Domain) *string {
+	if d.ParentID == "" {
+		return nil
 	}
-	return d, err
+
+	return &d.ParentID
+}
+
+func domainInsertError(err error) error {
+	switch postgresErrorCode(err) {
+	case pgUniqueViolation:
+		return ErrAlreadyExists
+	case pgForeignKeyViolation:
+		return ErrNotFound
+	}
+
+	return err
+}
+
+func postgresErrorCode(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+
+	return ""
 }
 ```
 
-- `parentID` is a pointer on purpose. A `nil` pointer is sent as `NULL`; an empty text would be refused as "not a uuid".
+- `nullableParentID` returns a pointer on purpose. A `nil` pointer is sent as `NULL`; an empty text would be refused as "not a uuid".
 - Unique violation: the name is taken. Becomes `ErrAlreadyExists`.
 - Foreign-key violation: the parent was deleted a moment ago. Becomes `ErrNotFound`.
 - `returning id` brings back the id the database made.
+
+```go
+func (p *Postgres) CreateDomainWithAdmin(ctx context.Context, d Domain, admin Membership) (Domain, error) {
+	err := p.pool.QueryRow(ctx, `
+		with created as (
+			insert into domains (name, display_name, join_policy, parent_id, is_public)
+			values ($1, $2, $3, $4, $5)
+			returning id
+		), admin as (
+			insert into memberships (account_id, domain_id, role, joined_via)
+			select $6::uuid, id, $7, $8 from created
+		)
+		select id from created`,
+		d.Name, d.DisplayName, d.JoinPolicy, nullableParentID(d), d.IsPublic,
+		admin.AccountID, admin.Role, admin.JoinedVia,
+	).Scan(&d.ID)
+	if err != nil {
+		return Domain{}, domainInsertError(err)
+	}
+
+	return d, nil
+}
+```
+
+The domain and its first manager in **one statement**. PostgreSQL runs a statement whole or not at all, so if the membership insert fails, the domain insert is undone too. No transaction to open or close.
+
+- `with created as (...)` inserts the domain and hands its new id to the next part.
+- `admin as (...)` inserts the membership with that id.
+- `$6::uuid`: in an `insert … select` PostgreSQL does not guess the parameter's type from the column, so the cast says it.
+
+**Example.** Ada creates `northfield`, and the database drops the connection halfway. Before: the domain row stayed, Ada got `500`, and every retry answered `409` with nobody able to manage `northfield`. Now: neither row exists, and Ada's retry creates both.
 
 ```go
 func (p *Postgres) UpsertMembership(ctx context.Context, m Membership) error {
@@ -299,51 +346,133 @@ func (p *Postgres) UpsertMembership(ctx context.Context, m Membership) error {
 
 The single write that adds or changes a member. If the pair (person, domain) is new, a row is inserted. If it exists, `do update` replaces the role, the external id and `joined_via`. `excluded` means "the values I just tried to insert". Because of this, "invite an existing member with a new role" and "add a new member" are the same call.
 
+### Reading domains: one column list, one scan
+
 ```go
+const domainColumns = `d.id, d.name, d.display_name, d.join_policy, coalesce(d.parent_id::text, ''), d.is_public`
+
+func domainFields(d *Domain) []any {
+	return []any{&d.ID, &d.Name, &d.DisplayName, &d.JoinPolicy, &d.ParentID, &d.IsPublic}
+}
+
+func scanDomain(row pgx.CollectableRow) (Domain, error) {
+	var d Domain
+	err := row.Scan(domainFields(&d)...)
+	return d, err
+}
+```
+
+`DomainByName`, `SubdomainsOf` and `PublicDomains` all select `domainColumns` and fill `domainFields`. A new column is added in these two places only.
+
+- `coalesce(d.parent_id::text, '')`: a root domain has no parent (`NULL`). The query turns it into `""`, so `ParentID` is a plain string and needs no pointer.
+- `pgx.CollectRows(rows, scanDomain)` runs the loop, closes the rows and returns the first error. No hand-written `for rows.Next()`.
+
+```go
+func (p *Postgres) SubdomainsOf(ctx context.Context, parentID string) ([]Domain, error) {
+	rows, err := p.pool.Query(ctx, `select `+domainColumns+` from domains d where d.parent_id = $1`, parentID)
+	if err != nil {
+		return nil, err
+	}
+
+	return pgx.CollectRows(rows, scanDomain)
+}
+
 func (p *Postgres) PublicDomains(ctx context.Context) ([]Domain, error) {
 	rows, err := p.pool.Query(ctx, `
-		select d.id, d.name, d.display_name, d.join_policy, d.parent_id, d.is_public,
-			count(m.account_id)
+		select `+domainColumns+`, count(m.account_id)
 		from domains d
 		left join memberships m on m.domain_id = d.id
 		where d.is_public
 		group by d.id
 		order by d.name`)
+	if err != nil {
+		return nil, err
+	}
+
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Domain, error) {
+		var d Domain
+		err := row.Scan(append(domainFields(&d), &d.MemberCount)...)
+		return d, err
+	})
+}
 ```
 
-The browse page. `left join` keeps a domain even with no members (its count is 0). `group by d.id` plus `count(…)` turns the member rows into one number per domain. `order by d.name` makes the list stable.
+`PublicDomains` is the browse page. It scans one extra column, the member count. `left join` keeps a domain even with no members (its count is 0). `group by d.id` plus `count(…)` turns the member rows into one number per domain. `order by d.name` makes the list stable.
 
-`MembershipsFor` (all domains of one person) and `MembersOf` (all people of one domain) are the same `select … from memberships m join domains d` with a different `where`.
+`MembershipsFor` (all domains of one person) and `MembersOf` (all people of one domain) are the same query with a different `where`, so they share one function:
+
+```go
+func (p *Postgres) MembershipsFor(ctx context.Context, accountID string) ([]Membership, error) {
+	return p.memberships(ctx, "m.account_id = $1", accountID)
+}
+
+func (p *Postgres) MembersOf(ctx context.Context, domainID string) ([]Membership, error) {
+	return p.memberships(ctx, "m.domain_id = $1", domainID)
+}
+
+const membershipQuery = `
+	select m.account_id, m.domain_id, d.name, m.role, coalesce(m.external_id, ''), m.joined_via
+	from memberships m
+	join domains d on d.id = m.domain_id
+	where `
+```
+
+`memberships` glues `membershipQuery` and the filter, then reads the rows with `pgx.CollectRows`. The filter is always one of these two fixed strings, never text from a request, so gluing it into the SQL is safe. The value still travels as `$1`.
 
 ### Redeeming a code in one statement
 
 ```go
-func (p *Postgres) RedeemInviteCode(ctx context.Context, code, accountID string) (InviteCode, error) {
-	var ic InviteCode
+func (p *Postgres) InviteCode(ctx context.Context, code string) (InviteCode, error) {
+	invite := InviteCode{Code: code}
 	err := p.pool.QueryRow(ctx, `
+		select c.id, c.domain_id, d.name, c.role, c.created_by, c.expires_at
+		from invite_codes c
+		join domains d on d.id = c.domain_id
+		where c.code = $1 and c.redeemed_by is null and c.expires_at > now()`,
+		code,
+	).Scan(&invite.ID, &invite.DomainID, &invite.DomainName, &invite.Role, &invite.CreatedBy, &invite.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InviteCode{}, ErrInviteCodeInvalid
+	}
+
+	return invite, err
+}
+```
+
+Read a code that still works, without spending it. The service looks at its role before deciding.
+
+```go
+func (p *Postgres) RedeemInviteCode(ctx context.Context, code string, member Membership) error {
+	result, err := p.pool.Exec(ctx, `
 		with redeemed as (
 			update invite_codes
 			set redeemed_by = $2, redeemed_at = now()
 			where code = $1 and redeemed_by is null and expires_at > now()
-			returning id, domain_id, role, created_by, expires_at
+			returning domain_id
 		)
-		select redeemed.id, redeemed.domain_id, d.name, redeemed.role, redeemed.created_by, redeemed.expires_at
-		from redeemed join domains d on d.id = redeemed.domain_id`,
-		code, accountID,
-	).Scan(&ic.ID, &ic.DomainID, &ic.DomainName, &ic.Role, &ic.CreatedBy, &ic.ExpiresAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return InviteCode{}, ErrInviteCodeInvalid
+		insert into memberships (account_id, domain_id, role, joined_via)
+		select $2::uuid, domain_id, $3, $4 from redeemed
+		on conflict (account_id, domain_id) do update set role = excluded.role`,
+		code, member.AccountID, member.Role, member.JoinedVia,
+	)
+	if err != nil {
+		return err
 	}
-	ic.Code, ic.RedeemedBy = code, accountID
-	return ic, err
+
+	if result.RowsAffected() == 0 {
+		return ErrInviteCodeInvalid
+	}
+
+	return nil
 }
 ```
 
 This is the trickiest query in the service, so slowly:
 
-1. The `update` is the **gate**. Its `where` says: this code, not used yet, not expired. If all three hold, the row is marked used and the update returns the row. If not, it changes nothing and returns nothing.
+1. The `update` is the **gate**. Its `where` says: this code, not used yet, not expired. If all three hold, the row is marked used and the update hands its domain on. If not, it changes nothing and hands on nothing.
 2. PostgreSQL locks a row while updating it. If two people redeem the same code at the same instant, one update waits for the other, then sees `redeemed_by` already set, matches no row, and returns nothing. **Exactly one wins.**
-3. The outer `select` joins the winner to `domains` to read the domain's name.
+3. The `insert` adds the member, or, if the person is already a member, changes **only** the role. Their external id and how they joined stay as they were.
+4. Spending and joining are **one statement**, so they happen together or not at all. A failed membership write leaves the code unspent.
 4. "No row" can mean unknown code, used code or expired code. All three look the same from here, and the answer is the same: `ErrInviteCodeInvalid`. That also means a guesser learns nothing about which codes exist.
 
 ---
@@ -353,7 +482,7 @@ This is the trickiest query in the service, so slowly:
 ### The constants
 
 ```go
-const defaultInviteCodeTTL = 7 * 24 * time.Hour
+const inviteCodeLifetime = 7 * 24 * time.Hour
 
 const (
 	inviteCeiling   = "business_admin"
@@ -407,28 +536,19 @@ All three live in `tenancy.go`, and they differ on purpose.
 **1. By a person: `CreateOwnDomain`.**
 
 ```go
-func (s *Service) CreateOwnDomain(ctx context.Context, in CreateOwnDomainInput) (store.Domain, error) {
-	if _, err := s.store.DomainByName(ctx, in.Name); err == nil {
-		return store.Domain{}, ErrDomainNameTaken
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, err
+func joinPolicyOrDefault(policy string, isPublic bool) string {
+	switch {
+	case policy != "":
+		return policy
+	case isPublic:
+		return "open-via-idp"
+	default:
+		return "invite-only"
 	}
+}
 ```
 
-First, look the name up. If it exists: `ErrDomainNameTaken`. If the lookup fails for another reason (a database error), pass that error up. Only `ErrNotFound` means "free, go on".
-
-```go
-	policy := in.JoinPolicy
-	if policy == "" {
-		if in.IsPublic {
-			policy = "open-via-idp"
-		} else {
-			policy = "invite-only"
-		}
-	}
-```
-
-Pick the join policy when the body gave none:
+All three use `joinPolicyOrDefault` to pick the join policy when the body gave none:
 
 .mermaid
     flowchart TD
@@ -440,27 +560,27 @@ Pick the join policy when the body gave none:
 A public domain defaults to open, a private one to invite-only. The caller may still say otherwise.
 
 ```go
-	d, err := s.store.CreateDomain(ctx, store.Domain{
-		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: policy, IsPublic: in.IsPublic,
-	})
+func (s *Service) CreateOwnDomain(ctx context.Context, in CreateOwnDomainInput) (store.Domain, error) {
+	domain := store.Domain{
+		Name:        in.Name,
+		DisplayName: in.DisplayName,
+		JoinPolicy:  joinPolicyOrDefault(in.JoinPolicy, in.IsPublic),
+		IsPublic:    in.IsPublic,
+	}
+	creator := store.Membership{AccountID: in.AccountID, Role: "business_admin", JoinedVia: "local"}
+
+	d, err := s.store.CreateDomainWithAdmin(ctx, domain, creator)
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
 	}
-	if err != nil {
-		return store.Domain{}, err
-	}
 
-	err = s.store.UpsertMembership(ctx, store.Membership{
-		AccountID: in.AccountID, DomainID: d.ID, DomainName: d.Name,
-		Role: "business_admin", JoinedVia: "local",
-	})
 	return d, err
 }
 ```
 
-Insert the domain. Then make the creator its `business_admin`, with `joined_via = local`. Without that last step, nobody could ever manage the new domain.
+Insert the domain and make the creator its `business_admin`, with `joined_via = local`, in one write. Without the manager, nobody could ever manage the new domain, so the two rows exist together or not at all.
 
-Why check the name first, *and* handle `ErrAlreadyExists` after? The check and the insert are two separate statements. Two people can pass the check at once, and the second insert then hits the unique rule. Both paths give the same answer: `409`.
+There is no name lookup before the insert. The unique rule on `name` decides, and `ErrAlreadyExists` becomes `409`. A lookup first could not stop two people taking the same name at once anyway, so it would only cost a query.
 
 The new token does not hold the new membership yet. The browser calls `/gateway/refresh` to get one that does.
 
@@ -480,43 +600,37 @@ func (s *Service) CreateDomain(ctx context.Context, in CreateDomainInput) (store
 If the name exists, return the **existing** domain as success. This is the opposite of `CreateOwnDomain`, and it is on purpose: [Provisioner](provisioner.qd) runs on a timer and may ask twice for the same domain. A repeat must not be an error.
 
 ```go
-	policy := in.JoinPolicy
-	if policy == "" {
-		policy = "invite-only"
-	}
-	d, err := s.store.CreateDomain(ctx, store.Domain{
-		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: policy,
+	domain, err := s.store.CreateDomain(ctx, store.Domain{
+		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: joinPolicyOrDefault(in.JoinPolicy, false),
 	})
+	// a concurrent create won the race: answer 409, which provisioner counts as done
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
 	}
-	return d, err
+	return domain, err
 }
 ```
 
-- An empty policy becomes `invite-only`.
-- A race on the unique name becomes `409`. The comment in the source explains why that matters: a raw store error would be a `500`, and `provisioner` treats anything but `201` or `409` as a failure. So a race would mark an organization `failed` over a domain that exists.
+- An empty policy becomes `invite-only`: these domains are never public.
+- A race on the unique name becomes `409`. Two creates can both pass the lookup above; the second insert then hits the unique rule. A raw store error would be a `500`, and `provisioner` treats anything but `201` or `409` as a failure. So a race would mark an organization `failed` over a domain that exists.
 - **No membership is created.** An organization built this way has no first manager. See *Gaps*.
 
 **3. As a child: `CreateSubdomain`.**
 
 ```go
-	parent, err := s.store.DomainByName(ctx, in.ParentDomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, ErrDomainNotFound
+	parent, err := s.domainNamed(ctx, in.ParentDomainName)
+	if err != nil {
+		return store.Domain{}, err
 	}
 ```
 
-Look up the parent first: no parent, `404`. Then the same name check and the same policy default as `CreateOwnDomain`, and the insert carries `ParentID: parent.ID`. The creator does not get a membership: they must already be a manager of the parent (the handler checks that).
+Look up the parent first: no parent, `404`. `domainNamed` turns the store's "not found" into `ErrDomainNotFound`; every method that needs an existing domain looks it up this way. Then the same policy default as `CreateOwnDomain`, the insert carries `ParentID: parent.ID`, and a taken name becomes `409` the same way. The creator does not get a membership: they must already be a manager of the parent (the handler checks that).
 
 ### Joining
 
 ```go
 func (s *Service) Join(ctx context.Context, in JoinInput) error {
-	d, err := s.store.DomainByName(ctx, in.DomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrDomainNotFound
-	}
+	d, err := s.domainNamed(ctx, in.DomainName)
 	if err != nil {
 		return err
 	}
@@ -566,14 +680,7 @@ func (s *Service) Invite(ctx context.Context, in InviteInput) error {
 	if err := checkGrantable(in.Role, inviteCeiling); err != nil {
 		return err
 	}
-	d, err := s.store.DomainByName(ctx, in.DomainName)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrDomainNotFound
-	}
-	if err != nil {
-		return err
-	}
-	members, err := s.store.MembersOf(ctx, d.ID)
+	d, members, err := s.domainMembers(ctx, in.DomainName)
 	if err != nil {
 		return err
 	}
@@ -601,8 +708,8 @@ Four checks, in this order, then the write:
 **The helpers:**
 
 ```go
-func outranks(role, than string) bool {
-	return authcontracts.RoleWeights[role] > authcontracts.RoleWeights[than]
+func outranks(role, otherRole string) bool {
+	return authcontracts.RoleWeights[role] > authcontracts.RoleWeights[otherRole]
 }
 
 func roleOf(members []store.Membership, accountID string) string {
@@ -644,37 +751,36 @@ Count the people with `business_admin` or higher, and note whether the target is
 
 ```go
 func (s *Service) Leave(ctx context.Context, accountID, domainName string) error {
-	d, members, err := s.domainMembers(ctx, domainName)
+	domain, members, err := s.domainMembers(ctx, domainName)
 	if err != nil {
 		return err
 	}
-	return s.drop(ctx, d, members, accountID)
+	return s.removeMember(ctx, domain.ID, members, accountID)
 }
 
-// Remove takes someone else out of a domain. It is not Leave with a flag: the
-// actor's role is a required argument, so an empty one cannot skip the rank check.
+// Remove takes another member out; nobody may remove a member who outranks them.
 func (s *Service) Remove(ctx context.Context, actorRole, accountID, domainName string) error {
-	d, members, err := s.domainMembers(ctx, domainName)
+	domain, members, err := s.domainMembers(ctx, domainName)
 	if err != nil {
 		return err
 	}
 	if outranks(roleOf(members, accountID), actorRole) {
 		return ErrMemberOutranksActor
 	}
-	return s.drop(ctx, d, members, accountID)
+	return s.removeMember(ctx, domain.ID, members, accountID)
 }
 
-func (s *Service) drop(ctx context.Context, d store.Domain, members []store.Membership, accountID string) error {
+func (s *Service) removeMember(ctx context.Context, domainID string, members []store.Membership, accountID string) error {
 	if isLastManager(members, accountID) {
 		return ErrLastAdminCannotLeave
 	}
-	return s.store.DeleteMembership(ctx, accountID, d.ID)
+	return s.store.DeleteMembership(ctx, accountID, domainID)
 }
 ```
 
 - `Leave`: a person taking themselves out. No rank check, because leaving is always the person's own decision.
 - `Remove`: a manager taking someone else out. The target must not outrank the manager.
-- Both end in `drop`, which refuses to remove the last manager.
+- Both end in `removeMember`, which refuses to remove the last manager.
 
 .mermaid
     flowchart TD
@@ -705,12 +811,8 @@ func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput
 	if err := checkGrantable(in.Role, inviteCeiling); err != nil {
 		return store.InviteCode{}, err
 	}
-	d, err := s.store.DomainByName(ctx, in.DomainName)
+	d, err := s.domainNamed(ctx, in.DomainName)
 	// … 404 when the domain is missing
-	ttl := in.TTL
-	if ttl <= 0 {
-		ttl = defaultInviteCodeTTL
-	}
 	code, err := generateInviteCode()
 	if err != nil {
 		return store.InviteCode{}, err
@@ -718,12 +820,12 @@ func (s *Service) CreateInviteCode(ctx context.Context, in CreateInviteCodeInput
 
 	return s.store.CreateInviteCode(ctx, store.InviteCode{
 		DomainID: d.ID, Code: code, Role: in.Role, CreatedBy: in.CreatedBy,
-		ExpiresAt: time.Now().Add(ttl),
+		ExpiresAt: time.Now().Add(inviteCodeLifetime),
 	})
 }
 ```
 
-Same ceiling, same domain lookup, then a code and an expiry date. The handler never sets `TTL`, so every code lives 7 days.
+Same ceiling, same domain lookup, then a code and an expiry date. Every code lives 7 days.
 
 ```go
 func generateInviteCode() (string, error) {
@@ -739,25 +841,46 @@ func generateInviteCode() (string, error) {
 
 ```go
 func (s *Service) RedeemInviteCode(ctx context.Context, code, accountID string) error {
-	ic, err := s.store.RedeemInviteCode(ctx, code, accountID)
+	invite, err := s.store.InviteCode(ctx, code)
 	if err != nil {
 		return err
 	}
-	if err := checkGrantable(ic.Role, inviteCeiling); err != nil {
+
+	if err := checkGrantable(invite.Role, inviteCeiling); err != nil {
 		return err
 	}
-	return s.store.UpsertMembership(ctx, store.Membership{
-		AccountID: accountID, DomainID: ic.DomainID, DomainName: ic.DomainName,
-		Role: ic.Role, JoinedVia: "invite",
+
+	members, err := s.store.MembersOf(ctx, invite.DomainID)
+	if err != nil {
+		return err
+	}
+
+	return s.store.RedeemInviteCode(ctx, code, store.Membership{
+		AccountID:  accountID,
+		DomainID:   invite.DomainID,
+		DomainName: invite.DomainName,
+		Role:       higherRole(roleOf(members, accountID), invite.Role),
+		JoinedVia:  "invite",
 	})
+}
+
+func higherRole(currentRole, offeredRole string) string {
+	if outranks(currentRole, offeredRole) {
+		return currentRole
+	}
+
+	return offeredRole
 }
 ```
 
-1. Spend the code (the one SQL statement above).
-2. Check the stored role against the ceiling again. This guards against an old code created before the ceiling existed, or a row written some other way.
-3. Add the member.
+1. Read the code without spending it.
+2. Check its role against the ceiling again. This guards against an old code created before the ceiling existed, or a row written some other way.
+3. Pick the role: the code's, unless the person already holds a higher one in this domain. An invite gives access, it never takes it away.
+4. Spend the code and write the role, in one statement.
 
-Step 2 can fail **after** step 1 succeeded. The code is then spent and no membership is made. See *Gaps*.
+Every check runs before step 4, so a refused code stays usable by the person it was meant for.
+
+**Example.** Ada is the only `business_admin` of `northfield` and redeems a `standard_customer` code. Before: she became `standard_customer`, and `northfield` had no manager left. Now: she stays `business_admin`, and the code is spent.
 
 .mermaid
     sequenceDiagram
@@ -768,10 +891,11 @@ Step 2 can fail **after** step 1 succeeded. The code is then spent and no member
         participant DB as PostgreSQL
         B->>H: POST /invite-codes/3f9a…/redeem
         H->>S: RedeemInviteCode(code, claims.sub)
-        S->>DB: one statement: update invite_codes … returning, joined to domains
-        DB-->>S: row, or none
+        S->>DB: InviteCode(code)
+        DB-->>S: code row, or none
         S->>S: checkGrantable(code role, business_admin)
-        S->>DB: UpsertMembership(role, invite)
+        S->>DB: MembersOf(domain)
+        S->>DB: one statement: spend the code and write the role
         H-->>B: 204
 
 **Example.** A manager makes a code on 2026-11-02 10:00 for `business_staff`. It expires 2026-11-09 10:00. Carla redeems it on the 5th: she is a member. Dan tries the same code a minute later: `400`.
@@ -803,15 +927,11 @@ Turn the store's rows into the shared `authcontracts.Membership`, the type that 
 Every field and status code of the routes for people: [Tenancy API](../api/index.html?spec=tenancy.yaml) (OpenAPI). The `/internal/*` routes are left out of it.
 
 ```go
-func Mount(r chi.Router, svc *service.Service, cfg Config) {
+func Mount(r chi.Router, svc *service.Service, internalSecret []byte) {
 	h := &handler{svc: svc}
 
-	if !cfg.TenancyEnabled {
-		return
-	}
-
 	r.Group(func(r chi.Router) {
-		r.Use(authcontracts.RequireSignature(cfg.InternalSecret))
+		r.Use(authcontracts.RequireSignature(internalSecret))
 		r.Get("/internal/memberships", h.internalMemberships)
 		r.Post("/internal/provision", h.internalProvision)
 		r.Post("/internal/domains", h.internalCreateDomain)
@@ -869,17 +989,16 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrDomainNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, service.ErrInviteOnly):
+	case errors.Is(err, service.ErrInviteOnly),
+		errors.Is(err, service.ErrRoleNotGrantable),
+		errors.Is(err, service.ErrMemberOutranksActor):
 		http.Error(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, service.ErrDomainNameTaken):
+	case errors.Is(err, service.ErrDomainNameTaken), errors.Is(err, service.ErrLastAdminCannotLeave):
 		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, service.ErrLastAdminCannotLeave):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, service.ErrRoleNotGrantable), errors.Is(err, service.ErrMemberOutranksActor):
-		http.Error(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, service.ErrInviteCodeInvalid), errors.Is(err, service.ErrUnknownRole):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	default:
+		log.Printf("tenancy: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
 }
@@ -893,7 +1012,7 @@ Every handler passes its error through this one function. The service never know
 | `ErrInviteOnly`, `ErrRoleNotGrantable`, `ErrMemberOutranksActor` | `403` |
 | `ErrDomainNameTaken`, `ErrLastAdminCannotLeave` | `409` |
 | `ErrInviteCodeInvalid`, `ErrUnknownRole` | `400` |
-| anything else | `500 internal error` (the real error is hidden from the caller) |
+| anything else | `500 internal error`: the caller sees no detail, the service log gets the real error |
 
 The shapes the frontend reads are pinned in `schemas/fixtures/tenancy-domains.json`. `internal/api/wire_test.go` and `wire_routes_test.go` replay that file here, and `frontend/src/utils/domains/domains.spec.ts` replays it in the browser code.
 
@@ -990,7 +1109,7 @@ Call the rules, with the caller's own role so they can check outranking. Errors 
 ### The other handlers, short
 
 - **`createOwnDomain`**: `name` and `displayName` are required (`400` if empty). Passes `claims.Sub` as the creator.
-- **`joinDomain`**: reads an optional `{role, externalId}`. The decode error is **thrown away** (`_ =`), so a missing or broken body means "no role", which `SelfJoin` turns into `standard_customer`.
+- **`joinDomain`**: reads an optional `{role, externalId}`. No body means "no role", which `SelfJoin` turns into `standard_customer`. A broken body is `400 bad body`, so a client bug never joins anyone.
 - **`leaveDomain`**: decides between `Leave` and `Remove` by one comparison, `target == claims.Sub`. Anyone may remove themselves. That is an identity check, not a policy decision. Removing someone else needs `CanManageDomain`.
 - **`createSubdomain`**: `CanManageDomain` is checked on the **parent**. Same required fields as a root domain.
 - **`listSubdomains`**: direct children only. No membership check.
@@ -1016,10 +1135,6 @@ What a domain looks like on the wire. `omitempty` leaves out `parentId` for a ro
 ```go
 func (h *handler) internalMemberships(w http.ResponseWriter, r *http.Request) {
 	accountID := r.URL.Query().Get("accountId")
-	if accountID == "" {
-		http.Error(w, "accountId is required", http.StatusBadRequest)
-		return
-	}
 	if !isValidAccountID(accountID) {
 		http.Error(w, "accountId must be a UUID", http.StatusBadRequest)
 		return
@@ -1095,22 +1210,6 @@ The most frequent call in the service: `claims-gateway` makes it at every sign-i
 ## Start and stop
 
 `main.go` is the same shape as in [Registry](registry.qd): load config, run migrations (any error but "no change" stops the process), open the pool, build the router, listen, and on `SIGINT` or `SIGTERM` give running requests 10 seconds.
-
-The only difference is this block:
-
-```go
-r := chi.NewRouter()
-r.Get("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-
-if cfg.TenancyEnabled {
-	api.Mount(r, svc, api.Config{
-		InternalSecret: cfg.InternalSecret, TenancyEnabled: true,
-	})
-}
-```
-
-`/health` is always there. The real routes are mounted only when tenancy is on. (`Mount` checks the flag too, so the guard is doubled.)
-
 ---
 
 ## Configuration
@@ -1120,7 +1219,6 @@ if cfg.TenancyEnabled {
 | `DATABASE_URL` | required | PostgreSQL connection string |
 | `INTERNAL_SIGNING_SECRET` | required | HMAC secret, the same in `claims-gateway` and `provisioner` |
 | `ADDR` | `:3000` | Listen address |
-| `CV_TENANCY` | enabled | `disabled` mounts no routes but `/health`. Any other value, or none, mounts them all |
 
 ---
 
@@ -1137,9 +1235,9 @@ just test tenancy-integration   # store against a real PostgreSQL, testcontainer
 | `service/grants_test.go` | Every ceiling: `admin` refused, off-ladder `400`, empty self-join role |
 | `service/outrank_test.go` | A member above the caller cannot be changed or removed. Equal is fine |
 | `api/handler_test.go` | Every route: status codes, claims required, `CanManageDomain` gates, UUID checks |
-| `api/grants_test.go`, `api/outrank_test.go` | The same rules seen through HTTP |
+| `api/grants_test.go`, `api/outrank_test.go` | Each rule error as its HTTP status, and a manager removing someone below |
 | `api/wire_test.go`, `api/wire_routes_test.go` | Bodies match `schemas/fixtures/tenancy-domains.json` |
-| `store/postgres_test.go` | Behind `-tags=integration`. Real SQL: duplicate name, cascades on parent and domain delete, exactly one winner when two redeem at once, live member counts, idempotent upsert |
+| `store/postgres_test.go` | Behind `-tags=integration`. Real SQL: duplicate name, cascades on parent and domain delete, exactly one winner when two redeem at once, a failed membership leaves the code unspent, a domain and its manager written together or not at all, live member counts, idempotent upsert |
 
 The service tests use `storefake`, so the rules run with no database. The integration tests cover what a fake cannot prove: that the real SQL (cascades, the redeem race, the unique rule) behaves.
 
@@ -1147,10 +1245,7 @@ The service tests use `storefake`, so the rules run with no database. The integr
 
 ## Gaps
 
-- **Deleted accounts keep their memberships.** Keycloak owns accounts and nothing tells `tenancy` when one is deleted. A comment in `0001_init.up.sql` names an `account.deleted` consumer in `internal/events`. That package does not exist.
-- **`CV_TENANCY=disabled` breaks sign-in.** `/internal/memberships` disappears, `claims-gateway` gets `404`, and every sign-in answers `503`.
-- **A domain from `provisioner` has no manager.** Nobody can invite or make invite codes until someone joins with `business_admin` or higher.
-- **A code can be spent for nothing.** `RedeemInviteCode` marks the code used first and checks the ceiling after. A refused role leaves the code spent and no membership.
+- **Deleted accounts keep their memberships.** Keycloak owns accounts and nothing tells `tenancy` when one is deleted.- **A domain from `provisioner` has no manager.** Nobody can invite or make invite codes until someone joins with `business_admin` or higher.
 - **`GET /domains/{domain}/subdomains` checks no membership.** Any signed-in person can list any domain's children.
 - **The HMAC signature on `GET /internal/memberships` does not cover `accountId`.** The body is empty, so the signature is the same for every account.
 - **Removing or leaving as a non-member answers `204`.** `DeleteMembership` deletes zero rows without complaint.
