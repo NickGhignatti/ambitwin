@@ -14,9 +14,7 @@ type Fake struct {
 	inviteCodes map[string]store.InviteCode // by code
 	nextID      int
 
-	// FailOn forces one method to return an error, keyed by method name, so a
-	// test can drive a handler's 500 branch without a genuinely broken database.
-	// A map rather than a field per method: the interface has eleven of them.
+	// FailOn makes the named method return this error, to test outage branches.
 	FailOn map[string]error
 }
 
