@@ -54,8 +54,16 @@ func TestSignup_RejectsDuplicateName(t *testing.T) {
 	ctx := context.Background()
 	_, _ = svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled"})
 	_, err := svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme Again", Tier: "pooled"})
-	if err == nil {
-		t.Fatal("expected an error for a duplicate organization name")
+	if !errors.Is(err, service.ErrNameTaken) {
+		t.Fatalf("got %v, want ErrNameTaken", err)
+	}
+}
+
+func TestSignup_RejectsUnknownIdentityMode(t *testing.T) {
+	svc, _ := newSvc()
+	_, err := svc.Signup(context.Background(), service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled", IdentityMode: "sso"})
+	if !errors.Is(err, service.ErrInvalidIdentityMode) {
+		t.Fatalf("got %v, want ErrInvalidIdentityMode", err)
 	}
 }
 

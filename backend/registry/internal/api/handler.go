@@ -46,15 +46,16 @@ func (h *handler) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	org, err := h.svc.Signup(r.Context(), in)
-	if errors.Is(err, service.ErrInvalidTier) {
+	switch {
+	case errors.Is(err, service.ErrInvalidTier), errors.Is(err, service.ErrInvalidIdentityMode):
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if err != nil {
+	case errors.Is(err, service.ErrNameTaken):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
 		http.Error(w, "signup failed", http.StatusInternalServerError)
-		return
+	default:
+		writeOrg(w, http.StatusCreated, org)
 	}
-	writeOrg(w, http.StatusCreated, org)
 }
 
 func (h *handler) pending(w http.ResponseWriter, r *http.Request) {

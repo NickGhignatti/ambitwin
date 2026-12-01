@@ -225,6 +225,10 @@ func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, 
 		returning id`,
 		org.Name, org.DisplayName, org.Tier, org.Host, org.IdentityMode, org.Issuer, org.LicenseStatus, org.Status,
 	).Scan(&org.ID)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: name is the only unique column
+		return Organization{}, ErrNameTaken
+	}
 	return org, err
 }
 ```
@@ -233,6 +237,7 @@ func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, 
 - `$1, $2, …` are placeholders. The values travel apart from the SQL text, so a name like `x'); drop table organizations; --` is just a strange name, never code.
 - `nullif($4, '')` turns an empty string into `NULL`. So an empty `host` or `issuer` is stored as "nothing", not as an empty text.
 - `.Scan(&org.ID)` puts the returned id into the struct, and the function returns the struct.
+- `23505` is Postgres's code for "this value breaks a unique rule". `name` is the only unique column, so the store answers `ErrNameTaken`: a caller mistake, not a crash.
 
 ### Reading: `Get` and `Pending`
 
@@ -313,10 +318,13 @@ func (p *Postgres) SetStatus(ctx context.Context, id, status, detail string) err
 The service is short, and its job is to hold the rules.
 
 ```go
-var validTiers = map[string]bool{"pooled": true, "dedicated": true, "on-prem": true}
+var (
+	validTiers         = map[string]bool{"pooled": true, "dedicated": true, "on-prem": true}
+	validIdentityModes = map[string]bool{"platform": true, "byo-idp": true}
+)
 ```
 
-A set of the three tiers the product knows. A `map[string]bool` is the usual Go way to write "is this word in the list?".
+The tiers and identity modes the product knows. They copy the table's `check` rules, so a bad value is refused with a clear error before it reaches the database. A `map[string]bool` is the usual Go way to write "is this word in the list?".
 
 ### Signup
 
@@ -328,6 +336,9 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (store.Organizatio
 	identityMode := in.IdentityMode
 	if identityMode == "" {
 		identityMode = "platform"
+	}
+	if !validIdentityModes[identityMode] {
+		return store.Organization{}, ErrInvalidIdentityMode
 	}
 	return s.store.Create(ctx, store.Organization{
 		Name: in.Name, DisplayName: in.DisplayName, Tier: in.Tier,
@@ -341,7 +352,8 @@ In order:
 
 1. If the tier is not one of the three, stop with `ErrInvalidTier`. (The table would refuse it too, but a clean error beats a database error.)
 2. If no identity mode came in, use `platform`.
-3. Write the line with `license_status = active` and `status = provisioning`. A caller can **not** choose these two: every new organization starts "licensed, not built".
+3. If the identity mode is not `platform` or `byo-idp`, stop with `ErrInvalidIdentityMode`.
+4. Write the line with `license_status = active` and `status = provisioning`. A caller can **not** choose these two: every new organization starts "licensed, not built". A name already in use comes back from the store as `ErrNameTaken`.
 
 **Worked example.** Signup with `{"name":"northfield","displayName":"Northfield Library","tier":"pooled"}`:
 
@@ -405,7 +417,7 @@ func Mount(r chi.Router, svc *service.Service, internalSecret []byte) {
 | Method and path | Who may call | Does | Answers |
 |---|---|---|---|
 | `GET /health` | anyone | Liveness (mounted in `main.go`) | `200` |
-| `POST /organizations` | anyone who can reach it | Signup | `201`, `400`, `500` |
+| `POST /organizations` | anyone who can reach it | Signup | `201`, `400`, `409`, `500` |
 | `GET /internal/organizations/pending` | signed | Every organization with `status = provisioning` | `200`, `403`, `500` |
 | `POST /internal/organizations/{id}/status` | signed | Set `ready`, or `failed` with a detail | `204`, `400`, `403`, `404`, `500` |
 | `POST /internal/organizations/{id}/suspend` | signed | Set license and status to `suspended` | `204`, `403`, `404`, `500` |
@@ -420,21 +432,22 @@ func (h *handler) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	org, err := h.svc.Signup(r.Context(), in)
-	if errors.Is(err, service.ErrInvalidTier) {
+	switch {
+	case errors.Is(err, service.ErrInvalidTier), errors.Is(err, service.ErrInvalidIdentityMode):
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if err != nil {
+	case errors.Is(err, service.ErrNameTaken):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
 		http.Error(w, "signup failed", http.StatusInternalServerError)
-		return
+	default:
+		writeOrg(w, http.StatusCreated, org)
 	}
-	writeOrg(w, http.StatusCreated, org)
 }
 ```
 
 1. Read the JSON body into `SignupInput`. Broken JSON is `400 bad body`.
 2. Call the service.
-3. A tier problem is the caller's mistake: `400 invalid tier`.
+3. A bad tier or identity mode is the caller's mistake: `400`. A name already in use is `409 name taken`.
 4. Any other error is **ours**, and the caller learns nothing more than `500 signup failed`. The real error stays out of the answer.
 5. Success: `201` plus the new organization.
 
@@ -460,15 +473,17 @@ The decisions in signup, as a picture:
         D -- no --> E1["400 bad body"]
         D -- yes --> T{"tier pooled, dedicated or on-prem?"}
         T -- no --> E2["400 invalid tier"]
-        T -- yes --> I["identityMode empty becomes platform"]
-        I --> W{"insert works?"}
-        W -- no --> E3["500 signup failed"]
+        T -- yes --> I{"identityMode platform or byo-idp? (empty is platform)"}
+        I -- no --> E4["400 invalid identity mode"]
+        I -- yes --> W{"insert works?"}
+        W -- name taken --> E5["409 name taken"]
+        W -- other error --> E3["500 signup failed"]
         W -- yes --> OK["201"]
 
-Two failures that surprise people:
+Two caller mistakes, and what they get:
 
-- **A second signup with the name `northfield`.** The unique rule rejects the insert. The caller gets `500 signup failed`, not a "name taken" answer. See *Gaps*.
-- **`identityMode: "sso"`.** The service passes it through, the table's `check` refuses it, and the caller gets `500`.
+- **A second signup with the name `northfield`.** The unique rule rejects the insert (Postgres code `23505`), the store turns it into `ErrNameTaken`, and the caller gets `409 name taken`.
+- **`identityMode: "sso"`.** The service refuses it before the insert: `400 invalid identity mode`.
 
 ### Pending handler
 
@@ -761,7 +776,7 @@ just test registry-integration   # store against a real PostgreSQL, testcontaine
 | File | What it checks |
 |---|---|
 | `service/registry_test.go` | A new organization is `provisioning`. An empty identity mode becomes `platform`. An unknown tier is refused. The fake refuses a duplicate name. Status changes work. Suspend sets both fields |
-| `api/handler_test.go` | `201` on signup. Bad tier and bad body give `400`. Internal routes need a signature. Only `ready` and `failed` are accepted, and a missing status is refused. Unknown id is `404`. Store errors are `500` |
+| `api/handler_test.go` | `201` on signup. Bad tier, bad identity mode and bad body give `400`. A taken name is `409`. Internal routes need a signature. Only `ready` and `failed` are accepted, and a missing status is refused. Unknown id is `404`. Store errors are `500` |
 | `store/postgres_test.go` | Behind `-tags=integration`, so it needs Docker. Create and get. The name is unique. Pending lists only `provisioning`. Not-found on update. Suspend sets license and status and clears the detail |
 
 The unit tests need no database because `service` talks to the `Store` port and tests plug in `storefake`. The integration tests exist for the one thing a fake cannot prove: that the real SQL does what the fake pretends.
@@ -770,8 +785,6 @@ The unit tests need no database because `service` talks to the `Store` port and 
 
 ## Gaps
 
-- **Duplicate name is `500`.** The unique rule fires, but nothing turns it into a "name taken" answer. The caller cannot tell a duplicate from a crash.
-- **Unknown identity mode is `500`.** Only the database `check` refuses it.
 - **A malformed id is `500`, not `404`.** The `id` column is a `uuid`. Postgres refuses text that is not shaped like one, and that error is not mapped. This comes from reading the code, not from a test.
 - **No caller for signup.** Nothing in the repository calls `POST /organizations`, and the edge has no route to it.
 - **`pending` has no `order by` and no `limit`.** Fine today with a handful of organizations.

@@ -6,6 +6,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -93,8 +94,8 @@ func TestPostgres_UniqueNameConstraint(t *testing.T) {
 	if _, err := st.Create(ctx, org); err != nil {
 		t.Fatalf("first create: %v", err)
 	}
-	if _, err := st.Create(ctx, org); err == nil {
-		t.Fatal("expected a unique constraint violation on duplicate name")
+	if _, err := st.Create(ctx, org); !errors.Is(err, store.ErrNameTaken) {
+		t.Fatalf("got %v, want ErrNameTaken", err)
 	}
 }
 

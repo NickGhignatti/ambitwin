@@ -5,7 +5,10 @@ import (
 	"errors"
 )
 
-var ErrNotFound = errors.New("not found")
+var (
+	ErrNotFound  = errors.New("not found")
+	ErrNameTaken = errors.New("name taken")
+)
 
 type Organization struct {
 	ID            string

@@ -8,11 +8,16 @@ import (
 )
 
 var (
-	ErrNotFound    = store.ErrNotFound
-	ErrInvalidTier = errors.New("invalid tier")
+	ErrNotFound            = store.ErrNotFound
+	ErrNameTaken           = store.ErrNameTaken
+	ErrInvalidTier         = errors.New("invalid tier")
+	ErrInvalidIdentityMode = errors.New("invalid identity mode")
 )
 
-var validTiers = map[string]bool{"pooled": true, "dedicated": true, "on-prem": true}
+var (
+	validTiers         = map[string]bool{"pooled": true, "dedicated": true, "on-prem": true}
+	validIdentityModes = map[string]bool{"platform": true, "byo-idp": true}
+)
 
 type Service struct {
 	store store.Store
@@ -39,6 +44,9 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (store.Organizatio
 	identityMode := in.IdentityMode
 	if identityMode == "" {
 		identityMode = "platform"
+	}
+	if !validIdentityModes[identityMode] {
+		return store.Organization{}, ErrInvalidIdentityMode
 	}
 	return s.store.Create(ctx, store.Organization{
 		Name: in.Name, DisplayName: in.DisplayName, Tier: in.Tier,

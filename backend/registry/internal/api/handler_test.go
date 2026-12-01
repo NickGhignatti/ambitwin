@@ -67,6 +67,25 @@ func TestSignup_RejectsInvalidTier(t *testing.T) {
 	}
 }
 
+func TestSignup_CallerMistakesAre4xx(t *testing.T) {
+	r, _ := newTestServer(t)
+	createOrg(t, r, "unibo")
+	cases := []struct {
+		body string
+		want int
+	}{
+		{`{"name":"unibo","displayName":"Again","tier":"pooled"}`, http.StatusConflict},
+		{`{"name":"acme","displayName":"Acme","tier":"pooled","identityMode":"sso"}`, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/organizations", bytes.NewReader([]byte(c.body))))
+		if rec.Code != c.want {
+			t.Fatalf("%s: got %d, want %d", c.body, rec.Code, c.want)
+		}
+	}
+}
+
 func TestInternalPending_RequiresSignature(t *testing.T) {
 	r, _ := newTestServer(t)
 	rec := httptest.NewRecorder()

@@ -36,7 +36,7 @@ func (f *Fake) Create(_ context.Context, org store.Organization) (store.Organiza
 	}
 	for _, existing := range f.orgs {
 		if existing.Name == org.Name {
-			return store.Organization{}, fmt.Errorf("organization %q already exists", org.Name)
+			return store.Organization{}, store.ErrNameTaken
 		}
 	}
 	f.nextID++
