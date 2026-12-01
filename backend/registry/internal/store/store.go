@@ -5,14 +5,17 @@ import (
 	"errors"
 )
 
-var ErrNotFound = errors.New("not found")
+var (
+	ErrNotFound  = errors.New("not found")
+	ErrNameTaken = errors.New("name taken")
+	ErrConflict  = errors.New("organization is not provisioning")
+)
 
 type Organization struct {
 	ID            string
 	Name          string
 	DisplayName   string
 	Tier          string // "pooled" | "dedicated" | "on-prem"
-	Host          string
 	IdentityMode  string // "platform" | "byo-idp"
 	Issuer        string
 	LicenseStatus string // "active" | "suspended" | "expired"
@@ -25,5 +28,5 @@ type Store interface {
 	Get(ctx context.Context, id string) (Organization, error)
 	Pending(ctx context.Context) ([]Organization, error)
 	SetStatus(ctx context.Context, id, status, detail string) error
-	SetLicenseStatus(ctx context.Context, id, licenseStatus string) error
+	Suspend(ctx context.Context, id string) error
 }

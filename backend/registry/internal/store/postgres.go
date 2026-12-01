@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -16,28 +17,33 @@ func NewPostgres(pool *pgxpool.Pool) *Postgres {
 	return &Postgres{pool: pool}
 }
 
-func (p *Postgres) Pool() *pgxpool.Pool {
-	return p.pool
-}
-
 func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, error) {
 	err := p.pool.QueryRow(ctx, `
-		insert into organizations (name, display_name, tier, host, identity_mode, issuer, license_status, status)
-		values ($1, $2, $3, nullif($4, ''), $5, nullif($6, ''), $7, $8)
+		insert into organizations (name, display_name, tier, identity_mode, issuer, license_status, status)
+		values ($1, $2, $3, $4, nullif($5, ''), $6, $7)
 		returning id`,
-		org.Name, org.DisplayName, org.Tier, org.Host, org.IdentityMode, org.Issuer, org.LicenseStatus, org.Status,
+		org.Name, org.DisplayName, org.Tier, org.IdentityMode, org.Issuer, org.LicenseStatus, org.Status,
 	).Scan(&org.ID)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: name is the only unique column
+		return Organization{}, ErrNameTaken
+	}
+	return org, err
+}
+
+const organizationColumns = `id, name, display_name, tier, identity_mode,
+	coalesce(issuer,''), license_status, status, coalesce(status_detail,'')`
+
+func scanOrganization(row pgx.Row) (Organization, error) {
+	var org Organization
+	err := row.Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.IdentityMode,
+		&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail)
 	return org, err
 }
 
 func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
-	var org Organization
-	err := p.pool.QueryRow(ctx, `
-		select id, name, display_name, tier, coalesce(host,''), identity_mode,
-		       coalesce(issuer,''), license_status, status, coalesce(status_detail,'')
-		from organizations where id = $1`, id,
-	).Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.Host, &org.IdentityMode,
-		&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail)
+	org, err := scanOrganization(p.pool.QueryRow(ctx,
+		"select "+organizationColumns+" from organizations where id = $1", id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Organization{}, ErrNotFound
 	}
@@ -45,10 +51,8 @@ func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
 }
 
 func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
-	rows, err := p.pool.Query(ctx, `
-		select id, name, display_name, tier, coalesce(host,''), identity_mode,
-		       coalesce(issuer,''), license_status, status, coalesce(status_detail,'')
-		from organizations where status = 'provisioning'`)
+	rows, err := p.pool.Query(ctx,
+		"select "+organizationColumns+" from organizations where status = 'provisioning'")
 	if err != nil {
 		return nil, err
 	}
@@ -56,9 +60,8 @@ func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
 
 	var out []Organization
 	for rows.Next() {
-		var org Organization
-		if err := rows.Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.Host, &org.IdentityMode,
-			&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail); err != nil {
+		org, err := scanOrganization(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, org)
@@ -67,21 +70,24 @@ func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
 }
 
 func (p *Postgres) SetStatus(ctx context.Context, id, status, detail string) error {
-	tag, err := p.pool.Exec(ctx,
-		`update organizations set status = $2, status_detail = nullif($3, '') where id = $1`,
+	tag, err := p.pool.Exec(ctx, `
+		update organizations set status = $2, status_detail = nullif($3, '')
+		where id = $1 and status = 'provisioning'`,
 		id, status, detail)
-	if err != nil {
+	if err != nil || tag.RowsAffected() > 0 {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if _, err := p.Get(ctx, id); err != nil {
+		return err
 	}
-	return nil
+	return ErrConflict
 }
 
-func (p *Postgres) SetLicenseStatus(ctx context.Context, id, licenseStatus string) error {
-	tag, err := p.pool.Exec(ctx,
-		`update organizations set license_status = $2 where id = $1`, id, licenseStatus)
+func (p *Postgres) Suspend(ctx context.Context, id string) error {
+	tag, err := p.pool.Exec(ctx, `
+		update organizations
+		set license_status = 'suspended', status = 'suspended', status_detail = null
+		where id = $1`, id)
 	if err != nil {
 		return err
 	}

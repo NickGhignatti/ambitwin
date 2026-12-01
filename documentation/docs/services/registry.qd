@@ -116,7 +116,7 @@ Column by column:
 | `name` | required, **unique** | The short name (`northfield`). Becomes the domain name later, so two organizations cannot share it |
 | `display_name` | required | The human name (`Northfield Library`) |
 | `tier` | one of three values | The database refuses anything else, even if the code forgets to check |
-| `host` | optional | Nothing writes it today |
+| `host` | optional | Kept in the table, but the code neither writes nor reads it |
 | `identity_mode` | `platform` by default, or `byo-idp` | `platform`: Ambitwin's Keycloak checks passwords. `byo-idp`: the organization's own provider does |
 | `issuer` | optional | The address of that own provider, when there is one |
 | `license_status` | `active` by default | Whether the customer may use the product |
@@ -139,7 +139,7 @@ There are **two** states on one row, and they mean different things:
         provisioning --> suspended: suspend
         failed --> suspended: suspend
 
-Nothing leaves `failed` or `suspended`. Nothing sets `expired`.
+Nothing leaves `failed` or `suspended`. Nothing sets `expired`. A `ready` or `failed` report for an organization that is no longer `provisioning` is refused, so a late report cannot undo a suspension.
 
 ---
 
@@ -192,7 +192,6 @@ type Organization struct {
 	Name          string
 	DisplayName   string
 	Tier          string // "pooled" | "dedicated" | "on-prem"
-	Host          string
 	IdentityMode  string // "platform" | "byo-idp"
 	Issuer        string
 	LicenseStatus string // "active" | "suspended" | "expired"
@@ -209,7 +208,7 @@ type Store interface {
 	Get(ctx context.Context, id string) (Organization, error)
 	Pending(ctx context.Context) ([]Organization, error)
 	SetStatus(ctx context.Context, id, status, detail string) error
-	SetLicenseStatus(ctx context.Context, id, licenseStatus string) error
+	Suspend(ctx context.Context, id string) error
 }
 ```
 
@@ -220,31 +219,41 @@ The **port**: five things the service may ask of "the storage". There is no SQL 
 ```go
 func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, error) {
 	err := p.pool.QueryRow(ctx, `
-		insert into organizations (name, display_name, tier, host, identity_mode, issuer, license_status, status)
-		values ($1, $2, $3, nullif($4, ''), $5, nullif($6, ''), $7, $8)
+		insert into organizations (name, display_name, tier, identity_mode, issuer, license_status, status)
+		values ($1, $2, $3, $4, nullif($5, ''), $6, $7)
 		returning id`,
-		org.Name, org.DisplayName, org.Tier, org.Host, org.IdentityMode, org.Issuer, org.LicenseStatus, org.Status,
+		org.Name, org.DisplayName, org.Tier, org.IdentityMode, org.Issuer, org.LicenseStatus, org.Status,
 	).Scan(&org.ID)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: name is the only unique column
+		return Organization{}, ErrNameTaken
+	}
 	return org, err
 }
 ```
 
 - `insert … returning id` writes the line and gets back the id the database made, in one round trip.
 - `$1, $2, …` are placeholders. The values travel apart from the SQL text, so a name like `x'); drop table organizations; --` is just a strange name, never code.
-- `nullif($4, '')` turns an empty string into `NULL`. So an empty `host` or `issuer` is stored as "nothing", not as an empty text.
+- `nullif($5, '')` turns an empty string into `NULL`. So an empty `issuer` is stored as "nothing", not as an empty text.
 - `.Scan(&org.ID)` puts the returned id into the struct, and the function returns the struct.
+- `23505` is Postgres's code for "this value breaks a unique rule". `name` is the only unique column, so the store answers `ErrNameTaken`: a caller mistake, not a crash.
 
 ### Reading: `Get` and `Pending`
 
 ```go
-func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
+const organizationColumns = `id, name, display_name, tier, identity_mode,
+	coalesce(issuer,''), license_status, status, coalesce(status_detail,'')`
+
+func scanOrganization(row pgx.Row) (Organization, error) {
 	var org Organization
-	err := p.pool.QueryRow(ctx, `
-		select id, name, display_name, tier, coalesce(host,''), identity_mode,
-		       coalesce(issuer,''), license_status, status, coalesce(status_detail,'')
-		from organizations where id = $1`, id,
-	).Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.Host, &org.IdentityMode,
+	err := row.Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.IdentityMode,
 		&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail)
+	return org, err
+}
+
+func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
+	org, err := scanOrganization(p.pool.QueryRow(ctx,
+		"select "+organizationColumns+" from organizations where id = $1", id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Organization{}, ErrNotFound
 	}
@@ -252,15 +261,15 @@ func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
 }
 ```
 
-- `coalesce(host,'')` is the mirror of `nullif`: a `NULL` in the database becomes `""` in Go.
+- `organizationColumns` and `scanOrganization` hold the column list and its order once. `Get` and `Pending` share them, so a new column is one edit, and the two reads cannot drift apart.
+- The `select` is built from a constant only, never from caller input, so the concatenation cannot inject SQL.
+- `coalesce(issuer,'')` is the mirror of `nullif`: a `NULL` in the database becomes `""` in Go.
 - No row found is a normal event, not a crash. `pgx` says `ErrNoRows`, and the store turns it into its own `ErrNotFound`. Upper layers match on that one, so they never need to know about `pgx`.
 
 ```go
 func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
-	rows, err := p.pool.Query(ctx, `
-		select id, name, display_name, tier, coalesce(host,''), identity_mode,
-		       coalesce(issuer,''), license_status, status, coalesce(status_detail,'')
-		from organizations where status = 'provisioning'`)
+	rows, err := p.pool.Query(ctx,
+		"select "+organizationColumns+" from organizations where status = 'provisioning'")
 	if err != nil {
 		return nil, err
 	}
@@ -268,9 +277,8 @@ func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
 
 	var out []Organization
 	for rows.Next() {
-		var org Organization
-		if err := rows.Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.Host, &org.IdentityMode,
-			&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail); err != nil {
+		org, err := scanOrganization(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, org)
@@ -279,32 +287,36 @@ func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
 }
 ```
 
-The same select, many rows. The `where status = 'provisioning'` is the whole meaning of "pending". `defer rows.Close()` gives the connection back to the pool when the function ends. `rows.Err()` at the end catches an error that happened while reading, after the loop.
+The same columns, many rows. `pgx.Rows` satisfies `pgx.Row`, so the loop uses the same `scanOrganization`. The `where status = 'provisioning'` is the whole meaning of "pending". `defer rows.Close()` gives the connection back to the pool when the function ends. `rows.Err()` at the end catches an error that happened while reading, after the loop.
 
 Note there is no `order by` and no `limit`. The list comes back in whatever order Postgres likes, and all at once.
 
-### Changing: `SetStatus` and `SetLicenseStatus`
+### Changing: `SetStatus` and `Suspend`
 
 ```go
 func (p *Postgres) SetStatus(ctx context.Context, id, status, detail string) error {
-	tag, err := p.pool.Exec(ctx,
-		`update organizations set status = $2, status_detail = nullif($3, '') where id = $1`,
+	tag, err := p.pool.Exec(ctx, `
+		update organizations set status = $2, status_detail = nullif($3, '')
+		where id = $1 and status = 'provisioning'`,
 		id, status, detail)
-	if err != nil {
+	if err != nil || tag.RowsAffected() > 0 {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if _, err := p.Get(ctx, id); err != nil {
+		return err
 	}
-	return nil
+	return ErrConflict
 }
 ```
 
 - One `update` changes both `status` and `status_detail`.
-- `RowsAffected() == 0` means no line has that id. That is `ErrNotFound`, and later a `404`.
-- Because of `nullif`, passing an empty `detail` **clears** the old reason. That is how `ready` wipes an old failure.
+- `and status = 'provisioning'` sits in the same statement, so no other write can slip in between the check and the change.
+- No line changed: read the id again. Missing is `ErrNotFound` (`404`). Present but no longer `provisioning` is `ErrConflict` (`409`), and the line stays as it was.
+- Because of `nullif`, passing an empty `detail` stores `NULL`, not an empty text.
 
-`SetLicenseStatus` is the same shape, for the `license_status` column.
+**Example.** `unibo` is `provisioning`. The provisioner starts building it. An operator suspends it. Then the provisioner reports `ready`. The `update` matches no line, the id exists, so the answer is `409` and `unibo` stays `suspended`.
+
+`Suspend` is the same shape, but one `update` sets `license_status` and `status` to `suspended` and clears `status_detail`. One statement, so the database writes all three or none.
 
 ---
 
@@ -313,10 +325,13 @@ func (p *Postgres) SetStatus(ctx context.Context, id, status, detail string) err
 The service is short, and its job is to hold the rules.
 
 ```go
-var validTiers = map[string]bool{"pooled": true, "dedicated": true, "on-prem": true}
+var (
+	validTiers         = map[string]bool{"pooled": true, "dedicated": true, "on-prem": true}
+	validIdentityModes = map[string]bool{"platform": true, "byo-idp": true}
+)
 ```
 
-A set of the three tiers the product knows. A `map[string]bool` is the usual Go way to write "is this word in the list?".
+The tiers and identity modes the product knows. They copy the table's `check` rules, so a bad value is refused with a clear error before it reaches the database. A `map[string]bool` is the usual Go way to write "is this word in the list?".
 
 ### Signup
 
@@ -328,6 +343,9 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (store.Organizatio
 	identityMode := in.IdentityMode
 	if identityMode == "" {
 		identityMode = "platform"
+	}
+	if !validIdentityModes[identityMode] {
+		return store.Organization{}, ErrInvalidIdentityMode
 	}
 	return s.store.Create(ctx, store.Organization{
 		Name: in.Name, DisplayName: in.DisplayName, Tier: in.Tier,
@@ -341,7 +359,8 @@ In order:
 
 1. If the tier is not one of the three, stop with `ErrInvalidTier`. (The table would refuse it too, but a clean error beats a database error.)
 2. If no identity mode came in, use `platform`.
-3. Write the line with `license_status = active` and `status = provisioning`. A caller can **not** choose these two: every new organization starts "licensed, not built".
+3. If the identity mode is not `platform` or `byo-idp`, stop with `ErrInvalidIdentityMode`.
+4. Write the line with `license_status = active` and `status = provisioning`. A caller can **not** choose these two: every new organization starts "licensed, not built". A name already in use comes back from the store as `ErrNameTaken`.
 
 **Worked example.** Signup with `{"name":"northfield","displayName":"Northfield Library","tier":"pooled"}`:
 
@@ -350,7 +369,7 @@ In order:
 | In | `SignupInput{Name:"northfield", DisplayName:"Northfield Library", Tier:"pooled", IdentityMode:"", Issuer:""}` |
 | Tier check | `validTiers["pooled"]` is `true`, go on |
 | Identity mode | `""` becomes `"platform"` |
-| Stored | `insert … values ('northfield','Northfield Library','pooled',NULL,'platform',NULL,'active','provisioning')` |
+| Stored | `insert … values ('northfield','Northfield Library','pooled','platform',NULL,'active','provisioning')` |
 | Out | `Organization` with the new `ID`, e.g. `6f1c0a52-…` (made-up id for this page) |
 
 ### Status changes
@@ -371,19 +390,11 @@ func (s *Service) MarkFailed(ctx context.Context, id, detail string) error {
 
 ```go
 func (s *Service) Suspend(ctx context.Context, id string) error {
-	if err := s.store.SetLicenseStatus(ctx, id, "suspended"); err != nil {
-		return err
-	}
-	return s.store.SetStatus(ctx, id, "suspended", "")
+	return s.store.Suspend(ctx, id)
 }
 ```
 
-Two writes, one after the other:
-
-1. `license_status = 'suspended'`. If this fails, stop. `status` is untouched.
-2. `status = 'suspended'`, with an empty detail.
-
-These two are **not** in one transaction. If step 2 fails, the license is suspended but `status` still says `ready`. See *Gaps*.
+One store call. License and status change together or not at all, so a crash halfway cannot leave `license_status = suspended` next to `status = ready`.
 
 ---
 
@@ -413,9 +424,9 @@ func Mount(r chi.Router, svc *service.Service, internalSecret []byte) {
 | Method and path | Who may call | Does | Answers |
 |---|---|---|---|
 | `GET /health` | anyone | Liveness (mounted in `main.go`) | `200` |
-| `POST /organizations` | anyone who can reach it | Signup | `201`, `400`, `500` |
+| `POST /organizations` | anyone who can reach it | Signup | `201`, `400`, `409`, `500` |
 | `GET /internal/organizations/pending` | signed | Every organization with `status = provisioning` | `200`, `403`, `500` |
-| `POST /internal/organizations/{id}/status` | signed | Set `ready`, or `failed` with a detail | `204`, `400`, `403`, `404`, `500` |
+| `POST /internal/organizations/{id}/status` | signed | Set `ready`, or `failed` with a detail, while `provisioning` | `204`, `400`, `403`, `404`, `409`, `500` |
 | `POST /internal/organizations/{id}/suspend` | signed | Set license and status to `suspended` | `204`, `403`, `404`, `500` |
 
 ### Signup handler
@@ -428,21 +439,22 @@ func (h *handler) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	org, err := h.svc.Signup(r.Context(), in)
-	if errors.Is(err, service.ErrInvalidTier) {
+	switch {
+	case errors.Is(err, service.ErrInvalidTier), errors.Is(err, service.ErrInvalidIdentityMode):
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if err != nil {
+	case errors.Is(err, service.ErrNameTaken):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
 		http.Error(w, "signup failed", http.StatusInternalServerError)
-		return
+	default:
+		writeOrg(w, http.StatusCreated, org)
 	}
-	writeOrg(w, http.StatusCreated, org)
 }
 ```
 
 1. Read the JSON body into `SignupInput`. Broken JSON is `400 bad body`.
 2. Call the service.
-3. A tier problem is the caller's mistake: `400 invalid tier`.
+3. A bad tier or identity mode is the caller's mistake: `400`. A name already in use is `409 name taken`.
 4. Any other error is **ours**, and the caller learns nothing more than `500 signup failed`. The real error stays out of the answer.
 5. Success: `201` plus the new organization.
 
@@ -468,15 +480,17 @@ The decisions in signup, as a picture:
         D -- no --> E1["400 bad body"]
         D -- yes --> T{"tier pooled, dedicated or on-prem?"}
         T -- no --> E2["400 invalid tier"]
-        T -- yes --> I["identityMode empty becomes platform"]
-        I --> W{"insert works?"}
-        W -- no --> E3["500 signup failed"]
+        T -- yes --> I{"identityMode platform or byo-idp? (empty is platform)"}
+        I -- no --> E4["400 invalid identity mode"]
+        I -- yes --> W{"insert works?"}
+        W -- name taken --> E5["409 name taken"]
+        W -- other error --> E3["500 signup failed"]
         W -- yes --> OK["201"]
 
-Two failures that surprise people:
+Two caller mistakes, and what they get:
 
-- **A second signup with the name `northfield`.** The unique rule rejects the insert. The caller gets `500 signup failed`, not a "name taken" answer. See *Gaps*.
-- **`identityMode: "sso"`.** The service passes it through, the table's `check` refuses it, and the caller gets `500`.
+- **A second signup with the name `northfield`.** The unique rule rejects the insert (Postgres code `23505`), the store turns it into `ErrNameTaken`, and the caller gets `409 name taken`.
+- **`identityMode: "sso"`.** The service refuses it before the insert: `400 invalid identity mode`.
 
 ### Pending handler
 
@@ -542,19 +556,11 @@ Take the id from the path, then branch on the status. **Only two words are accep
 That is on purpose. `provisioner` is the only caller and it reports exactly these two outcomes. Treating "anything else" as `ready` would mark a customer live because of a typo.
 
 ```go
-	if errors.Is(err, service.ErrNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, err)
 }
 ```
 
-Unknown id is `404`. Other errors are `500`. Success is `204 No Content`: nothing to say back.
+`writeNoContent` (below) turns the result into the answer. Unknown id is `404`. An organization no longer `provisioning` is `409`. Other errors are `500`. Success is `204 No Content`: nothing to say back.
 
 .mermaid
     flowchart TD
@@ -566,7 +572,9 @@ Unknown id is `404`. Other errors are `500`. Success is `204 No Content`: nothin
         MR --> N{"row found?"}
         MF --> N
         N -- no --> E404["404"]
-        N -- yes --> OK["204"]
+        N -- yes --> P{"still provisioning?"}
+        P -- no --> E409["409"]
+        P -- yes --> OK["204"]
 
 **Worked example.** `provisioner` reports a failure:
 
@@ -583,20 +591,25 @@ The database row goes from `status = provisioning, status_detail = NULL` to `sta
 
 ```go
 func (h *handler) suspend(w http.ResponseWriter, r *http.Request) {
-	err := h.svc.Suspend(r.Context(), chi.URLParam(r, "id"))
-	if errors.Is(err, service.ErrNotFound) {
+	writeNoContent(w, h.svc.Suspend(r.Context(), chi.URLParam(r, "id")))
+}
+
+// writeNoContent answers a write route: 204 on success, else the status that matches err.
+func writeNoContent(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, service.ErrNotFound):
 		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
+	case errors.Is(err, service.ErrConflict):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
 		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 ```
 
-No body needed. Same answers as the status handler.
+No body needed. Both write routes end in `writeNoContent`, so they map errors the same way. `Suspend` never returns `ErrConflict`: it works from any status, so it never answers `409`.
 
 ---
 
@@ -724,7 +737,7 @@ Serve in the background. The main function waits on `<-ctx.Done()` until a stop 
 | 1 | `{"name":"northfield","displayName":"Northfield Library","tier":"pooled"}` |
 | 2 | `SignupInput{Name:"northfield", DisplayName:"Northfield Library", Tier:"pooled", IdentityMode:"", Issuer:""}` |
 | 5 | `IdentityMode` becomes `platform` |
-| 7 | `insert … values ('northfield','Northfield Library','pooled',NULL,'platform',NULL,'active','provisioning')` |
+| 7 | `insert … values ('northfield','Northfield Library','pooled','platform',NULL,'active','provisioning')` |
 | 11 | `201 {"id":"6f1c…", …, "status":"provisioning","licenseStatus":"active"}` |
 
 ### Status update
@@ -768,9 +781,9 @@ just test registry-integration   # store against a real PostgreSQL, testcontaine
 
 | File | What it checks |
 |---|---|
-| `service/registry_test.go` | A new organization is `provisioning`. An empty identity mode becomes `platform`. An unknown tier is refused. The fake refuses a duplicate name. Status changes work. Suspend sets both fields, and leaves `status` alone when the license write fails |
-| `api/handler_test.go` | `201` on signup. Bad tier and bad body give `400`. Internal routes need a signature. Only `ready` and `failed` are accepted, and a missing status is refused. Unknown id is `404`. Store errors are `500` |
-| `store/postgres_test.go` | Behind `-tags=integration`, so it needs Docker. Create and get. The name is unique. Pending lists only `provisioning`. Not-found on update. A license change leaves `status` alone |
+| `service/registry_test.go` | A new organization is `provisioning`. An empty identity mode becomes `platform`. An unknown tier is refused. The fake refuses a duplicate name. Status changes work. Suspend sets both fields |
+| `api/handler_test.go` | `201` on signup. Bad tier, bad identity mode and bad body give `400`. A taken name is `409`. Internal routes need a signature. Only `ready` and `failed` are accepted, and a missing status is refused. Unknown id is `404`. A status report for a suspended organization is `409`. Store errors are `500` |
+| `store/postgres_test.go` | Behind `-tags=integration`, so it needs Docker. Create and get. The name is unique. Pending lists only `provisioning`. Not-found on update. A status report is refused once the organization is no longer `provisioning`. Suspend sets license and status and clears the detail |
 
 The unit tests need no database because `service` talks to the `Store` port and tests plug in `storefake`. The integration tests exist for the one thing a fake cannot prove: that the real SQL does what the fake pretends.
 
@@ -778,10 +791,7 @@ The unit tests need no database because `service` talks to the `Store` port and 
 
 ## Gaps
 
-- **Duplicate name is `500`.** The unique rule fires, but nothing turns it into a "name taken" answer. The caller cannot tell a duplicate from a crash.
-- **Unknown identity mode is `500`.** Only the database `check` refuses it.
 - **A malformed id is `500`, not `404`.** The `id` column is a `uuid`. Postgres refuses text that is not shaped like one, and that error is not mapped. This comes from reading the code, not from a test.
 - **No caller for signup.** Nothing in the repository calls `POST /organizations`, and the edge has no route to it.
-- **Suspend is two writes, not one transaction.** A failure between them leaves `license_status = suspended` and `status = ready`.
 - **`pending` has no `order by` and no `limit`.** Fine today with a handful of organizations.
-- **`host` and `expired` are never set.**
+- **`expired` is never set, and `host` is an unused column.**

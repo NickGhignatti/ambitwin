@@ -67,6 +67,25 @@ func TestSignup_RejectsInvalidTier(t *testing.T) {
 	}
 }
 
+func TestSignup_CallerMistakesAre4xx(t *testing.T) {
+	r, _ := newTestServer(t)
+	createOrg(t, r, "unibo")
+	cases := []struct {
+		body string
+		want int
+	}{
+		{`{"name":"unibo","displayName":"Again","tier":"pooled"}`, http.StatusConflict},
+		{`{"name":"acme","displayName":"Acme","tier":"pooled","identityMode":"sso"}`, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/organizations", bytes.NewReader([]byte(c.body))))
+		if rec.Code != c.want {
+			t.Fatalf("%s: got %d, want %d", c.body, rec.Code, c.want)
+		}
+	}
+}
+
 func TestInternalPending_RequiresSignature(t *testing.T) {
 	r, _ := newTestServer(t)
 	rec := httptest.NewRecorder()
@@ -98,28 +117,14 @@ func TestInternalPending_ListsProvisioningOrgs(t *testing.T) {
 
 func TestInternalMarkReady_TransitionsStatus(t *testing.T) {
 	r, fake := newTestServer(t)
-	body, _ := json.Marshal(map[string]string{"name": "unibo", "displayName": "UniBO", "tier": "pooled"})
-	createRec := httptest.NewRecorder()
-	r.ServeHTTP(createRec, httptest.NewRequest(http.MethodPost, "/organizations", bytes.NewReader(body)))
-	var created map[string]string
-	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
+	id := createOrg(t, r, "unibo")
 
-	statusBody := []byte(`{"status":"ready"}`)
-	req := httptest.NewRequest(http.MethodPost, "/internal/organizations/"+created["id"]+"/status", bytes.NewReader(statusBody))
-	req.Header.Set("X-Signature", sign(statusBody))
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
+	rec := postSigned(t, r, "/internal/organizations/"+id+"/status", []byte(`{"status":"ready"}`))
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("got %d, want 204: %s", rec.Code, rec.Body.String())
 	}
-
-	// GET /organizations/{id} was removed (unused); verify the transition against
-	// the store directly instead of round-tripping through HTTP.
-	got, err := fake.Get(context.Background(), created["id"])
-	if err != nil {
-		t.Fatalf("fake.Get: %v", err)
-	}
+	got, _ := fake.Get(context.Background(), id)
 	if got.Status != "ready" {
 		t.Fatalf("got status %q, want ready", got.Status)
 	}
@@ -149,9 +154,7 @@ func postSigned(t *testing.T, r http.Handler, path string, body []byte) *httptes
 	return rec
 }
 
-// A provisioner reporting failure must record exactly that. Writing "ready" on the
-// way to "failed" publishes a state the organization was never in — and anything
-// reading the row in between sees a tenant that is ready to serve traffic.
+// failed must be written once, never after a ready
 func TestInternalMarkFailed_WritesOnlyFailed(t *testing.T) {
 	r, fake := newTestServer(t)
 	id := createOrg(t, r, "unibo")
@@ -183,8 +186,7 @@ func TestSignup_RejectsMalformedBody(t *testing.T) {
 	}
 }
 
-// A store failure must not leak as a 400: the caller's request was fine, so
-// retrying it unchanged is the right response to a 500 and the wrong one to a 400.
+// a store failure is ours: 500, never 400
 func TestSignup_StoreFailureIs500(t *testing.T) {
 	r, fake := newTestServer(t)
 	fake.CreateErr = errors.New("connection refused")
@@ -229,6 +231,18 @@ func TestInternalSetStatus_UnknownOrgIs404(t *testing.T) {
 	}
 }
 
+func TestInternalSetStatus_SuspendedOrgIs409(t *testing.T) {
+	r, _ := newTestServer(t)
+	id := createOrg(t, r, "unibo")
+	postSigned(t, r, "/internal/organizations/"+id+"/suspend", nil)
+
+	rec := postSigned(t, r, "/internal/organizations/"+id+"/status", []byte(`{"status":"ready"}`))
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("got %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestInternalSetStatus_StoreFailureIs500(t *testing.T) {
 	r, fake := newTestServer(t)
 	id := createOrg(t, r, "unibo")
@@ -250,8 +264,6 @@ func TestInternalSuspend_RequiresSignature(t *testing.T) {
 	}
 }
 
-// Suspension is two writes — the licence and the status — and the route is the
-// only thing that drives both, so it is asserted here rather than only in service.
 func TestInternalSuspend_SetsBothLicenceAndStatus(t *testing.T) {
 	r, fake := newTestServer(t)
 	id := createOrg(t, r, "unibo")
@@ -281,7 +293,7 @@ func TestInternalSuspend_UnknownOrgIs404(t *testing.T) {
 func TestInternalSuspend_StoreFailureIs500(t *testing.T) {
 	r, fake := newTestServer(t)
 	id := createOrg(t, r, "unibo")
-	fake.SetLicenseStatusErr = errors.New("connection refused")
+	fake.SuspendErr = errors.New("connection refused")
 
 	rec := postSigned(t, r, "/internal/organizations/"+id+"/suspend", nil)
 
@@ -290,10 +302,7 @@ func TestInternalSuspend_StoreFailureIs500(t *testing.T) {
 	}
 }
 
-// The route exists for the provisioner to report an outcome, and the only two
-// outcomes are ready and failed (registryclient/client.go). Anything else was a
-// caller mistake: silently treating it as "ready" would mark a tenant live off a
-// typo, so it is rejected and nothing is written.
+// only ready and failed are valid; anything else is rejected, nothing written
 func TestInternalSetStatus_RejectsUnknownStatus(t *testing.T) {
 	r, fake := newTestServer(t)
 	id := createOrg(t, r, "unibo")

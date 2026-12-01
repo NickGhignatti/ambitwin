@@ -8,11 +8,17 @@ import (
 )
 
 var (
-	ErrNotFound    = store.ErrNotFound
-	ErrInvalidTier = errors.New("invalid tier")
+	ErrNotFound            = store.ErrNotFound
+	ErrNameTaken           = store.ErrNameTaken
+	ErrConflict            = store.ErrConflict
+	ErrInvalidTier         = errors.New("invalid tier")
+	ErrInvalidIdentityMode = errors.New("invalid identity mode")
 )
 
-var validTiers = map[string]bool{"pooled": true, "dedicated": true, "on-prem": true}
+var (
+	validTiers         = map[string]bool{"pooled": true, "dedicated": true, "on-prem": true}
+	validIdentityModes = map[string]bool{"platform": true, "byo-idp": true}
+)
 
 type Service struct {
 	store store.Store
@@ -30,8 +36,7 @@ type SignupInput struct {
 	Issuer       string
 }
 
-// Signup creates an organization in "provisioning" state for the provisioner's reconcile
-// loop to pick up; registry itself only holds the system of record.
+// Signup stores the organization as "provisioning"; the provisioner picks it up.
 func (s *Service) Signup(ctx context.Context, in SignupInput) (store.Organization, error) {
 	if !validTiers[in.Tier] {
 		return store.Organization{}, ErrInvalidTier
@@ -40,15 +45,14 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (store.Organizatio
 	if identityMode == "" {
 		identityMode = "platform"
 	}
+	if !validIdentityModes[identityMode] {
+		return store.Organization{}, ErrInvalidIdentityMode
+	}
 	return s.store.Create(ctx, store.Organization{
 		Name: in.Name, DisplayName: in.DisplayName, Tier: in.Tier,
 		IdentityMode: identityMode, Issuer: in.Issuer,
 		LicenseStatus: "active", Status: "provisioning",
 	})
-}
-
-func (s *Service) Get(ctx context.Context, id string) (store.Organization, error) {
-	return s.store.Get(ctx, id)
 }
 
 func (s *Service) Pending(ctx context.Context) ([]store.Organization, error) {
@@ -64,8 +68,5 @@ func (s *Service) MarkFailed(ctx context.Context, id, detail string) error {
 }
 
 func (s *Service) Suspend(ctx context.Context, id string) error {
-	if err := s.store.SetLicenseStatus(ctx, id, "suspended"); err != nil {
-		return err
-	}
-	return s.store.SetStatus(ctx, id, "suspended", "")
+	return s.store.Suspend(ctx, id)
 }

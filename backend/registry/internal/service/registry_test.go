@@ -54,16 +54,16 @@ func TestSignup_RejectsDuplicateName(t *testing.T) {
 	ctx := context.Background()
 	_, _ = svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled"})
 	_, err := svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme Again", Tier: "pooled"})
-	if err == nil {
-		t.Fatal("expected an error for a duplicate organization name")
+	if !errors.Is(err, service.ErrNameTaken) {
+		t.Fatalf("got %v, want ErrNameTaken", err)
 	}
 }
 
-func TestGet_ReturnsNotFoundForUnknownOrg(t *testing.T) {
+func TestSignup_RejectsUnknownIdentityMode(t *testing.T) {
 	svc, _ := newSvc()
-	_, err := svc.Get(context.Background(), "ghost")
-	if !errors.Is(err, service.ErrNotFound) {
-		t.Fatalf("got %v, want ErrNotFound", err)
+	_, err := svc.Signup(context.Background(), service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled", IdentityMode: "sso"})
+	if !errors.Is(err, service.ErrInvalidIdentityMode) {
+		t.Fatalf("got %v, want ErrInvalidIdentityMode", err)
 	}
 }
 
@@ -84,35 +84,46 @@ func TestPending_ListsOnlyProvisioningOrgs(t *testing.T) {
 }
 
 func TestMarkReady_TransitionsStatus(t *testing.T) {
-	svc, _ := newSvc()
+	svc, fake := newSvc()
 	ctx := context.Background()
 	org, _ := svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled"})
 
 	if err := svc.MarkReady(ctx, org.ID); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	got, _ := svc.Get(ctx, org.ID)
+	got, _ := fake.Get(ctx, org.ID)
 	if got.Status != "ready" {
 		t.Fatalf("got status %q, want ready", got.Status)
 	}
 }
 
 func TestMarkFailed_RecordsTheDetail(t *testing.T) {
-	svc, _ := newSvc()
+	svc, fake := newSvc()
 	ctx := context.Background()
 	org, _ := svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled"})
 
 	if err := svc.MarkFailed(ctx, org.ID, "helm install timed out"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	got, _ := svc.Get(ctx, org.ID)
+	got, _ := fake.Get(ctx, org.ID)
 	if got.Status != "failed" || got.StatusDetail != "helm install timed out" {
 		t.Fatalf("got %+v", got)
 	}
 }
 
-func TestSuspend_SetsBothLicenseAndOrgStatus(t *testing.T) {
+func TestMarkReady_RefusesASuspendedOrg(t *testing.T) {
 	svc, _ := newSvc()
+	ctx := context.Background()
+	org, _ := svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled"})
+	_ = svc.Suspend(ctx, org.ID)
+
+	if err := svc.MarkReady(ctx, org.ID); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("got %v, want ErrConflict", err)
+	}
+}
+
+func TestSuspend_SetsBothLicenseAndOrgStatus(t *testing.T) {
+	svc, fake := newSvc()
 	ctx := context.Background()
 	org, _ := svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled"})
 	_ = svc.MarkReady(ctx, org.ID)
@@ -120,36 +131,9 @@ func TestSuspend_SetsBothLicenseAndOrgStatus(t *testing.T) {
 	if err := svc.Suspend(ctx, org.ID); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	got, _ := svc.Get(ctx, org.ID)
+	got, _ := fake.Get(ctx, org.ID)
 	if got.Status != "suspended" || got.LicenseStatus != "suspended" {
 		t.Fatalf("got %+v, want both status fields suspended", got)
-	}
-}
-
-// Suspend is two writes and the licence goes first. If that write fails the org
-// must keep its current status: a row reading "suspended" whose licence is still
-// "active" would suspend a paying tenant with nothing recording why.
-func TestSuspend_DoesNotChangeStatusWhenTheLicenceWriteFails(t *testing.T) {
-	svc, fake := newSvc()
-	org, err := svc.Signup(context.Background(), service.SignupInput{Name: "unibo", DisplayName: "UniBO", Tier: "pooled"})
-	if err != nil {
-		t.Fatalf("signup: %v", err)
-	}
-	fake.SetLicenseStatusErr = errors.New("connection refused")
-	fake.StatusWrites = nil
-
-	if err := svc.Suspend(context.Background(), org.ID); err == nil {
-		t.Fatal("got nil error, want the licence write's failure")
-	}
-	if len(fake.StatusWrites) != 0 {
-		t.Fatalf("status writes = %v, want none after a failed licence write", fake.StatusWrites)
-	}
-	got, err := fake.Get(context.Background(), org.ID)
-	if err != nil {
-		t.Fatalf("fake.Get: %v", err)
-	}
-	if got.Status != "provisioning" {
-		t.Fatalf("got status %q, want it left at provisioning", got.Status)
 	}
 }
 

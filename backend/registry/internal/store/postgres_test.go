@@ -1,11 +1,11 @@
 //go:build integration
 
-// Integration tests against a real Postgres via testcontainers-go, mirroring tenancy's
-// suite. Run with: go test -tags=integration ./internal/store/...
+// needs Docker: run with just test registry-integration
 package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -93,8 +93,8 @@ func TestPostgres_UniqueNameConstraint(t *testing.T) {
 	if _, err := st.Create(ctx, org); err != nil {
 		t.Fatalf("first create: %v", err)
 	}
-	if _, err := st.Create(ctx, org); err == nil {
-		t.Fatal("expected a unique constraint violation on duplicate name")
+	if _, err := st.Create(ctx, org); !errors.Is(err, store.ErrNameTaken) {
+		t.Fatalf("got %v, want ErrNameTaken", err)
 	}
 }
 
@@ -116,6 +116,26 @@ func TestPostgres_Pending_OnlyReturnsProvisioningOrgs(t *testing.T) {
 	}
 }
 
+func TestPostgres_SetStatus_RefusesAnOrgNoLongerProvisioning(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	created, err := st.Create(ctx, store.Organization{Name: "unibo", DisplayName: "UniBO", Tier: "pooled", IdentityMode: "platform", LicenseStatus: "active", Status: "provisioning"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := st.Suspend(ctx, created.ID); err != nil {
+		t.Fatalf("suspend: %v", err)
+	}
+
+	if err := st.SetStatus(ctx, created.ID, "ready", ""); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("got %v, want ErrConflict", err)
+	}
+	got, _ := st.Get(ctx, created.ID)
+	if got.Status != "suspended" {
+		t.Fatalf("got status %q, want it left at suspended", got.Status)
+	}
+}
+
 func TestPostgres_SetStatus_NotFound(t *testing.T) {
 	st := newTestStore(t)
 	err := st.SetStatus(context.Background(), "00000000-0000-0000-0000-000000000000", "ready", "")
@@ -124,7 +144,7 @@ func TestPostgres_SetStatus_NotFound(t *testing.T) {
 	}
 }
 
-func TestPostgres_SetLicenseStatus_PersistsAndLeavesStatusAlone(t *testing.T) {
+func TestPostgres_Suspend_SetsLicenceAndStatusAndClearsDetail(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
 
@@ -135,28 +155,26 @@ func TestPostgres_SetLicenseStatus_PersistsAndLeavesStatusAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	if err := st.SetStatus(ctx, created.ID, "failed", "keycloak down"); err != nil {
+		t.Fatalf("set status: %v", err)
+	}
 
-	if err := st.SetLicenseStatus(ctx, created.ID, "suspended"); err != nil {
-		t.Fatalf("set licence status: %v", err)
+	if err := st.Suspend(ctx, created.ID); err != nil {
+		t.Fatalf("suspend: %v", err)
 	}
 
 	got, err := st.Get(ctx, created.ID)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	if got.LicenseStatus != "suspended" {
-		t.Fatalf("got licence status %q, want suspended", got.LicenseStatus)
-	}
-	// The two columns are written by separate statements; this one must not touch
-	// the other, or suspending a licence would silently reset provisioning state.
-	if got.Status != "provisioning" {
-		t.Fatalf("got status %q, want it untouched at provisioning", got.Status)
+	if got.LicenseStatus != "suspended" || got.Status != "suspended" || got.StatusDetail != "" {
+		t.Fatalf("got %+v, want licence and status suspended, detail empty", got)
 	}
 }
 
-func TestPostgres_SetLicenseStatus_NotFound(t *testing.T) {
+func TestPostgres_Suspend_NotFound(t *testing.T) {
 	st := newTestStore(t)
-	err := st.SetLicenseStatus(context.Background(), "00000000-0000-0000-0000-000000000000", "suspended")
+	err := st.Suspend(context.Background(), "00000000-0000-0000-0000-000000000000")
 	if err != store.ErrNotFound {
 		t.Fatalf("got %v, want ErrNotFound", err)
 	}
