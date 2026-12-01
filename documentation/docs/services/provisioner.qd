@@ -144,15 +144,15 @@ This is the file that matters. Everything else is plumbing around it.
 
 ```go
 type Organization struct {
-	ID           string
-	Name         string
-	DisplayName  string
-	Tier         string
-	IdentityMode string // "platform" | "byo-idp"
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	DisplayName  string `json:"displayName"`
+	Tier         string `json:"tier"`
+	IdentityMode string `json:"identityMode"` // "platform" | "byo-idp"
 }
 ```
 
-What the clerk needs to know about one pending customer. Five fields, all plain text.
+What the clerk needs to know about one pending customer. Five fields, all plain text. The `json:"…"` tags name the keys `registry` sends, so the registry client can read its answer straight into this type.
 
 - `ID`: the key `registry` uses. Needed to mark the organization at the end.
 - `Name`: the short, URL-friendly name (`northfield`). It becomes the domain name.
@@ -333,22 +333,15 @@ Build a `GET` request. `NewRequestWithContext` ties it to the tick's deadline, s
 Send it. Network trouble becomes `registry unreachable: …`. Any status other than `200` becomes `registry returned 403` (or whatever came back). `defer resp.Body.Close()` frees the connection when the function ends.
 
 ```go
-	var raw []map[string]string
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	var organizations []reconciler.Organization
+	if err := json.NewDecoder(resp.Body).Decode(&organizations); err != nil {
 		return nil, fmt.Errorf("decoding pending organizations: %w", err)
 	}
-	out := make([]reconciler.Organization, len(raw))
-	for i, r := range raw {
-		out[i] = reconciler.Organization{
-			ID: r["id"], Name: r["name"], DisplayName: r["displayName"],
-			Tier: r["tier"], IdentityMode: r["identityMode"],
-		}
-	}
-	return out, nil
+	return organizations, nil
 }
 ```
 
-Read the JSON as a list of plain maps, then copy the five fields it cares about into `Organization` values. Extra fields are ignored. A missing field becomes an empty string.
+Read the JSON straight into a list of `Organization` values, matching keys by the tags. Extra fields are ignored. A missing field becomes an empty string.
 
 **Worked example.** `registry` answers `200` with:
 

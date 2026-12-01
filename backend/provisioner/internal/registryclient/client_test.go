@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/reconciler"
 	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/registryclient"
 )
 
@@ -36,7 +37,7 @@ func TestPending_SignsRequestAndParsesResponse(t *testing.T) {
 		verifySignature(t, r, nil)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode([]map[string]string{
-			{"id": "org-1", "name": "unibo", "displayName": "UniBO", "tier": "pooled"},
+			{"id": "org-1", "name": "unibo", "displayName": "UniBO", "tier": "pooled", "identityMode": "byo-idp", "issuer": "https://idp.unibo.it"},
 		})
 	}))
 	defer srv.Close()
@@ -46,8 +47,9 @@ func TestPending_SignsRequestAndParsesResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(orgs) != 1 || orgs[0].Name != "unibo" || orgs[0].Tier != "pooled" {
-		t.Fatalf("got %+v", orgs)
+	want := reconciler.Organization{ID: "org-1", Name: "unibo", DisplayName: "UniBO", Tier: "pooled", IdentityMode: "byo-idp"}
+	if len(orgs) != 1 || orgs[0] != want {
+		t.Fatalf("got %+v, want %+v", orgs, want)
 	}
 }
 

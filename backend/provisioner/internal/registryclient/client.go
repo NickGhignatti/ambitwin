@@ -38,18 +38,11 @@ func (c *Client) Pending(ctx context.Context) ([]reconciler.Organization, error)
 		return nil, fmt.Errorf("registry returned %d", resp.StatusCode)
 	}
 
-	var raw []map[string]string
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	var organizations []reconciler.Organization
+	if err := json.NewDecoder(resp.Body).Decode(&organizations); err != nil {
 		return nil, fmt.Errorf("decoding pending organizations: %w", err)
 	}
-	out := make([]reconciler.Organization, len(raw))
-	for i, r := range raw {
-		out[i] = reconciler.Organization{
-			ID: r["id"], Name: r["name"], DisplayName: r["displayName"],
-			Tier: r["tier"], IdentityMode: r["identityMode"],
-		}
-	}
-	return out, nil
+	return organizations, nil
 }
 
 func (c *Client) setStatus(ctx context.Context, id string, body map[string]string) error {

@@ -7,11 +7,11 @@ import (
 )
 
 type Organization struct {
-	ID           string
-	Name         string
-	DisplayName  string
-	Tier         string
-	IdentityMode string // "platform" | "byo-idp"
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	DisplayName  string `json:"displayName"`
+	Tier         string `json:"tier"`
+	IdentityMode string `json:"identityMode"` // "platform" | "byo-idp"
 }
 
 type RegistryClient interface {
