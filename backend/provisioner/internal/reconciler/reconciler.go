@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -38,17 +39,19 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		return fmt.Errorf("listing pending organizations: %w", err)
 	}
 
+	var failures []error
 	for _, org := range orgs {
-		r.reconcileOne(ctx, org)
+		if err := r.reconcileOne(ctx, org); err != nil {
+			failures = append(failures, fmt.Errorf("organization %s: %w", org.ID, err))
+		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
-func (r *Reconciler) reconcileOne(ctx context.Context, org Organization) {
+func (r *Reconciler) reconcileOne(ctx context.Context, org Organization) error {
 	if org.Tier != "pooled" {
-		_ = r.registry.MarkFailed(ctx, org.ID,
+		return r.registry.MarkFailed(ctx, org.ID,
 			fmt.Sprintf("provisioner does not yet support tier %q (only pooled)", org.Tier))
-		return
 	}
 
 	// Only an org whose identity is federated to its own IdP (BYO-IdP) gets a
@@ -59,9 +62,8 @@ func (r *Reconciler) reconcileOne(ctx context.Context, org Organization) {
 	}
 
 	if err := r.tenancy.CreateDomain(ctx, org.Name, org.DisplayName, joinPolicy); err != nil {
-		_ = r.registry.MarkFailed(ctx, org.ID, "tenancy provisioning failed: "+err.Error())
-		return
+		return r.registry.MarkFailed(ctx, org.ID, "tenancy provisioning failed: "+err.Error())
 	}
 
-	_ = r.registry.MarkReady(ctx, org.ID)
+	return r.registry.MarkReady(ctx, org.ID)
 }

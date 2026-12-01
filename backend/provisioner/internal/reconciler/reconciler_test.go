@@ -3,6 +3,7 @@ package reconciler_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/reconciler"
@@ -148,6 +149,24 @@ func TestReconcileOnce_ContinuesAfterOneOrgFails(t *testing.T) {
 	}
 	if registry.failed["org-1"] == "" {
 		t.Fatal("expected org-1 to be marked failed")
+	}
+}
+
+func TestReconcileOnce_ReportsAFailedStatusCallAndCarriesOn(t *testing.T) {
+	registry := &fakeRegistry{
+		pending: []org{
+			{ID: "org-1", Name: "dedicated", DisplayName: "Dedicated", Tier: "dedicated"},
+			{ID: "org-2", Name: "fine", DisplayName: "Fine", Tier: "pooled"},
+		},
+		markFailedErr: errors.New("registry unreachable"),
+	}
+	err := reconciler.New(registry, &fakeTenancy{}).ReconcileOnce(context.Background())
+
+	if err == nil || !strings.Contains(err.Error(), "org-1") {
+		t.Fatalf("got %v, want an error naming org-1", err)
+	}
+	if len(registry.ready) != 1 || registry.ready[0] != "org-2" {
+		t.Fatalf("got %v, want org-2 still marked ready", registry.ready)
 	}
 }
 

@@ -198,10 +198,13 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		return fmt.Errorf("listing pending organizations: %w", err)
 	}
 
+	var failures []error
 	for _, org := range orgs {
-		r.reconcileOne(ctx, org)
+		if err := r.reconcileOne(ctx, org); err != nil {
+			failures = append(failures, fmt.Errorf("organization %s: %w", org.ID, err))
+		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 ```
 
@@ -210,24 +213,24 @@ Step by step:
 1. Ask `registry` for the pending list.
 2. If that call fails, give up on this tick and return the error. `%w` wraps the original error, so the log shows the full chain.
 3. Otherwise, go through the list in order and handle each organization on its own.
-4. `reconcileOne` returns nothing. A problem with one organization never stops the others, and never fails the tick.
+4. If `reconcileOne` fails (a `MarkReady` or `MarkFailed` call did not reach `registry`), keep the error, tagged with the organization's id, and go on to the next one.
+5. At the end, `errors.Join` folds every kept error into one. With no failures it returns `nil`. `main.go` logs whatever comes back.
 
-**Example.** `registry` returns three pending organizations: `northfield`, `unibo`, `acme`. The loop handles them one after another. If `unibo` fails, `acme` is still tried.
+**Example.** `registry` returns three pending organizations: `northfield`, `unibo`, `acme`. The loop handles them one after another. If the `MarkReady` for `unibo` times out, `acme` is still tried, and the tick logs `reconcile: organization unibo-id: registry unreachable: …`.
 
 ### One organization
 
 ```go
-func (r *Reconciler) reconcileOne(ctx context.Context, org Organization) {
+func (r *Reconciler) reconcileOne(ctx context.Context, org Organization) error {
 	if org.Tier != "pooled" {
-		_ = r.registry.MarkFailed(ctx, org.ID,
+		return r.registry.MarkFailed(ctx, org.ID,
 			fmt.Sprintf("provisioner does not yet support tier %q (only pooled)", org.Tier))
-		return
 	}
 ```
 
 Guard first. Only `pooled` is built. Any other tier is marked `failed` with a readable reason, and the function stops. `%q` puts quotes around the tier so the message reads `… tier "dedicated" (only pooled)`.
 
-The `_ =` throws away the result of `MarkFailed`. See *What can go wrong* for what that means.
+The error from `MarkFailed`, if any, goes back to `ReconcileOnce`, which logs it.
 
 ```go
 	// Only an org whose identity is federated to its own IdP (BYO-IdP) gets a
@@ -245,11 +248,10 @@ Pick who may join the new domain on their own.
 
 ```go
 	if err := r.tenancy.CreateDomain(ctx, org.Name, org.DisplayName, joinPolicy); err != nil {
-		_ = r.registry.MarkFailed(ctx, org.ID, "tenancy provisioning failed: "+err.Error())
-		return
+		return r.registry.MarkFailed(ctx, org.ID, "tenancy provisioning failed: "+err.Error())
 	}
 
-	_ = r.registry.MarkReady(ctx, org.ID)
+	return r.registry.MarkReady(ctx, org.ID)
 }
 ```
 
@@ -718,8 +720,8 @@ The loop is built so that doing the same thing twice is harmless. Here is each f
 |---|---|---|
 | The `Pending` call | The tick ends and logs the error | Tries again |
 | `CreateDomain` fails (any reason) | That organization is marked `failed`. The others carry on | `failed` is not pending, so it is **not** tried again |
-| `MarkReady`, after the domain was made | Error dropped. Organization stays `provisioning` | Listed again. `tenancy` finds the domain and answers success. `MarkReady` runs again |
-| `MarkFailed` | Error dropped. Organization stays `provisioning` | Tried again from the first step |
+| `MarkReady`, after the domain was made | Error logged. Organization stays `provisioning` | Listed again. `tenancy` finds the domain and answers success. `MarkReady` runs again |
+| `MarkFailed` | Error logged. Organization stays `provisioning` | Tried again from the first step |
 | Tier is not `pooled` | Marked `failed` | Not tried again |
 
 **Example of the safe case.** Tick 1 creates domain `northfield`, then `registry` times out on `MarkReady`. Tick 2, 15 seconds later, lists `northfield` again. `tenancy` sees the domain already exists and answers success. `MarkReady` works this time. One domain, organization `ready`.
@@ -748,7 +750,7 @@ just test provisioner
 
 | File | What it checks |
 |---|---|
-| `reconciler_test.go` | A `pooled` organization is built and marked `ready`. `byo-idp` gets `open-via-idp`, `platform` gets `invite-only`. A `tenancy` error marks `failed`. Other tiers are marked `failed`. One failure does not stop the rest. An empty list does nothing. A `registry` error is returned |
+| `reconciler_test.go` | A `pooled` organization is built and marked `ready`. `byo-idp` gets `open-via-idp`, `platform` gets `invite-only`. A `tenancy` error marks `failed`. Other tiers are marked `failed`. One failure does not stop the rest. A failed `registry` status call is returned, naming the organization, and the others still go on. An empty list does nothing. A `registry` error is returned |
 | `registryclient/client_test.go` | Requests are signed. The list is parsed. The `ready` and `failed` bodies are right. A non-`200`/`204`, an unreachable server, bad JSON and a bad URL are all errors |
 | `tenancyclient/client_test.go` | The body is signed. `201` and `409` succeed. `500` and an unreachable server fail. A bad URL fails before any call |
 
