@@ -117,26 +117,14 @@ func TestInternalPending_ListsProvisioningOrgs(t *testing.T) {
 
 func TestInternalMarkReady_TransitionsStatus(t *testing.T) {
 	r, fake := newTestServer(t)
-	body, _ := json.Marshal(map[string]string{"name": "unibo", "displayName": "UniBO", "tier": "pooled"})
-	createRec := httptest.NewRecorder()
-	r.ServeHTTP(createRec, httptest.NewRequest(http.MethodPost, "/organizations", bytes.NewReader(body)))
-	var created map[string]string
-	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
+	id := createOrg(t, r, "unibo")
 
-	statusBody := []byte(`{"status":"ready"}`)
-	req := httptest.NewRequest(http.MethodPost, "/internal/organizations/"+created["id"]+"/status", bytes.NewReader(statusBody))
-	req.Header.Set("X-Signature", sign(statusBody))
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
+	rec := postSigned(t, r, "/internal/organizations/"+id+"/status", []byte(`{"status":"ready"}`))
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("got %d, want 204: %s", rec.Code, rec.Body.String())
 	}
-
-	got, err := fake.Get(context.Background(), created["id"])
-	if err != nil {
-		t.Fatalf("fake.Get: %v", err)
-	}
+	got, _ := fake.Get(context.Background(), id)
 	if got.Status != "ready" {
 		t.Fatalf("got status %q, want ready", got.Status)
 	}
