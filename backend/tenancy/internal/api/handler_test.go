@@ -729,6 +729,19 @@ func TestListSubdomains_UnknownDomainIs404(t *testing.T) {
 	}
 }
 
+func TestJoinDomain_BodyIsOptionalButMustParse(t *testing.T) {
+	for body, want := range map[string]int{"": http.StatusNoContent, `{"role":`: http.StatusBadRequest} {
+		r, _ := newTestServer(t)
+		do(r, signedInternalRequest(t, http.MethodPost, "/internal/domains", []byte(`{"name":"unibo","displayName":"UniBO","joinPolicy":"open-via-idp"}`)))
+
+		rec := do(r, userRequest(t, http.MethodPost, "/domains/unibo/join", admin, nil, []byte(body)))
+
+		if rec.Code != want {
+			t.Errorf("body %q: got %d, want %d: %s", body, rec.Code, want, rec.Body.String())
+		}
+	}
+}
+
 func TestJoinDomain_UnknownDomainIs404(t *testing.T) {
 	r, _ := newTestServer(t)
 	rec := do(r, userRequest(t, http.MethodPost, "/domains/no-such-domain/join", admin, nil, []byte(`{}`)))

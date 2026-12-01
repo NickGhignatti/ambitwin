@@ -1109,7 +1109,7 @@ Call the rules, with the caller's own role so they can check outranking. Errors 
 ### The other handlers, short
 
 - **`createOwnDomain`**: `name` and `displayName` are required (`400` if empty). Passes `claims.Sub` as the creator.
-- **`joinDomain`**: reads an optional `{role, externalId}`. The decode error is **thrown away** (`_ =`), so a missing or broken body means "no role", which `SelfJoin` turns into `standard_customer`.
+- **`joinDomain`**: reads an optional `{role, externalId}`. No body means "no role", which `SelfJoin` turns into `standard_customer`. A broken body is `400 bad body`, so a client bug never joins anyone.
 - **`leaveDomain`**: decides between `Leave` and `Remove` by one comparison, `target == claims.Sub`. Anyone may remove themselves. That is an identity check, not a policy decision. Removing someone else needs `CanManageDomain`.
 - **`createSubdomain`**: `CanManageDomain` is checked on the **parent**. Same required fields as a root domain.
 - **`listSubdomains`**: direct children only. No membership check.

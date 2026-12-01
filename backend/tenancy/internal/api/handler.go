@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -223,7 +224,11 @@ func (h *handler) myMemberships(w http.ResponseWriter, r *http.Request) {
 func (h *handler) joinDomain(w http.ResponseWriter, r *http.Request) {
 	claims, _ := authmiddleware.FromContext(r.Context())
 	var body joinRequest
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	// no body means standard_customer
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "bad body", http.StatusBadRequest)
+		return
+	}
 
 	err := h.svc.SelfJoin(r.Context(), service.JoinInput{
 		AccountID: claims.Sub, DomainName: chi.URLParam(r, "domain"),
