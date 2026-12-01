@@ -536,12 +536,7 @@ func TestLeaveDomain_CannotRemoveSomeoneElseWithoutBusinessAdmin(t *testing.T) {
 	}
 }
 
-// --- rejected input and store failures ---
-//
-// Every handler that decodes a body has a 400 branch and every one that touches
-// the store has a 500 branch; both were unexercised. A malformed body arriving as
-// a 500 (or a store outage arriving as a 400) tells the caller to do the opposite
-// of the right thing, so the two are asserted apart rather than "not 2xx".
+// --- bad input is 400, an outage 500: the caller retries one and not the other ---
 
 const admin = "11111111-1111-1111-1111-111111111111"
 
@@ -668,8 +663,7 @@ func TestMyMemberships_StoreFailureIs500(t *testing.T) {
 	}
 }
 
-// The authz check runs before the body is read, so a non-admin sending rubbish
-// must still be told "forbidden" — the 400 branch is only reachable once past it.
+// the body is read only after the admin check, so this needs an admin caller
 func TestInviteMember_RejectsMalformedBodyOnceAuthorised(t *testing.T) {
 	r, _ := newTestServer(t)
 	rec := do(r, userRequest(t, http.MethodPost, "/domains/acme/invite", admin, adminOf("acme"), []byte("{not json")))
@@ -750,9 +744,7 @@ func TestJoinDomain_UnknownDomainIs404(t *testing.T) {
 	}
 }
 
-// The last admin leaving would strand the domain with nobody able to manage it.
-// The service refuses; this asserts the route surfaces that as 409 rather than
-// 500 — the caller can act on a conflict, but not on an internal error.
+// the last admin cannot leave: 409, so the caller knows it can act on it
 func TestLeaveDomain_LastAdminIs409(t *testing.T) {
 	r, _ := newTestServer(t)
 	create := []byte(`{"name":"acme","displayName":"Acme"}`)
