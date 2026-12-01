@@ -76,5 +76,3 @@ func (c *Client) MarkReady(ctx context.Context, id string) error {
 func (c *Client) MarkFailed(ctx context.Context, id, detail string) error {
 	return c.setStatus(ctx, id, map[string]string{"status": "failed", "detail": detail})
 }
-
-var _ reconciler.RegistryClient = (*Client)(nil)

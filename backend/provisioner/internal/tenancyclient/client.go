@@ -9,7 +9,6 @@ import (
 	"time"
 
 	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
-	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/reconciler"
 )
 
 type Client struct {
@@ -48,5 +47,3 @@ func (c *Client) CreateDomain(ctx context.Context, name, displayName, joinPolicy
 	}
 	return fmt.Errorf("tenancy returned %d", resp.StatusCode)
 }
-
-var _ reconciler.TenancyClient = (*Client)(nil)

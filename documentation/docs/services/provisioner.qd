@@ -85,7 +85,7 @@ The rule of the house: the reconciler knows **only** the two ports (`RegistryCli
         RC -. "implements RegistryClient" .-> RE
         TC -. "implements TenancyClient" .-> RE
 
-The dotted lines point at the ports. The clients import the reconciler (for its `Organization` type), never the other way round.
+The dotted lines point at the ports. Only `registryclient` imports the reconciler, for its `Organization` type. The reconciler imports neither client.
 
 ---
 
@@ -415,11 +415,7 @@ func (c *Client) MarkFailed(ctx context.Context, id, detail string) error {
 
 The two public methods only differ by the body they pass.
 
-```go
-var _ reconciler.RegistryClient = (*Client)(nil)
-```
-
-A compile-time check. If `Client` ever stops matching the port, the build fails here, not at runtime.
+There is no separate check that `Client` matches the port: `main.go` passes it to `reconciler.New`, so a mismatch already fails the build there.
 
 ---
 
