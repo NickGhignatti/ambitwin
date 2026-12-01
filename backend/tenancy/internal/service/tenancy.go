@@ -284,24 +284,24 @@ func (s *Service) Invite(ctx context.Context, in InviteInput) error {
 }
 
 func (s *Service) Leave(ctx context.Context, accountID, domainName string) error {
-	d, members, err := s.domainMembers(ctx, domainName)
+	domain, members, err := s.domainMembers(ctx, domainName)
 	if err != nil {
 		return err
 	}
-	return s.drop(ctx, d, members, accountID)
+	return s.removeMember(ctx, domain.ID, members, accountID)
 }
 
 // Remove takes someone else out of a domain. It is not Leave with a flag: the
 // actor's role is a required argument, so an empty one cannot skip the rank check.
 func (s *Service) Remove(ctx context.Context, actorRole, accountID, domainName string) error {
-	d, members, err := s.domainMembers(ctx, domainName)
+	domain, members, err := s.domainMembers(ctx, domainName)
 	if err != nil {
 		return err
 	}
 	if outranks(roleOf(members, accountID), actorRole) {
 		return ErrMemberOutranksActor
 	}
-	return s.drop(ctx, d, members, accountID)
+	return s.removeMember(ctx, domain.ID, members, accountID)
 }
 
 // domainNamed turns a missing domain into ErrDomainNotFound, so callers answer 404, not 500.
@@ -322,11 +322,11 @@ func (s *Service) domainMembers(ctx context.Context, domainName string) (store.D
 	return d, members, err
 }
 
-func (s *Service) drop(ctx context.Context, d store.Domain, members []store.Membership, accountID string) error {
+func (s *Service) removeMember(ctx context.Context, domainID string, members []store.Membership, accountID string) error {
 	if isLastManager(members, accountID) {
 		return ErrLastAdminCannotLeave
 	}
-	return s.store.DeleteMembership(ctx, accountID, d.ID)
+	return s.store.DeleteMembership(ctx, accountID, domainID)
 }
 
 func roleOf(members []store.Membership, accountID string) string {
@@ -338,8 +338,8 @@ func roleOf(members []store.Membership, accountID string) string {
 	return ""
 }
 
-func outranks(role, than string) bool {
-	return authcontracts.RoleWeights[role] > authcontracts.RoleWeights[than]
+func outranks(role, otherRole string) bool {
+	return authcontracts.RoleWeights[role] > authcontracts.RoleWeights[otherRole]
 }
 
 func isLastManager(members []store.Membership, accountID string) bool {

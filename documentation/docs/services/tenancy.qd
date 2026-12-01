@@ -707,8 +707,8 @@ Four checks, in this order, then the write:
 **The helpers:**
 
 ```go
-func outranks(role, than string) bool {
-	return authcontracts.RoleWeights[role] > authcontracts.RoleWeights[than]
+func outranks(role, otherRole string) bool {
+	return authcontracts.RoleWeights[role] > authcontracts.RoleWeights[otherRole]
 }
 
 func roleOf(members []store.Membership, accountID string) string {
@@ -750,37 +750,37 @@ Count the people with `business_admin` or higher, and note whether the target is
 
 ```go
 func (s *Service) Leave(ctx context.Context, accountID, domainName string) error {
-	d, members, err := s.domainMembers(ctx, domainName)
+	domain, members, err := s.domainMembers(ctx, domainName)
 	if err != nil {
 		return err
 	}
-	return s.drop(ctx, d, members, accountID)
+	return s.removeMember(ctx, domain.ID, members, accountID)
 }
 
 // Remove takes someone else out of a domain. It is not Leave with a flag: the
 // actor's role is a required argument, so an empty one cannot skip the rank check.
 func (s *Service) Remove(ctx context.Context, actorRole, accountID, domainName string) error {
-	d, members, err := s.domainMembers(ctx, domainName)
+	domain, members, err := s.domainMembers(ctx, domainName)
 	if err != nil {
 		return err
 	}
 	if outranks(roleOf(members, accountID), actorRole) {
 		return ErrMemberOutranksActor
 	}
-	return s.drop(ctx, d, members, accountID)
+	return s.removeMember(ctx, domain.ID, members, accountID)
 }
 
-func (s *Service) drop(ctx context.Context, d store.Domain, members []store.Membership, accountID string) error {
+func (s *Service) removeMember(ctx context.Context, domainID string, members []store.Membership, accountID string) error {
 	if isLastManager(members, accountID) {
 		return ErrLastAdminCannotLeave
 	}
-	return s.store.DeleteMembership(ctx, accountID, d.ID)
+	return s.store.DeleteMembership(ctx, accountID, domainID)
 }
 ```
 
 - `Leave`: a person taking themselves out. No rank check, because leaving is always the person's own decision.
 - `Remove`: a manager taking someone else out. The target must not outrank the manager.
-- Both end in `drop`, which refuses to remove the last manager.
+- Both end in `removeMember`, which refuses to remove the last manager.
 
 .mermaid
     flowchart TD
