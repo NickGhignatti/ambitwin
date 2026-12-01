@@ -8,6 +8,7 @@ import (
 var (
 	ErrNotFound  = errors.New("not found")
 	ErrNameTaken = errors.New("name taken")
+	ErrConflict  = errors.New("organization is not provisioning")
 )
 
 type Organization struct {

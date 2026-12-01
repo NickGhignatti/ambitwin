@@ -10,6 +10,7 @@ import (
 var (
 	ErrNotFound            = store.ErrNotFound
 	ErrNameTaken           = store.ErrNameTaken
+	ErrConflict            = store.ErrConflict
 	ErrInvalidTier         = errors.New("invalid tier")
 	ErrInvalidIdentityMode = errors.New("invalid identity mode")
 )

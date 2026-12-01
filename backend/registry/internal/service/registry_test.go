@@ -119,6 +119,17 @@ func TestMarkFailed_RecordsTheDetail(t *testing.T) {
 	}
 }
 
+func TestMarkReady_RefusesASuspendedOrg(t *testing.T) {
+	svc, _ := newSvc()
+	ctx := context.Background()
+	org, _ := svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled"})
+	_ = svc.Suspend(ctx, org.ID)
+
+	if err := svc.MarkReady(ctx, org.ID); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("got %v, want ErrConflict", err)
+	}
+}
+
 func TestSuspend_SetsBothLicenseAndOrgStatus(t *testing.T) {
 	svc, _ := newSvc()
 	ctx := context.Background()

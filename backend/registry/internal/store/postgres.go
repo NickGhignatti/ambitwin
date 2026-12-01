@@ -72,16 +72,17 @@ func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
 }
 
 func (p *Postgres) SetStatus(ctx context.Context, id, status, detail string) error {
-	tag, err := p.pool.Exec(ctx,
-		`update organizations set status = $2, status_detail = nullif($3, '') where id = $1`,
+	tag, err := p.pool.Exec(ctx, `
+		update organizations set status = $2, status_detail = nullif($3, '')
+		where id = $1 and status = 'provisioning'`,
 		id, status, detail)
-	if err != nil {
+	if err != nil || tag.RowsAffected() > 0 {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if _, err := p.Get(ctx, id); err != nil {
+		return err
 	}
-	return nil
+	return ErrConflict
 }
 
 func (p *Postgres) Suspend(ctx context.Context, id string) error {

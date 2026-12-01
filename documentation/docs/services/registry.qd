@@ -139,7 +139,7 @@ There are **two** states on one row, and they mean different things:
         provisioning --> suspended: suspend
         failed --> suspended: suspend
 
-Nothing leaves `failed` or `suspended`. Nothing sets `expired`.
+Nothing leaves `failed` or `suspended`. Nothing sets `expired`. A `ready` or `failed` report for an organization that is no longer `provisioning` is refused, so a late report cannot undo a suspension.
 
 ---
 
@@ -292,22 +292,26 @@ Note there is no `order by` and no `limit`. The list comes back in whatever orde
 
 ```go
 func (p *Postgres) SetStatus(ctx context.Context, id, status, detail string) error {
-	tag, err := p.pool.Exec(ctx,
-		`update organizations set status = $2, status_detail = nullif($3, '') where id = $1`,
+	tag, err := p.pool.Exec(ctx, `
+		update organizations set status = $2, status_detail = nullif($3, '')
+		where id = $1 and status = 'provisioning'`,
 		id, status, detail)
-	if err != nil {
+	if err != nil || tag.RowsAffected() > 0 {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if _, err := p.Get(ctx, id); err != nil {
+		return err
 	}
-	return nil
+	return ErrConflict
 }
 ```
 
 - One `update` changes both `status` and `status_detail`.
-- `RowsAffected() == 0` means no line has that id. That is `ErrNotFound`, and later a `404`.
-- Because of `nullif`, passing an empty `detail` **clears** the old reason. That is how `ready` wipes an old failure.
+- `and status = 'provisioning'` sits in the same statement, so no other write can slip in between the check and the change.
+- No line changed: read the id again. Missing is `ErrNotFound` (`404`). Present but no longer `provisioning` is `ErrConflict` (`409`), and the line stays as it was.
+- Because of `nullif`, passing an empty `detail` stores `NULL`, not an empty text.
+
+**Example.** `unibo` is `provisioning`. The provisioner starts building it. An operator suspends it. Then the provisioner reports `ready`. The `update` matches no line, the id exists, so the answer is `409` and `unibo` stays `suspended`.
 
 `Suspend` is the same shape, but one `update` sets `license_status` and `status` to `suspended` and clears `status_detail`. One statement, so the database writes all three or none.
 
@@ -419,7 +423,7 @@ func Mount(r chi.Router, svc *service.Service, internalSecret []byte) {
 | `GET /health` | anyone | Liveness (mounted in `main.go`) | `200` |
 | `POST /organizations` | anyone who can reach it | Signup | `201`, `400`, `409`, `500` |
 | `GET /internal/organizations/pending` | signed | Every organization with `status = provisioning` | `200`, `403`, `500` |
-| `POST /internal/organizations/{id}/status` | signed | Set `ready`, or `failed` with a detail | `204`, `400`, `403`, `404`, `500` |
+| `POST /internal/organizations/{id}/status` | signed | Set `ready`, or `failed` with a detail, while `provisioning` | `204`, `400`, `403`, `404`, `409`, `500` |
 | `POST /internal/organizations/{id}/suspend` | signed | Set license and status to `suspended` | `204`, `403`, `404`, `500` |
 
 ### Signup handler
@@ -553,6 +557,10 @@ That is on purpose. `provisioner` is the only caller and it reports exactly thes
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	if errors.Is(err, service.ErrConflict) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -561,7 +569,7 @@ That is on purpose. `provisioner` is the only caller and it reports exactly thes
 }
 ```
 
-Unknown id is `404`. Other errors are `500`. Success is `204 No Content`: nothing to say back.
+Unknown id is `404`. An organization no longer `provisioning` is `409`. Other errors are `500`. Success is `204 No Content`: nothing to say back.
 
 .mermaid
     flowchart TD
@@ -573,7 +581,9 @@ Unknown id is `404`. Other errors are `500`. Success is `204 No Content`: nothin
         MR --> N{"row found?"}
         MF --> N
         N -- no --> E404["404"]
-        N -- yes --> OK["204"]
+        N -- yes --> P{"still provisioning?"}
+        P -- no --> E409["409"]
+        P -- yes --> OK["204"]
 
 **Worked example.** `provisioner` reports a failure:
 
@@ -603,7 +613,7 @@ func (h *handler) suspend(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-No body needed. Same answers as the status handler.
+No body needed. Same answers as the status handler, without the `409`: suspend works from any status.
 
 ---
 
@@ -776,8 +786,8 @@ just test registry-integration   # store against a real PostgreSQL, testcontaine
 | File | What it checks |
 |---|---|
 | `service/registry_test.go` | A new organization is `provisioning`. An empty identity mode becomes `platform`. An unknown tier is refused. The fake refuses a duplicate name. Status changes work. Suspend sets both fields |
-| `api/handler_test.go` | `201` on signup. Bad tier, bad identity mode and bad body give `400`. A taken name is `409`. Internal routes need a signature. Only `ready` and `failed` are accepted, and a missing status is refused. Unknown id is `404`. Store errors are `500` |
-| `store/postgres_test.go` | Behind `-tags=integration`, so it needs Docker. Create and get. The name is unique. Pending lists only `provisioning`. Not-found on update. Suspend sets license and status and clears the detail |
+| `api/handler_test.go` | `201` on signup. Bad tier, bad identity mode and bad body give `400`. A taken name is `409`. Internal routes need a signature. Only `ready` and `failed` are accepted, and a missing status is refused. Unknown id is `404`. A status report for a suspended organization is `409`. Store errors are `500` |
+| `store/postgres_test.go` | Behind `-tags=integration`, so it needs Docker. Create and get. The name is unique. Pending lists only `provisioning`. Not-found on update. A status report is refused once the organization is no longer `provisioning`. Suspend sets license and status and clears the detail |
 
 The unit tests need no database because `service` talks to the `Store` port and tests plug in `storefake`. The integration tests exist for the one thing a fake cannot prove: that the real SQL does what the fake pretends.
 

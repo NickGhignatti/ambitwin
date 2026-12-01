@@ -117,6 +117,26 @@ func TestPostgres_Pending_OnlyReturnsProvisioningOrgs(t *testing.T) {
 	}
 }
 
+func TestPostgres_SetStatus_RefusesAnOrgNoLongerProvisioning(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	created, err := st.Create(ctx, store.Organization{Name: "unibo", DisplayName: "UniBO", Tier: "pooled", IdentityMode: "platform", LicenseStatus: "active", Status: "provisioning"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := st.Suspend(ctx, created.ID); err != nil {
+		t.Fatalf("suspend: %v", err)
+	}
+
+	if err := st.SetStatus(ctx, created.ID, "ready", ""); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("got %v, want ErrConflict", err)
+	}
+	got, _ := st.Get(ctx, created.ID)
+	if got.Status != "suspended" {
+		t.Fatalf("got status %q, want it left at suspended", got.Status)
+	}
+}
+
 func TestPostgres_SetStatus_NotFound(t *testing.T) {
 	st := newTestStore(t)
 	err := st.SetStatus(context.Background(), "00000000-0000-0000-0000-000000000000", "ready", "")

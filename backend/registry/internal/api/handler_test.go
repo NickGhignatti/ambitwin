@@ -248,6 +248,18 @@ func TestInternalSetStatus_UnknownOrgIs404(t *testing.T) {
 	}
 }
 
+func TestInternalSetStatus_SuspendedOrgIs409(t *testing.T) {
+	r, _ := newTestServer(t)
+	id := createOrg(t, r, "unibo")
+	postSigned(t, r, "/internal/organizations/"+id+"/suspend", nil)
+
+	rec := postSigned(t, r, "/internal/organizations/"+id+"/status", []byte(`{"status":"ready"}`))
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("got %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestInternalSetStatus_StoreFailureIs500(t *testing.T) {
 	r, fake := newTestServer(t)
 	id := createOrg(t, r, "unibo")

@@ -73,11 +73,14 @@ func (f *Fake) SetStatus(_ context.Context, id, status, detail string) error {
 	if f.SetStatusErr != nil {
 		return f.SetStatusErr
 	}
-	f.StatusWrites = append(f.StatusWrites, status)
 	org, ok := f.orgs[id]
 	if !ok {
 		return store.ErrNotFound
 	}
+	if org.Status != "provisioning" {
+		return store.ErrConflict
+	}
+	f.StatusWrites = append(f.StatusWrites, status)
 	org.Status, org.StatusDetail = status, detail
 	f.orgs[id] = org
 	return nil
