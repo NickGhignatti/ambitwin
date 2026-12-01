@@ -1245,8 +1245,7 @@ The service tests use `storefake`, so the rules run with no database. The integr
 
 ## Gaps
 
-- **Deleted accounts keep their memberships.** Keycloak owns accounts and nothing tells `tenancy` when one is deleted. A comment in `0001_init.up.sql` names an `account.deleted` consumer in `internal/events`. That package does not exist.
-- **A domain from `provisioner` has no manager.** Nobody can invite or make invite codes until someone joins with `business_admin` or higher.
+- **Deleted accounts keep their memberships.** Keycloak owns accounts and nothing tells `tenancy` when one is deleted.- **A domain from `provisioner` has no manager.** Nobody can invite or make invite codes until someone joins with `business_admin` or higher.
 - **`GET /domains/{domain}/subdomains` checks no membership.** Any signed-in person can list any domain's children.
 - **The HMAC signature on `GET /internal/memberships` does not cover `accountId`.** The body is empty, so the signature is the same for every account.
 - **Removing or leaving as a non-member answers `204`.** `DeleteMembership` deletes zero rows without complaint.
