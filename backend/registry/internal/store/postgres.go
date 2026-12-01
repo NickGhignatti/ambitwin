@@ -31,14 +31,19 @@ func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, 
 	return org, err
 }
 
-func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
+const organizationColumns = `id, name, display_name, tier, identity_mode,
+	coalesce(issuer,''), license_status, status, coalesce(status_detail,'')`
+
+func scanOrganization(row pgx.Row) (Organization, error) {
 	var org Organization
-	err := p.pool.QueryRow(ctx, `
-		select id, name, display_name, tier, identity_mode,
-		       coalesce(issuer,''), license_status, status, coalesce(status_detail,'')
-		from organizations where id = $1`, id,
-	).Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.IdentityMode,
+	err := row.Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.IdentityMode,
 		&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail)
+	return org, err
+}
+
+func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
+	org, err := scanOrganization(p.pool.QueryRow(ctx,
+		"select "+organizationColumns+" from organizations where id = $1", id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Organization{}, ErrNotFound
 	}
@@ -46,10 +51,8 @@ func (p *Postgres) Get(ctx context.Context, id string) (Organization, error) {
 }
 
 func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
-	rows, err := p.pool.Query(ctx, `
-		select id, name, display_name, tier, identity_mode,
-		       coalesce(issuer,''), license_status, status, coalesce(status_detail,'')
-		from organizations where status = 'provisioning'`)
+	rows, err := p.pool.Query(ctx,
+		"select "+organizationColumns+" from organizations where status = 'provisioning'")
 	if err != nil {
 		return nil, err
 	}
@@ -57,9 +60,8 @@ func (p *Postgres) Pending(ctx context.Context) ([]Organization, error) {
 
 	var out []Organization
 	for rows.Next() {
-		var org Organization
-		if err := rows.Scan(&org.ID, &org.Name, &org.DisplayName, &org.Tier, &org.IdentityMode,
-			&org.Issuer, &org.LicenseStatus, &org.Status, &org.StatusDetail); err != nil {
+		org, err := scanOrganization(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, org)
