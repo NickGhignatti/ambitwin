@@ -17,10 +17,6 @@ func NewPostgres(pool *pgxpool.Pool) *Postgres {
 	return &Postgres{pool: pool}
 }
 
-func (p *Postgres) Pool() *pgxpool.Pool {
-	return p.pool
-}
-
 func (p *Postgres) Create(ctx context.Context, org Organization) (Organization, error) {
 	err := p.pool.QueryRow(ctx, `
 		insert into organizations (name, display_name, tier, host, identity_mode, issuer, license_status, status)
