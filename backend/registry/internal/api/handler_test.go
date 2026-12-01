@@ -133,8 +133,6 @@ func TestInternalMarkReady_TransitionsStatus(t *testing.T) {
 		t.Fatalf("got %d, want 204: %s", rec.Code, rec.Body.String())
 	}
 
-	// GET /organizations/{id} was removed (unused); verify the transition against
-	// the store directly instead of round-tripping through HTTP.
 	got, err := fake.Get(context.Background(), created["id"])
 	if err != nil {
 		t.Fatalf("fake.Get: %v", err)
@@ -168,9 +166,7 @@ func postSigned(t *testing.T, r http.Handler, path string, body []byte) *httptes
 	return rec
 }
 
-// A provisioner reporting failure must record exactly that. Writing "ready" on the
-// way to "failed" publishes a state the organization was never in — and anything
-// reading the row in between sees a tenant that is ready to serve traffic.
+// failed must be written once, never after a ready
 func TestInternalMarkFailed_WritesOnlyFailed(t *testing.T) {
 	r, fake := newTestServer(t)
 	id := createOrg(t, r, "unibo")
@@ -202,8 +198,7 @@ func TestSignup_RejectsMalformedBody(t *testing.T) {
 	}
 }
 
-// A store failure must not leak as a 400: the caller's request was fine, so
-// retrying it unchanged is the right response to a 500 and the wrong one to a 400.
+// a store failure is ours: 500, never 400
 func TestSignup_StoreFailureIs500(t *testing.T) {
 	r, fake := newTestServer(t)
 	fake.CreateErr = errors.New("connection refused")
@@ -319,10 +314,7 @@ func TestInternalSuspend_StoreFailureIs500(t *testing.T) {
 	}
 }
 
-// The route exists for the provisioner to report an outcome, and the only two
-// outcomes are ready and failed (registryclient/client.go). Anything else was a
-// caller mistake: silently treating it as "ready" would mark a tenant live off a
-// typo, so it is rejected and nothing is written.
+// only ready and failed are valid; anything else is rejected, nothing written
 func TestInternalSetStatus_RejectsUnknownStatus(t *testing.T) {
 	r, fake := newTestServer(t)
 	id := createOrg(t, r, "unibo")

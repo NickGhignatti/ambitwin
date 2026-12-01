@@ -1,7 +1,6 @@
 //go:build integration
 
-// Integration tests against a real Postgres via testcontainers-go, mirroring tenancy's
-// suite. Run with: go test -tags=integration ./internal/store/...
+// needs Docker: run with just test registry-integration
 package store_test
 
 import (

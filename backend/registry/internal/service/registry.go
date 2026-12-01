@@ -36,8 +36,7 @@ type SignupInput struct {
 	Issuer       string
 }
 
-// Signup creates an organization in "provisioning" state for the provisioner's reconcile
-// loop to pick up; registry itself only holds the system of record.
+// Signup stores the organization as "provisioning"; the provisioner picks it up.
 func (s *Service) Signup(ctx context.Context, in SignupInput) (store.Organization, error) {
 	if !validTiers[in.Tier] {
 		return store.Organization{}, ErrInvalidTier
