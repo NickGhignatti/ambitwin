@@ -100,30 +100,23 @@ func (h *handler) setStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `status must be "ready" or "failed"`, http.StatusBadRequest)
 		return
 	}
-	if errors.Is(err, service.ErrNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if errors.Is(err, service.ErrConflict) {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, err)
 }
 
 func (h *handler) suspend(w http.ResponseWriter, r *http.Request) {
-	err := h.svc.Suspend(r.Context(), chi.URLParam(r, "id"))
-	if errors.Is(err, service.ErrNotFound) {
+	writeNoContent(w, h.svc.Suspend(r.Context(), chi.URLParam(r, "id")))
+}
+
+// writeNoContent answers a write route: 204 on success, else the status that matches err.
+func writeNoContent(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, service.ErrNotFound):
 		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
+	case errors.Is(err, service.ErrConflict):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
 		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.WriteHeader(http.StatusNoContent)
 }

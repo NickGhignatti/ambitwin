@@ -556,23 +556,11 @@ Take the id from the path, then branch on the status. **Only two words are accep
 That is on purpose. `provisioner` is the only caller and it reports exactly these two outcomes. Treating "anything else" as `ready` would mark a customer live because of a typo.
 
 ```go
-	if errors.Is(err, service.ErrNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if errors.Is(err, service.ErrConflict) {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeNoContent(w, err)
 }
 ```
 
-Unknown id is `404`. An organization no longer `provisioning` is `409`. Other errors are `500`. Success is `204 No Content`: nothing to say back.
+`writeNoContent` (below) turns the result into the answer. Unknown id is `404`. An organization no longer `provisioning` is `409`. Other errors are `500`. Success is `204 No Content`: nothing to say back.
 
 .mermaid
     flowchart TD
@@ -603,20 +591,25 @@ The database row goes from `status = provisioning, status_detail = NULL` to `sta
 
 ```go
 func (h *handler) suspend(w http.ResponseWriter, r *http.Request) {
-	err := h.svc.Suspend(r.Context(), chi.URLParam(r, "id"))
-	if errors.Is(err, service.ErrNotFound) {
+	writeNoContent(w, h.svc.Suspend(r.Context(), chi.URLParam(r, "id")))
+}
+
+// writeNoContent answers a write route: 204 on success, else the status that matches err.
+func writeNoContent(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, service.ErrNotFound):
 		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
+	case errors.Is(err, service.ErrConflict):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
 		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 ```
 
-No body needed. Same answers as the status handler, without the `409`: suspend works from any status.
+No body needed. Both write routes end in `writeNoContent`, so they map errors the same way. `Suspend` never returns `ErrConflict`: it works from any status, so it never answers `409`.
 
 ---
 
