@@ -1235,7 +1235,7 @@ just test tenancy-integration   # store against a real PostgreSQL, testcontainer
 | `service/grants_test.go` | Every ceiling: `admin` refused, off-ladder `400`, empty self-join role |
 | `service/outrank_test.go` | A member above the caller cannot be changed or removed. Equal is fine |
 | `api/handler_test.go` | Every route: status codes, claims required, `CanManageDomain` gates, UUID checks |
-| `api/grants_test.go`, `api/outrank_test.go` | The same rules seen through HTTP |
+| `api/grants_test.go`, `api/outrank_test.go` | Each rule error as its HTTP status, and a manager removing someone below |
 | `api/wire_test.go`, `api/wire_routes_test.go` | Bodies match `schemas/fixtures/tenancy-domains.json` |
 | `store/postgres_test.go` | Behind `-tags=integration`. Real SQL: duplicate name, cascades on parent and domain delete, exactly one winner when two redeem at once, a failed membership leaves the code unspent, a domain and its manager written together or not at all, live member counts, idempotent upsert |
 
