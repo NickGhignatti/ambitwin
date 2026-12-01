@@ -25,7 +25,7 @@ Every deployable part ships as one image. Each service keeps its `Dockerfile` be
 | Part | Pattern | Dockerfile | Build context | Production base | Port |
 |---|---|---|---|---|---|
 | `telemetry`, `digital-twin`, `notification`, `socket`, `dashboard`, `chat` | Rust | `backend/<svc>/Dockerfile` | repo root | `gcr.io/distroless/cc-debian12:nonroot` | 3000 |
-| `claims-gateway`, `tenancy`, `registry`, `provisioner` | Go | `backend/<svc>/Dockerfile` | repo root | `gcr.io/distroless/static-debian12:nonroot` | 3000 |
+| `claims-gateway`, `tenancy`, `registry`, `provisioner` | Go | `backend/<svc>/Dockerfile` | repo root | `gcr.io/distroless/static-debian12:nonroot` | 3000 (`provisioner`: none) |
 | `agent` | Python, two stages | `backend/agent/Dockerfile` | repo root | `python:3.14.8-slim` | 3000 |
 | `aq-simulator`, `ap-simulator`, `ap-collector` | Python, one stage | `<dir>/Dockerfile` | own folder | `python:3.14.8-slim` | 3000 |
 | `frontend` | Static site | `frontend/Dockerfile` | `frontend/` | `nginx:1.31.5-alpine` | 8080 |
@@ -231,6 +231,7 @@ Distroless has no shell, so no `curl` and no `wget`. Two services check themselv
 | Go `dev` targets | `wget … http://localhost:3000/health` |
 | `agent` | A one-line Python `urllib` call |
 | Kubernetes | `httpGet /health` probes; no command inside the image |
+| `provisioner` | None: it serves nothing, so a probe could only tell that the process runs. A crash exits the container and the restart policy brings it back |
 
 `start_interval: 2s` checks every 2 s while a container starts, so the services that wait on it start as soon as it answers.
 

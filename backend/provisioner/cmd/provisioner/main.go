@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -26,13 +25,7 @@ func main() {
 
 	registry := registryclient.New(cfg.RegistryURL, cfg.InternalSecret)
 	tenancy := tenancyclient.New(cfg.TenancyURL, cfg.InternalSecret)
-	rec := reconciler.New(registry, tenancy)
-
-	go func() {
-		mux := http.NewServeMux()
-		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-		_ = http.ListenAndServe(":3000", mux)
-	}()
+	reconcilerLoop := reconciler.New(registry, tenancy)
 
 	log.Printf("provisioner reconciling every %s", cfg.ReconcileInterval)
 	ticker := time.NewTicker(cfg.ReconcileInterval)
@@ -41,7 +34,7 @@ func main() {
 	runOnce := func() {
 		reconcileCtx, cancel := context.WithTimeout(ctx, cfg.ReconcileInterval)
 		defer cancel()
-		if err := rec.ReconcileOnce(reconcileCtx); err != nil {
+		if err := reconcilerLoop.ReconcileOnce(reconcileCtx); err != nil {
 			log.Printf("reconcile: %v", err)
 		}
 	}

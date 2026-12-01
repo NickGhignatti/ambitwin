@@ -21,7 +21,7 @@
 It does that by looking at a list every 15 seconds. This page walks through the whole service, file by file, with the real code.
 
 - No database. The organization lives in `registry`, the domain lives in `tenancy`. `provisioner` only moves facts from one to the other.
-- No public route. It only calls out. The one thing it serves is `GET /health` on port 3000, so the orchestrator can tell it is alive.
+- No route and no open port. It only calls out. Docker and Kubernetes restart it when the process exits; there is no health endpoint, because one would only repeat that.
 - It builds only the `pooled` tier. Any other tier is marked `failed`.
 
 For the business side of "what is an organization and a domain", read [Identity & Tenancy](../architecture/auth-architecture.qd) first.
@@ -67,7 +67,7 @@ The signup request in `registry` could build the domain itself. It does not, on 
 
 | Path | What it does |
 |---|---|
-| `cmd/provisioner/main.go` | Starts everything: reads config, builds the two clients, serves `/health`, runs the timer |
+| `cmd/provisioner/main.go` | Starts everything: reads config, builds the two clients, runs the timer |
 | `internal/config/config.go` | Reads three environment variables |
 | `internal/reconciler/reconciler.go` | The actual logic, plus the two ports it talks through |
 | `internal/registryclient/client.go` | Signed HTTP calls to `registry`: `Pending`, `MarkReady`, `MarkFailed` |
@@ -583,20 +583,10 @@ Make a context that ends when the process gets `Ctrl+C` (`os.Interrupt`) or `SIG
 ```go
 	registry := registryclient.New(cfg.RegistryURL, cfg.InternalSecret)
 	tenancy := tenancyclient.New(cfg.TenancyURL, cfg.InternalSecret)
-	rec := reconciler.New(registry, tenancy)
+	reconcilerLoop := reconciler.New(registry, tenancy)
 ```
 
 Build the two real clients and hand them to the reconciler. This is the only place where the real HTTP clients meet the logic.
-
-```go
-	go func() {
-		mux := http.NewServeMux()
-		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-		_ = http.ListenAndServe(":3000", mux)
-	}()
-```
-
-Start a tiny web server in the background (`go func()`), with one route: `/health` answers `200` and nothing else. Docker Compose and Kubernetes poll it to see that the process is up. If the server fails to start, the error is dropped (`_ =`); the loop keeps running.
 
 ```go
 	log.Printf("provisioner reconciling every %s", cfg.ReconcileInterval)
@@ -610,7 +600,7 @@ Log one startup line (`provisioner reconciling every 15s`) and start a ticker th
 	runOnce := func() {
 		reconcileCtx, cancel := context.WithTimeout(ctx, cfg.ReconcileInterval)
 		defer cancel()
-		if err := rec.ReconcileOnce(reconcileCtx); err != nil {
+		if err := reconcilerLoop.ReconcileOnce(reconcileCtx); err != nil {
 			log.Printf("reconcile: %v", err)
 		}
 	}
@@ -738,7 +728,7 @@ The loop is built so that doing the same thing twice is harmless. Here is each f
 | `TENANCY_URL` | required | Base URL of `tenancy` |
 | `INTERNAL_SIGNING_SECRET` | required | HMAC secret used by both clients |
 
-Fixed in code: tick every 15 seconds, HTTP timeout 5 seconds per call, health port `:3000`.
+Fixed in code: tick every 15 seconds, HTTP timeout 5 seconds per call.
 
 ---
 

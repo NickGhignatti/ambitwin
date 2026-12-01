@@ -1,6 +1,7 @@
 services:
   provisioner:
     cpus: "3"
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: backend/provisioner/Dockerfile
