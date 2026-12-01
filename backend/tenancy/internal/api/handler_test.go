@@ -128,14 +128,6 @@ func TestCreateOwnDomain_RejectsExistingName(t *testing.T) {
 	}
 }
 
-func TestCreateOwnDomain_RequiresAuthentication(t *testing.T) {
-	r, _ := newTestServer(t)
-	rec := do(r, httptest.NewRequest(http.MethodPost, "/domains", bytes.NewReader([]byte(`{"name":"acme","displayName":"Acme"}`))))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got %d, want 401", rec.Code)
-	}
-}
-
 func TestCreateSubdomain_RequiresBusinessAdminOfParent(t *testing.T) {
 	r, _ := newTestServer(t)
 	seedDomain(t, r, "acme", "")
@@ -254,14 +246,6 @@ func TestJoinDomain_EndUserSelfService(t *testing.T) {
 	}
 }
 
-func TestJoinDomain_RequiresAuthentication(t *testing.T) {
-	r, _ := newTestServer(t)
-	rec := do(r, httptest.NewRequest(http.MethodPost, "/domains/unibo/join", bytes.NewReader([]byte(`{"role":"standard_customer"}`))))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got %d, want 401", rec.Code)
-	}
-}
-
 func TestInviteMember_RequiresBusinessAdminInThatDomain(t *testing.T) {
 	r, _ := newTestServer(t)
 	seedDomain(t, r, "acme", "invite-only")
@@ -317,13 +301,6 @@ func TestListPublicDomains_OnlyListsPublicOnesWithMemberCounts(t *testing.T) {
 	}
 }
 
-func TestListPublicDomains_RequiresAuthentication(t *testing.T) {
-	r, _ := newTestServer(t)
-	if rec := do(r, httptest.NewRequest(http.MethodGet, "/domains", nil)); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got %d, want 401", rec.Code)
-	}
-}
-
 func TestMyMemberships_ReturnsFreshMembershipsForTheCaller(t *testing.T) {
 	r, _ := newTestServer(t)
 	seedDomain(t, r, "unibo", "open-via-idp")
@@ -340,13 +317,6 @@ func TestMyMemberships_ReturnsFreshMembershipsForTheCaller(t *testing.T) {
 	}
 }
 
-func TestMyMemberships_RequiresAuthentication(t *testing.T) {
-	r, _ := newTestServer(t)
-	if rec := do(r, httptest.NewRequest(http.MethodGet, "/me/memberships", nil)); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got %d, want 401", rec.Code)
-	}
-}
-
 func TestLeaveDomain_CannotRemoveSomeoneElseWithoutBusinessAdmin(t *testing.T) {
 	r, _ := newTestServer(t)
 	seedDomain(t, r, "unibo", "open-via-idp")
@@ -356,52 +326,56 @@ func TestLeaveDomain_CannotRemoveSomeoneElseWithoutBusinessAdmin(t *testing.T) {
 	}
 }
 
+func TestUserRoutes_RequireAuthentication(t *testing.T) {
+	r, _ := newTestServer(t)
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/domains"},
+		{http.MethodPost, "/domains/unibo/join"},
+		{http.MethodGet, "/domains"},
+		{http.MethodGet, "/me/memberships"},
+	} {
+		if rec := do(r, httptest.NewRequest(route.method, route.path, nil)); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s: got %d, want 401", route.method, route.path, rec.Code)
+		}
+	}
+}
+
 // --- bad input is 400, an outage 500: the caller retries one and not the other ---
 
-func TestInternalCreateDomain_RejectsMalformedBody(t *testing.T) {
+func TestRoutes_RejectMalformedBody(t *testing.T) {
 	r, _ := newTestServer(t)
-	rec := do(r, signedInternalRequest(t, http.MethodPost, "/internal/domains", []byte("{not json")))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("got %d, want 400", rec.Code)
+	malformed := []byte("{not json")
+	for _, req := range []*http.Request{
+		signedInternalRequest(t, http.MethodPost, "/internal/domains", malformed),
+		signedInternalRequest(t, http.MethodPost, "/internal/provision", malformed),
+		userRequest(t, http.MethodPost, "/domains", admin, nil, malformed),
+		// the body is read only after the admin check, so these need an admin caller
+		userRequest(t, http.MethodPost, "/domains/acme/invite", admin, adminOf("acme"), malformed),
+		userRequest(t, http.MethodPost, "/domains/acme/subdomains", admin, adminOf("acme"), malformed),
+		userRequest(t, http.MethodPost, "/domains/acme/invite-codes", admin, adminOf("acme"), malformed),
+	} {
+		if rec := do(r, req); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s %s: got %d, want 400: %s", req.Method, req.URL.Path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
-func TestInternalCreateDomain_StoreFailureIs500(t *testing.T) {
-	r, fake := newTestServer(t)
-	fake.FailOn = map[string]error{"CreateDomain": errors.New("connection refused")}
-	body, _ := json.Marshal(map[string]string{"name": "unibo", "displayName": "UniBO", "joinPolicy": "open-via-idp"})
-
-	rec := do(r, signedInternalRequest(t, http.MethodPost, "/internal/domains", body))
-
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("got %d, want 500: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestInternalProvision_RejectsMalformedBody(t *testing.T) {
-	r, _ := newTestServer(t)
-	rec := do(r, signedInternalRequest(t, http.MethodPost, "/internal/provision", []byte("{not json")))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("got %d, want 400", rec.Code)
-	}
-}
-
-func TestInternalMemberships_StoreFailureIs500(t *testing.T) {
-	r, fake := newTestServer(t)
-	fake.FailOn = map[string]error{"MembershipsFor": errors.New("connection refused")}
-
-	rec := do(r, signedInternalRequest(t, http.MethodGet, "/internal/memberships?accountId="+admin, nil))
-
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("got %d, want 500: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestCreateOwnDomain_RejectsMalformedBody(t *testing.T) {
-	r, _ := newTestServer(t)
-	rec := do(r, userRequest(t, http.MethodPost, "/domains", admin, nil, []byte("{not json")))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("got %d, want 400", rec.Code)
+func TestRoutes_StoreFailureIs500(t *testing.T) {
+	for _, outage := range []struct {
+		failingMethod string
+		req           *http.Request
+	}{
+		{"CreateDomain", signedInternalRequest(t, http.MethodPost, "/internal/domains", []byte(`{"name":"unibo","displayName":"UniBO","joinPolicy":"open-via-idp"}`))},
+		{"MembershipsFor", signedInternalRequest(t, http.MethodGet, "/internal/memberships?accountId="+admin, nil)},
+		{"CreateDomain", userRequest(t, http.MethodPost, "/domains", admin, nil, []byte(`{"name":"unibo","displayName":"UniBO"}`))},
+		{"PublicDomains", userRequest(t, http.MethodGet, "/domains", admin, nil, nil)},
+		{"MembershipsFor", userRequest(t, http.MethodGet, "/me/memberships", admin, nil, nil)},
+	} {
+		r, fake := newTestServer(t)
+		fake.FailOn = map[string]error{outage.failingMethod: errors.New("connection refused")}
+		if rec := do(r, outage.req); rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s %s: got %d, want 500: %s", outage.req.Method, outage.req.URL.Path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -412,29 +386,6 @@ func TestCreateOwnDomain_RequiresNameAndDisplayName(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("body %s: got %d, want 400", body, rec.Code)
 		}
-	}
-}
-
-func TestCreateOwnDomain_StoreFailureIs500(t *testing.T) {
-	r, fake := newTestServer(t)
-	fake.FailOn = map[string]error{"CreateDomain": errors.New("connection refused")}
-	body := []byte(`{"name":"unibo","displayName":"UniBO"}`)
-
-	rec := do(r, userRequest(t, http.MethodPost, "/domains", admin, nil, body))
-
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("got %d, want 500: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestListPublicDomains_StoreFailureIs500(t *testing.T) {
-	r, fake := newTestServer(t)
-	fake.FailOn = map[string]error{"PublicDomains": errors.New("connection refused")}
-
-	rec := do(r, userRequest(t, http.MethodGet, "/domains", admin, nil, nil))
-
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("got %d, want 500: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -452,26 +403,6 @@ func TestStoreFailureIsLogged(t *testing.T) {
 	}
 }
 
-func TestMyMemberships_StoreFailureIs500(t *testing.T) {
-	r, fake := newTestServer(t)
-	fake.FailOn = map[string]error{"MembershipsFor": errors.New("connection refused")}
-
-	rec := do(r, userRequest(t, http.MethodGet, "/me/memberships", admin, nil, nil))
-
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("got %d, want 500: %s", rec.Code, rec.Body.String())
-	}
-}
-
-// the body is read only after the admin check, so this needs an admin caller
-func TestInviteMember_RejectsMalformedBodyOnceAuthorised(t *testing.T) {
-	r, _ := newTestServer(t)
-	rec := do(r, userRequest(t, http.MethodPost, "/domains/acme/invite", admin, adminOf("acme"), []byte("{not json")))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("got %d, want 400: %s", rec.Code, rec.Body.String())
-	}
-}
-
 func TestInviteMember_RejectsMalformedAccountID(t *testing.T) {
 	r, _ := newTestServer(t)
 	body := []byte(`{"accountId":"not-a-uuid","role":"standard_customer"}`)
@@ -481,25 +412,9 @@ func TestInviteMember_RejectsMalformedAccountID(t *testing.T) {
 	}
 }
 
-func TestCreateSubdomain_RejectsMalformedBody(t *testing.T) {
-	r, _ := newTestServer(t)
-	rec := do(r, userRequest(t, http.MethodPost, "/domains/acme/subdomains", admin, adminOf("acme"), []byte("{not json")))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("got %d, want 400: %s", rec.Code, rec.Body.String())
-	}
-}
-
 func TestCreateSubdomain_RequiresNameAndDisplayName(t *testing.T) {
 	r, _ := newTestServer(t)
 	rec := do(r, userRequest(t, http.MethodPost, "/domains/acme/subdomains", admin, adminOf("acme"), []byte(`{"name":"eng"}`)))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("got %d, want 400: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestCreateInviteCode_RejectsMalformedBody(t *testing.T) {
-	r, _ := newTestServer(t)
-	rec := do(r, userRequest(t, http.MethodPost, "/domains/acme/invite-codes", admin, adminOf("acme"), []byte("{not json")))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("got %d, want 400: %s", rec.Code, rec.Body.String())
 	}
