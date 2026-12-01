@@ -67,14 +67,6 @@ func TestSignup_RejectsUnknownIdentityMode(t *testing.T) {
 	}
 }
 
-func TestGet_ReturnsNotFoundForUnknownOrg(t *testing.T) {
-	svc, _ := newSvc()
-	_, err := svc.Get(context.Background(), "ghost")
-	if !errors.Is(err, service.ErrNotFound) {
-		t.Fatalf("got %v, want ErrNotFound", err)
-	}
-}
-
 func TestPending_ListsOnlyProvisioningOrgs(t *testing.T) {
 	svc, fake := newSvc()
 	ctx := context.Background()
@@ -92,28 +84,28 @@ func TestPending_ListsOnlyProvisioningOrgs(t *testing.T) {
 }
 
 func TestMarkReady_TransitionsStatus(t *testing.T) {
-	svc, _ := newSvc()
+	svc, fake := newSvc()
 	ctx := context.Background()
 	org, _ := svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled"})
 
 	if err := svc.MarkReady(ctx, org.ID); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	got, _ := svc.Get(ctx, org.ID)
+	got, _ := fake.Get(ctx, org.ID)
 	if got.Status != "ready" {
 		t.Fatalf("got status %q, want ready", got.Status)
 	}
 }
 
 func TestMarkFailed_RecordsTheDetail(t *testing.T) {
-	svc, _ := newSvc()
+	svc, fake := newSvc()
 	ctx := context.Background()
 	org, _ := svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled"})
 
 	if err := svc.MarkFailed(ctx, org.ID, "helm install timed out"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	got, _ := svc.Get(ctx, org.ID)
+	got, _ := fake.Get(ctx, org.ID)
 	if got.Status != "failed" || got.StatusDetail != "helm install timed out" {
 		t.Fatalf("got %+v", got)
 	}
@@ -131,7 +123,7 @@ func TestMarkReady_RefusesASuspendedOrg(t *testing.T) {
 }
 
 func TestSuspend_SetsBothLicenseAndOrgStatus(t *testing.T) {
-	svc, _ := newSvc()
+	svc, fake := newSvc()
 	ctx := context.Background()
 	org, _ := svc.Signup(ctx, service.SignupInput{Name: "acme", DisplayName: "Acme", Tier: "pooled"})
 	_ = svc.MarkReady(ctx, org.ID)
@@ -139,7 +131,7 @@ func TestSuspend_SetsBothLicenseAndOrgStatus(t *testing.T) {
 	if err := svc.Suspend(ctx, org.ID); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	got, _ := svc.Get(ctx, org.ID)
+	got, _ := fake.Get(ctx, org.ID)
 	if got.Status != "suspended" || got.LicenseStatus != "suspended" {
 		t.Fatalf("got %+v, want both status fields suspended", got)
 	}

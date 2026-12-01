@@ -56,10 +56,6 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (store.Organizatio
 	})
 }
 
-func (s *Service) Get(ctx context.Context, id string) (store.Organization, error) {
-	return s.store.Get(ctx, id)
-}
-
 func (s *Service) Pending(ctx context.Context) ([]store.Organization, error) {
 	return s.store.Pending(ctx)
 }
