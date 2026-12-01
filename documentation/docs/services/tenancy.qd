@@ -600,18 +600,19 @@ func (s *Service) CreateDomain(ctx context.Context, in CreateDomainInput) (store
 If the name exists, return the **existing** domain as success. This is the opposite of `CreateOwnDomain`, and it is on purpose: [Provisioner](provisioner.qd) runs on a timer and may ask twice for the same domain. A repeat must not be an error.
 
 ```go
-	d, err := s.store.CreateDomain(ctx, store.Domain{
+	domain, err := s.store.CreateDomain(ctx, store.Domain{
 		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: joinPolicyOrDefault(in.JoinPolicy, false),
 	})
+	// a concurrent create won the race: answer 409, which provisioner counts as done
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
 	}
-	return d, err
+	return domain, err
 }
 ```
 
 - An empty policy becomes `invite-only`: these domains are never public.
-- A race on the unique name becomes `409`. The comment in the source explains why that matters: a raw store error would be a `500`, and `provisioner` treats anything but `201` or `409` as a failure. So a race would mark an organization `failed` over a domain that exists.
+- A race on the unique name becomes `409`. Two creates can both pass the lookup above; the second insert then hits the unique rule. A raw store error would be a `500`, and `provisioner` treats anything but `201` or `409` as a failure. So a race would mark an organization `failed` over a domain that exists.
 - **No membership is created.** An organization built this way has no first manager. See *Gaps*.
 
 **3. As a child: `CreateSubdomain`.**
@@ -757,8 +758,7 @@ func (s *Service) Leave(ctx context.Context, accountID, domainName string) error
 	return s.removeMember(ctx, domain.ID, members, accountID)
 }
 
-// Remove takes someone else out of a domain. It is not Leave with a flag: the
-// actor's role is a required argument, so an empty one cannot skip the rank check.
+// Remove takes another member out; nobody may remove a member who outranks them.
 func (s *Service) Remove(ctx context.Context, actorRole, accountID, domainName string) error {
 	domain, members, err := s.domainMembers(ctx, domainName)
 	if err != nil {

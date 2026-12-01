@@ -24,8 +24,7 @@ var (
 
 const inviteCodeLifetime = 7 * 24 * time.Hour
 
-// Managers hold at least business_admin, so no grant exceeds the granter's role.
-// admin only arrives through the identity provider (Join).
+// grants stop at business_admin, the lowest manager role; admin comes only from the identity provider
 const (
 	inviteCeiling   = "business_admin"
 	selfJoinCeiling = "standard_customer"
@@ -52,20 +51,14 @@ func (s *Service) CreateDomain(ctx context.Context, in CreateDomainInput) (store
 		return store.Domain{}, err
 	}
 
-	d, err := s.store.CreateDomain(ctx, store.Domain{
+	domain, err := s.store.CreateDomain(ctx, store.Domain{
 		Name: in.Name, DisplayName: in.DisplayName, JoinPolicy: joinPolicyOrDefault(in.JoinPolicy, false),
 	})
-	// The existence check above and this insert are separate statements, so a
-	// concurrent creator can win in between and the unique constraint fires here
-	// instead. Same outcome, later: report it as the name being taken, like
-	// CreateOwnDomain and CreateSubdomain do. Leaving it as the raw store error
-	// makes writeErr answer 500, and provisioner treats anything but 201/409 as a
-	// failed reconcile (tenancyclient/client.go) — so a race would mark an
-	// organization failed over a domain that exists.
+	// a concurrent create won the race: answer 409, which provisioner counts as done
 	if errors.Is(err, store.ErrAlreadyExists) {
 		return store.Domain{}, ErrDomainNameTaken
 	}
-	return d, err
+	return domain, err
 }
 
 type CreateOwnDomainInput struct {
@@ -291,8 +284,7 @@ func (s *Service) Leave(ctx context.Context, accountID, domainName string) error
 	return s.removeMember(ctx, domain.ID, members, accountID)
 }
 
-// Remove takes someone else out of a domain. It is not Leave with a flag: the
-// actor's role is a required argument, so an empty one cannot skip the rank check.
+// Remove takes another member out; nobody may remove a member who outranks them.
 func (s *Service) Remove(ctx context.Context, actorRole, accountID, domainName string) error {
 	domain, members, err := s.domainMembers(ctx, domainName)
 	if err != nil {
