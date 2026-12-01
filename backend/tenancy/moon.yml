@@ -1,18 +1,9 @@
 language: 'go'
 
-# build / test / lint are inherited from .moon/tasks/go.yml.
-
 tasks:
-  # Opt-in: internal/store is behind
-  # `//go:build integration` and starts real containers via testcontainers-go.
-  # Not cached at either level: moon's `cache: false` still lets Go serve a
-  # previous PASS from its own test cache, which for a suite whose real
-  # dependency is a running Docker daemon would be a green run that proved
-  # nothing. -count=1 disables that.
+  # needs docker; -count=1 stops go reusing a cached pass from a run without it
   test-integration:
-    # command + args, not one packed string: moon's own parsing of a packed
-    # `go test -tags=integration ...` silently drops the tag, and the store suite
-    # then reports "[no test files]" while the task still exits 0.
+    # args as a list: moon drops -tags from a packed string and the suite runs zero tests
     command: 'go'
     args:
       - 'test'
