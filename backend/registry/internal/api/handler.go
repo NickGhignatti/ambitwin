@@ -84,11 +84,7 @@ func (h *handler) setStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad body", http.StatusBadRequest)
 		return
 	}
-	// An allowlist, and a branch rather than an overwrite. The provisioner is the
-	// only caller and reports exactly these two outcomes; treating anything else
-	// as "ready" would mark a tenant live off a typo, and marking ready on the way
-	// to failed would publish a state the organization was never in (and discard
-	// MarkReady's error whenever the second call succeeded).
+	// unknown status must not default to ready: a typo would mark a tenant live
 	id := chi.URLParam(r, "id")
 	var err error
 	switch body.Status {
