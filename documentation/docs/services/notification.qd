@@ -966,8 +966,7 @@ async fn accounts_subscribed_to(&self, domain_name: &str, notification_type: Opt
     if let Some(notification_type) = notification_type {
         elem_match.insert("notificationType", notification_type);
     }
-    // find { domainName: {$eq: domain}, preferences: {$elemMatch: elem_match} }
-    // then make the account names unique
+    // distinct accountName where { domainName: {$eq: domain}, preferences: {$elemMatch: elem_match} }
 }
 ```
 

@@ -154,21 +154,19 @@ impl PreferenceStore for MongoPreferences {
             elem_match.insert("notificationType", notification_type);
         }
 
-        let cursor = self
+        let accounts = self
             .collection
-            .find(doc! {
-                "domainName": { "$eq": domain_name },
-                "preferences": { "$elemMatch": elem_match },
-            })
+            .distinct(
+                "accountName",
+                doc! {
+                    "domainName": { "$eq": domain_name },
+                    "preferences": { "$elemMatch": elem_match },
+                },
+            )
             .await?;
-        let documents: Vec<PreferenceDocument> = cursor.try_collect().await?;
-
-        let mut accounts: Vec<String> = Vec::new();
-        for document in documents {
-            if !accounts.contains(&document.account_name) {
-                accounts.push(document.account_name);
-            }
-        }
-        Ok(accounts)
+        Ok(accounts
+            .into_iter()
+            .filter_map(|account| account.as_str().map(str::to_owned))
+            .collect())
     }
 }
