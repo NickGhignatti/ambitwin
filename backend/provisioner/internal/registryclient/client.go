@@ -1,35 +1,25 @@
 package registryclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
 
-	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
 	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/reconciler"
+	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/signedhttp"
 )
 
 type Client struct {
-	baseURL string
-	secret  []byte
-	http    *http.Client
+	signed *signedhttp.Client
 }
 
 func New(baseURL string, secret []byte) *Client {
-	return &Client{baseURL: baseURL, secret: secret, http: &http.Client{Timeout: 5 * time.Second}}
+	return &Client{signed: signedhttp.New(baseURL, secret)}
 }
 
 func (c *Client) Pending(ctx context.Context) ([]reconciler.Organization, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/internal/organizations/pending", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, nil))
-
-	resp, err := c.http.Do(req)
+	resp, err := c.signed.Send(ctx, http.MethodGet, "/internal/organizations/pending", nil)
 	if err != nil {
 		return nil, fmt.Errorf("registry unreachable: %w", err)
 	}
@@ -38,34 +28,19 @@ func (c *Client) Pending(ctx context.Context) ([]reconciler.Organization, error)
 		return nil, fmt.Errorf("registry returned %d", resp.StatusCode)
 	}
 
-	var raw []map[string]string
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	var organizations []reconciler.Organization
+	if err := json.NewDecoder(resp.Body).Decode(&organizations); err != nil {
 		return nil, fmt.Errorf("decoding pending organizations: %w", err)
 	}
-	out := make([]reconciler.Organization, len(raw))
-	for i, r := range raw {
-		out[i] = reconciler.Organization{
-			ID: r["id"], Name: r["name"], DisplayName: r["displayName"],
-			Tier: r["tier"], IdentityMode: r["identityMode"],
-		}
-	}
-	return out, nil
+	return organizations, nil
 }
 
-func (c *Client) setStatus(ctx context.Context, id string, body map[string]string) error {
-	raw, err := json.Marshal(body)
+func (c *Client) setStatus(ctx context.Context, id string, status map[string]string) error {
+	body, err := json.Marshal(status)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.baseURL+"/internal/organizations/"+id+"/status", bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, raw))
-
-	resp, err := c.http.Do(req)
+	resp, err := c.signed.Send(ctx, http.MethodPost, "/internal/organizations/"+id+"/status", body)
 	if err != nil {
 		return fmt.Errorf("registry unreachable: %w", err)
 	}
@@ -83,5 +58,3 @@ func (c *Client) MarkReady(ctx context.Context, id string) error {
 func (c *Client) MarkFailed(ctx context.Context, id, detail string) error {
 	return c.setStatus(ctx, id, map[string]string{"status": "failed", "detail": detail})
 }
-
-var _ reconciler.RegistryClient = (*Client)(nil)

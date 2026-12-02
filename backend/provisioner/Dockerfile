@@ -1,4 +1,3 @@
-# Build context is the repo root — see backend/tenancy/Dockerfile.
 FROM golang:1.27.4-bookworm AS tools
 ARG TARGETARCH
 ARG AIR_VERSION=1.67.1
@@ -31,5 +30,4 @@ RUN CGO_ENABLED=0 go build -o /out/provisioner ./cmd/provisioner
 FROM gcr.io/distroless/static-debian12:nonroot AS production
 COPY --from=builder /out/provisioner /usr/local/bin/provisioner
 
-EXPOSE 3000
 CMD ["provisioner"]

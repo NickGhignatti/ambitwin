@@ -69,8 +69,6 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
-          ports:
-            - containerPort: 3000
           env:
             - name: REGISTRY_URL
               value: "http://registry:3000"
@@ -82,20 +80,6 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-          readinessProbe:
-            httpGet:
-              path: /health
-              port: 3000
-            initialDelaySeconds: 10
-            periodSeconds: 10
-            failureThreshold: 3
-          livenessProbe:
-            httpGet:
-              path: /health
-              port: 3000
-            initialDelaySeconds: 20
-            periodSeconds: 20
-            failureThreshold: 3
           resources:
             requests:
               cpu: "50m"
@@ -109,16 +93,3 @@ spec:
         - name: tmp
           emptyDir: {}
 
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: provisioner
-  namespace: ambitwin
-spec:
-  selector:
-    app: provisioner
-  ports:
-    - port: 3000
-      targetPort: 3000
-      appProtocol: http

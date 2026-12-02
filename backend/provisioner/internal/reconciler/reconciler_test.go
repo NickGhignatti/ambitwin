@@ -3,6 +3,7 @@ package reconciler_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/reconciler"
@@ -56,14 +57,18 @@ func (f *fakeTenancy) CreateDomain(_ context.Context, name, _, joinPolicy string
 	return nil
 }
 
+func reconcile(t *testing.T, registry *fakeRegistry, tenancy *fakeTenancy) {
+	t.Helper()
+	if err := reconciler.New(registry, tenancy).ReconcileOnce(context.Background()); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestReconcileOnce_ProvisionsPooledOrgAndMarksReady(t *testing.T) {
 	registry := &fakeRegistry{pending: []org{{ID: "org-1", Name: "unibo", DisplayName: "UniBO", Tier: "pooled"}}}
 	tenancy := &fakeTenancy{}
-	rec := reconciler.New(registry, tenancy)
+	reconcile(t, registry, tenancy)
 
-	if err := rec.ReconcileOnce(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
 	if len(tenancy.created) != 1 || tenancy.created[0] != "unibo" {
 		t.Fatalf("got %v, want tenancy domain created for unibo", tenancy.created)
 	}
@@ -72,58 +77,39 @@ func TestReconcileOnce_ProvisionsPooledOrgAndMarksReady(t *testing.T) {
 	}
 }
 
-func TestReconcileOnce_ByoIdpOrgGetsOpenViaIdPJoinPolicy(t *testing.T) {
-	registry := &fakeRegistry{pending: []org{{ID: "org-1", Name: "unibo", DisplayName: "UniBO", Tier: "pooled", IdentityMode: "byo-idp"}}}
-	tenancy := &fakeTenancy{}
-	rec := reconciler.New(registry, tenancy)
+func TestReconcileOnce_JoinPolicyFollowsIdentityMode(t *testing.T) {
+	for identityMode, wantJoinPolicy := range map[string]string{
+		"byo-idp":  "open-via-idp",
+		"platform": "invite-only",
+	} {
+		tenancy := &fakeTenancy{}
+		reconcile(t, &fakeRegistry{pending: []org{{ID: "org-1", Name: "unibo", Tier: "pooled", IdentityMode: identityMode}}}, tenancy)
 
-	if err := rec.ReconcileOnce(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if tenancy.joinPolicies["unibo"] != "open-via-idp" {
-		t.Fatalf("got join policy %q, want open-via-idp for a byo-idp org", tenancy.joinPolicies["unibo"])
-	}
-}
-
-func TestReconcileOnce_PlatformOrgGetsInviteOnlyJoinPolicy(t *testing.T) {
-	registry := &fakeRegistry{pending: []org{{ID: "org-1", Name: "acme", DisplayName: "Acme", Tier: "pooled", IdentityMode: "platform"}}}
-	tenancy := &fakeTenancy{}
-	rec := reconciler.New(registry, tenancy)
-
-	if err := rec.ReconcileOnce(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if tenancy.joinPolicies["acme"] != "invite-only" {
-		t.Fatalf("got join policy %q, want invite-only for a platform-idp org", tenancy.joinPolicies["acme"])
+		if got := tenancy.joinPolicies["unibo"]; got != wantJoinPolicy {
+			t.Errorf("%s: got join policy %q, want %q", identityMode, got, wantJoinPolicy)
+		}
 	}
 }
 
-func TestReconcileOnce_MarksFailedWhenTenancyCreateErrors(t *testing.T) {
+func TestReconcileOnce_LeavesOrgPendingWhenTenancyErrors(t *testing.T) {
 	registry := &fakeRegistry{pending: []org{{ID: "org-1", Name: "unibo", DisplayName: "UniBO", Tier: "pooled"}}}
 	tenancy := &fakeTenancy{failFor: map[string]error{"unibo": errors.New("connection refused")}}
-	rec := reconciler.New(registry, tenancy)
+	err := reconciler.New(registry, tenancy).ReconcileOnce(context.Background())
 
-	if err := rec.ReconcileOnce(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "org-1") {
+		t.Fatalf("got %v, want an error naming org-1", err)
 	}
-	if len(registry.ready) != 0 {
-		t.Fatalf("got %v ready, want none", registry.ready)
-	}
-	if registry.failed["org-1"] == "" {
-		t.Fatal("expected org-1 to be marked failed with a detail")
+	if len(registry.ready) != 0 || len(registry.failed) != 0 {
+		t.Fatalf("got ready %v, failed %v; want org-1 left pending for the next tick", registry.ready, registry.failed)
 	}
 }
 
-// Dedicated/on-prem provisioning is explicitly out of scope for this reconciler; such an org
-// must not be silently dropped or marked ready — it's marked failed so it's visible, not lost.
+// unsupported tiers are marked failed so the owner sees them, not dropped
 func TestReconcileOnce_MarksUnsupportedTierAsFailed(t *testing.T) {
 	registry := &fakeRegistry{pending: []org{{ID: "org-1", Name: "acme", DisplayName: "Acme", Tier: "dedicated"}}}
 	tenancy := &fakeTenancy{}
-	rec := reconciler.New(registry, tenancy)
+	reconcile(t, registry, tenancy)
 
-	if err := rec.ReconcileOnce(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
 	if len(tenancy.created) != 0 {
 		t.Fatal("must not attempt tenancy provisioning for an unsupported tier")
 	}
@@ -138,27 +124,36 @@ func TestReconcileOnce_ContinuesAfterOneOrgFails(t *testing.T) {
 		{ID: "org-2", Name: "fine", DisplayName: "Fine", Tier: "pooled"},
 	}}
 	tenancy := &fakeTenancy{failFor: map[string]error{"broken": errors.New("boom")}}
-	rec := reconciler.New(registry, tenancy)
+	_ = reconciler.New(registry, tenancy).ReconcileOnce(context.Background())
 
-	if err := rec.ReconcileOnce(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
 	if len(registry.ready) != 1 || registry.ready[0] != "org-2" {
 		t.Fatalf("got %v, want only org-2 ready", registry.ready)
 	}
-	if registry.failed["org-1"] == "" {
-		t.Fatal("expected org-1 to be marked failed")
+}
+
+func TestReconcileOnce_ReportsAFailedStatusCallAndCarriesOn(t *testing.T) {
+	registry := &fakeRegistry{
+		pending: []org{
+			{ID: "org-1", Name: "dedicated", DisplayName: "Dedicated", Tier: "dedicated"},
+			{ID: "org-2", Name: "fine", DisplayName: "Fine", Tier: "pooled"},
+		},
+		markFailedErr: errors.New("registry unreachable"),
+	}
+	err := reconciler.New(registry, &fakeTenancy{}).ReconcileOnce(context.Background())
+
+	if err == nil || !strings.Contains(err.Error(), "org-1") {
+		t.Fatalf("got %v, want an error naming org-1", err)
+	}
+	if len(registry.ready) != 1 || registry.ready[0] != "org-2" {
+		t.Fatalf("got %v, want org-2 still marked ready", registry.ready)
 	}
 }
 
 func TestReconcileOnce_NoPendingOrgsIsANoOp(t *testing.T) {
-	registry := &fakeRegistry{pending: nil}
+	registry := &fakeRegistry{}
 	tenancy := &fakeTenancy{}
-	rec := reconciler.New(registry, tenancy)
+	reconcile(t, registry, tenancy)
 
-	if err := rec.ReconcileOnce(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
 	if len(tenancy.created) != 0 || len(registry.ready) != 0 {
 		t.Fatal("expected no side effects when there is nothing pending")
 	}
@@ -166,9 +161,8 @@ func TestReconcileOnce_NoPendingOrgsIsANoOp(t *testing.T) {
 
 func TestReconcileOnce_PropagatesRegistryUnavailable(t *testing.T) {
 	registry := &fakeRegistry{pendingErr: errors.New("connection refused")}
-	rec := reconciler.New(registry, &fakeTenancy{})
 
-	if err := rec.ReconcileOnce(context.Background()); err == nil {
+	if err := reconciler.New(registry, &fakeTenancy{}).ReconcileOnce(context.Background()); err == nil {
 		t.Fatal("expected an error when registry is unreachable")
 	}
 }

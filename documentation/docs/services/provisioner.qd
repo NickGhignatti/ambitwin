@@ -21,7 +21,7 @@
 It does that by looking at a list every 15 seconds. This page walks through the whole service, file by file, with the real code.
 
 - No database. The organization lives in `registry`, the domain lives in `tenancy`. `provisioner` only moves facts from one to the other.
-- No public route. It only calls out. The one thing it serves is `GET /health` on port 3000, so the orchestrator can tell it is alive.
+- No route and no open port. It only calls out. Docker and Kubernetes restart it when the process exits; there is no health endpoint, because one would only repeat that.
 - It builds only the `pooled` tier. Any other tier is marked `failed`.
 
 For the business side of "what is an organization and a domain", read [Identity & Tenancy](../architecture/auth-architecture.qd) first.
@@ -67,12 +67,13 @@ The signup request in `registry` could build the domain itself. It does not, on 
 
 | Path | What it does |
 |---|---|
-| `cmd/provisioner/main.go` | Starts everything: reads config, builds the two clients, serves `/health`, runs the timer |
+| `cmd/provisioner/main.go` | Starts everything: reads config, builds the two clients, runs the timer |
 | `internal/config/config.go` | Reads three environment variables |
 | `internal/reconciler/reconciler.go` | The actual logic, plus the two ports it talks through |
+| `internal/signedhttp/client.go` | Sends one signed request with a 5 second timeout. Both clients use it |
 | `internal/registryclient/client.go` | Signed HTTP calls to `registry`: `Pending`, `MarkReady`, `MarkFailed` |
 | `internal/tenancyclient/client.go` | Signed HTTP call to `tenancy`: `CreateDomain` |
-| `*_test.go` | Tests for the reconciler and for both clients |
+| `*_test.go` | Tests for the reconciler, `signedhttp` and both clients |
 
 The rule of the house: the reconciler knows **only** the two ports (`RegistryClient`, `TenancyClient`). It never imports an HTTP package. In production `main.go` hands it the real HTTP clients. In tests, a fake that just records calls takes their place.
 
@@ -84,8 +85,10 @@ The rule of the house: the reconciler knows **only** the two ports (`RegistryCli
         M --> RE["reconciler"]
         RC -. "implements RegistryClient" .-> RE
         TC -. "implements TenancyClient" .-> RE
+        RC --> SH["signedhttp"]
+        TC --> SH
 
-The dotted lines point at the ports. The clients import the reconciler (for its `Organization` type), never the other way round.
+The dotted lines point at the ports. Only `registryclient` imports the reconciler, for its `Organization` type. The reconciler imports neither client.
 
 ---
 
@@ -144,15 +147,15 @@ This is the file that matters. Everything else is plumbing around it.
 
 ```go
 type Organization struct {
-	ID           string
-	Name         string
-	DisplayName  string
-	Tier         string
-	IdentityMode string // "platform" | "byo-idp"
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	DisplayName  string `json:"displayName"`
+	Tier         string `json:"tier"`
+	IdentityMode string `json:"identityMode"` // "platform" | "byo-idp"
 }
 ```
 
-What the clerk needs to know about one pending customer. Five fields, all plain text.
+What the clerk needs to know about one pending customer. Five fields, all plain text. The `json:"…"` tags name the keys `registry` sends, so the registry client can read its answer straight into this type.
 
 - `ID`: the key `registry` uses. Needed to mark the organization at the end.
 - `Name`: the short, URL-friendly name (`northfield`). It becomes the domain name.
@@ -198,10 +201,13 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		return fmt.Errorf("listing pending organizations: %w", err)
 	}
 
+	var failures []error
 	for _, org := range orgs {
-		r.reconcileOne(ctx, org)
+		if err := r.reconcileOne(ctx, org); err != nil {
+			failures = append(failures, fmt.Errorf("organization %s: %w", org.ID, err))
+		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 ```
 
@@ -210,28 +216,27 @@ Step by step:
 1. Ask `registry` for the pending list.
 2. If that call fails, give up on this tick and return the error. `%w` wraps the original error, so the log shows the full chain.
 3. Otherwise, go through the list in order and handle each organization on its own.
-4. `reconcileOne` returns nothing. A problem with one organization never stops the others, and never fails the tick.
+4. If `reconcileOne` fails (a `MarkReady` or `MarkFailed` call did not reach `registry`), keep the error, tagged with the organization's id, and go on to the next one.
+5. At the end, `errors.Join` folds every kept error into one. With no failures it returns `nil`. `main.go` logs whatever comes back.
 
-**Example.** `registry` returns three pending organizations: `northfield`, `unibo`, `acme`. The loop handles them one after another. If `unibo` fails, `acme` is still tried.
+**Example.** `registry` returns three pending organizations: `northfield`, `unibo`, `acme`. The loop handles them one after another. If the `MarkReady` for `unibo` times out, `acme` is still tried, and the tick logs `reconcile: organization unibo-id: registry unreachable: …`.
 
 ### One organization
 
 ```go
-func (r *Reconciler) reconcileOne(ctx context.Context, org Organization) {
+func (r *Reconciler) reconcileOne(ctx context.Context, org Organization) error {
 	if org.Tier != "pooled" {
-		_ = r.registry.MarkFailed(ctx, org.ID,
+		return r.registry.MarkFailed(ctx, org.ID,
 			fmt.Sprintf("provisioner does not yet support tier %q (only pooled)", org.Tier))
-		return
 	}
 ```
 
 Guard first. Only `pooled` is built. Any other tier is marked `failed` with a readable reason, and the function stops. `%q` puts quotes around the tier so the message reads `… tier "dedicated" (only pooled)`.
 
-The `_ =` throws away the result of `MarkFailed`. See *What can go wrong* for what that means.
+The error from `MarkFailed`, if any, goes back to `ReconcileOnce`, which logs it.
 
 ```go
-	// Only an org whose identity is federated to its own IdP (BYO-IdP) gets a
-	// self-service-join domain.
+	// a byo-idp vouches for its own people, so they may join without an invite
 	joinPolicy := "invite-only"
 	if org.IdentityMode == "byo-idp" {
 		joinPolicy = "open-via-idp"
@@ -245,17 +250,16 @@ Pick who may join the new domain on their own.
 
 ```go
 	if err := r.tenancy.CreateDomain(ctx, org.Name, org.DisplayName, joinPolicy); err != nil {
-		_ = r.registry.MarkFailed(ctx, org.ID, "tenancy provisioning failed: "+err.Error())
-		return
+		return fmt.Errorf("creating domain: %w", err)
 	}
 
-	_ = r.registry.MarkReady(ctx, org.ID)
+	return r.registry.MarkReady(ctx, org.ID)
 }
 ```
 
 The real work, in two steps:
 
-- Ask `tenancy` for the domain. On any error, mark the organization `failed` with the error text attached, and stop.
+- Ask `tenancy` for the domain. On any error, return it and leave the organization pending: the next tick tries again. No answer `tenancy` can give is the organization's fault (down, `500`, a wrong signing secret), and a retry is safe because an existing domain answers success.
 - On success, mark it `ready`.
 
 The flow for one organization, as a picture:
@@ -269,7 +273,7 @@ The flow for one organization, as a picture:
         P -- no --> J2["joinPolicy = invite-only"]
         J1 --> C["CreateDomain"]
         J2 --> C
-        C -- error --> F2["MarkFailed:<br/>tenancy provisioning failed"]
+        C -- error --> W["stays pending:<br/>error logged, next tick retries"]
         C -- ok --> R["MarkReady"]
 
 **Worked example, three organizations in one tick:**
@@ -282,43 +286,66 @@ The flow for one organization, as a picture:
 
 ---
 
-## `registryclient/client.go`: talking to `registry`
+## `signedhttp/client.go`: one signed call
 
-This client turns the three port methods into signed HTTP calls.
-
-### Setup
+Every call the provisioner makes has the same four steps: build the request, sign it, send it with a timeout, hand back the answer. This package does them once, for both clients.
 
 ```go
 type Client struct {
-	baseURL string
-	secret  []byte
-	http    *http.Client
+	baseURL    string
+	secret     []byte
+	httpClient *http.Client
 }
 
 func New(baseURL string, secret []byte) *Client {
-	return &Client{baseURL: baseURL, secret: secret, http: &http.Client{Timeout: 5 * time.Second}}
+	return &Client{baseURL: baseURL, secret: secret, httpClient: &http.Client{Timeout: 5 * time.Second}}
 }
 ```
 
-- `baseURL`: where `registry` lives, like `http://registry:3000`.
+- `baseURL`: where the service lives, like `http://registry:3000`.
 - `secret`: the shared key used to sign every call.
-- `http`: a Go HTTP client with a **5 second timeout**. Go's default client has no timeout, so a hung `registry` would hang the service silently, with no error and no fallback. Five seconds turns a hang into an error the loop can log.
+- `httpClient`: a Go HTTP client with a **5 second timeout**. Go's default client has no timeout, so a hung service would hang the provisioner silently, with no error and no fallback. Five seconds turns a hang into an error the loop can log.
+
+```go
+func (c *Client) Send(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	request.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, body))
+	return c.httpClient.Do(request)
+}
+```
+
+- `NewRequestWithContext` ties the call to the tick's deadline: if the tick runs out of time, this call stops too.
+- A body is always JSON here, so only a request with a body gets `Content-Type`.
+- The signature covers **the exact bytes sent**. `registry` and `tenancy` check it against the bytes they receive. Sign one string and send another, even with the same meaning, and the check fails. With no body (a `GET`), `Sign` runs over empty bytes.
+- The answer goes back as it is. Which status counts as success is each client's call, so `Send` does not judge it.
+
+---
+
+## `registryclient/client.go`: talking to `registry`
+
+This client turns the three port methods into signed HTTP calls, through `signedhttp`.
+
+```go
+type Client struct {
+	signed *signedhttp.Client
+}
+
+func New(baseURL string, secret []byte) *Client {
+	return &Client{signed: signedhttp.New(baseURL, secret)}
+}
+```
 
 ### `Pending`: read the tray
 
 ```go
 func (c *Client) Pending(ctx context.Context) ([]reconciler.Organization, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/internal/organizations/pending", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, nil))
-```
-
-Build a `GET` request. `NewRequestWithContext` ties it to the tick's deadline, so if the tick runs out of time, this call stops too. Then sign it. A `GET` has no body, so `Sign` runs over empty bytes. The result goes in the `X-Signature` header.
-
-```go
-	resp, err := c.http.Do(req)
+	resp, err := c.signed.Send(ctx, http.MethodGet, "/internal/organizations/pending", nil)
 	if err != nil {
 		return nil, fmt.Errorf("registry unreachable: %w", err)
 	}
@@ -328,25 +355,18 @@ Build a `GET` request. `NewRequestWithContext` ties it to the tick's deadline, s
 	}
 ```
 
-Send it. Network trouble becomes `registry unreachable: …`. Any status other than `200` becomes `registry returned 403` (or whatever came back). `defer resp.Body.Close()` frees the connection when the function ends.
+A signed `GET`, no body. Network trouble becomes `registry unreachable: …`. Any status other than `200` becomes `registry returned 403` (or whatever came back). `defer resp.Body.Close()` frees the connection when the function ends.
 
 ```go
-	var raw []map[string]string
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	var organizations []reconciler.Organization
+	if err := json.NewDecoder(resp.Body).Decode(&organizations); err != nil {
 		return nil, fmt.Errorf("decoding pending organizations: %w", err)
 	}
-	out := make([]reconciler.Organization, len(raw))
-	for i, r := range raw {
-		out[i] = reconciler.Organization{
-			ID: r["id"], Name: r["name"], DisplayName: r["displayName"],
-			Tier: r["tier"], IdentityMode: r["identityMode"],
-		}
-	}
-	return out, nil
+	return organizations, nil
 }
 ```
 
-Read the JSON as a list of plain maps, then copy the five fields it cares about into `Organization` values. Extra fields are ignored. A missing field becomes an empty string.
+Read the JSON straight into a list of `Organization` values, matching keys by the tags. Extra fields are ignored. A missing field becomes an empty string.
 
 **Worked example.** `registry` answers `200` with:
 
@@ -377,24 +397,12 @@ Organization{
 ### `MarkReady` and `MarkFailed`: stamp the form
 
 ```go
-func (c *Client) setStatus(ctx context.Context, id string, body map[string]string) error {
-	raw, err := json.Marshal(body)
+func (c *Client) setStatus(ctx context.Context, id string, status map[string]string) error {
+	body, err := json.Marshal(status)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.baseURL+"/internal/organizations/"+id+"/status", bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, raw))
-```
-
-Both stamps share this one helper. It turns the map into JSON bytes (`raw`), builds a `POST` to `/internal/organizations/{id}/status`, and signs **those exact bytes**. This detail matters: `registry` checks the signature against the bytes it receives. Sign one string and send another, even with the same meaning, and the check fails.
-
-```go
-	resp, err := c.http.Do(req)
+	resp, err := c.signed.Send(ctx, http.MethodPost, "/internal/organizations/"+id+"/status", body)
 	if err != nil {
 		return fmt.Errorf("registry unreachable: %w", err)
 	}
@@ -406,7 +414,7 @@ Both stamps share this one helper. It turns the map into JSON bytes (`raw`), bui
 }
 ```
 
-Send it. Only `204 No Content` counts as success. Anything else is an error.
+Both stamps share this one helper. It turns the map into JSON bytes and sends a signed `POST` to `/internal/organizations/{id}/status`. Only `204 No Content` counts as success. Anything else is an error.
 
 ```go
 func (c *Client) MarkReady(ctx context.Context, id string) error {
@@ -420,17 +428,13 @@ func (c *Client) MarkFailed(ctx context.Context, id, detail string) error {
 
 The two public methods only differ by the body they pass.
 
-```go
-var _ reconciler.RegistryClient = (*Client)(nil)
-```
-
-A compile-time check. If `Client` ever stops matching the port, the build fails here, not at runtime.
+There is no separate check that `Client` matches the port: `main.go` passes it to `reconciler.New`, so a mismatch already fails the build there.
 
 ---
 
 ## `tenancyclient/client.go`: talking to `tenancy`
 
-Same setup as the registry client (base URL, secret, 5 second timeout). One method.
+Same setup as the registry client: one `signedhttp.Client`. One method.
 
 ```go
 func (c *Client) CreateDomain(ctx context.Context, name, displayName, joinPolicy string) error {
@@ -441,23 +445,13 @@ func (c *Client) CreateDomain(ctx context.Context, name, displayName, joinPolicy
 		return err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/internal/domains", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, body))
-```
-
-Make the JSON body, build a `POST` to `/internal/domains`, sign the exact body bytes.
-
-```go
-	resp, err := c.http.Do(req)
+	resp, err := c.signed.Send(ctx, http.MethodPost, "/internal/domains", body)
 	if err != nil {
 		return fmt.Errorf("tenancy unreachable: %w", err)
 	}
 	defer resp.Body.Close()
 
+	// 409: a concurrent create of the same name won; the domain exists either way
 	if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusConflict {
 		return nil
 	}
@@ -465,7 +459,7 @@ Make the JSON body, build a `POST` to `/internal/domains`, sign the exact body b
 }
 ```
 
-Send it and look at the answer:
+Make the JSON body, send a signed `POST` to `/internal/domains`, and look at the answer:
 
 - `201 Created`: the domain was made, or it already existed. Success.
 - `409 Conflict`: two creators raced on the same name. **Also success.** The goal was "this domain exists", and it does.
@@ -581,20 +575,10 @@ Make a context that ends when the process gets `Ctrl+C` (`os.Interrupt`) or `SIG
 ```go
 	registry := registryclient.New(cfg.RegistryURL, cfg.InternalSecret)
 	tenancy := tenancyclient.New(cfg.TenancyURL, cfg.InternalSecret)
-	rec := reconciler.New(registry, tenancy)
+	reconcilerLoop := reconciler.New(registry, tenancy)
 ```
 
 Build the two real clients and hand them to the reconciler. This is the only place where the real HTTP clients meet the logic.
-
-```go
-	go func() {
-		mux := http.NewServeMux()
-		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-		_ = http.ListenAndServe(":3000", mux)
-	}()
-```
-
-Start a tiny web server in the background (`go func()`), with one route: `/health` answers `200` and nothing else. Docker Compose and Kubernetes poll it to see that the process is up. If the server fails to start, the error is dropped (`_ =`); the loop keeps running.
 
 ```go
 	log.Printf("provisioner reconciling every %s", cfg.ReconcileInterval)
@@ -608,13 +592,13 @@ Log one startup line (`provisioner reconciling every 15s`) and start a ticker th
 	runOnce := func() {
 		reconcileCtx, cancel := context.WithTimeout(ctx, cfg.ReconcileInterval)
 		defer cancel()
-		if err := rec.ReconcileOnce(reconcileCtx); err != nil {
+		if err := reconcilerLoop.ReconcileOnce(reconcileCtx); err != nil {
 			log.Printf("reconcile: %v", err)
 		}
 	}
 ```
 
-One tick, wrapped in a function. Each tick gets its own deadline of 15 seconds. If a tick hangs, it is cut off before the next one is due, so two ticks never overlap. An error from the tick is logged and nothing more. The next tick is the retry.
+One tick, wrapped in a function. Each tick gets its own deadline of 15 seconds, so a hung call can never stall the loop. Ticks never overlap anyway: they run one after another, and the ticker drops the beats it misses. An error from the tick is logged and nothing more. The next tick is the retry.
 
 ```go
 	runOnce()
@@ -717,14 +701,14 @@ The loop is built so that doing the same thing twice is harmless. Here is each f
 | What fails | What happens now | On the next tick |
 |---|---|---|
 | The `Pending` call | The tick ends and logs the error | Tries again |
-| `CreateDomain` fails (any reason) | That organization is marked `failed`. The others carry on | `failed` is not pending, so it is **not** tried again |
-| `MarkReady`, after the domain was made | Error dropped. Organization stays `provisioning` | Listed again. `tenancy` finds the domain and answers success. `MarkReady` runs again |
-| `MarkFailed` | Error dropped. Organization stays `provisioning` | Tried again from the first step |
+| `CreateDomain` fails (any reason) | Error logged. That organization stays `provisioning`. The others carry on | Tried again from the first step |
+| `MarkReady`, after the domain was made | Error logged. Organization stays `provisioning` | Listed again. `tenancy` finds the domain and answers success. `MarkReady` runs again |
+| `MarkFailed` | Error logged. Organization stays `provisioning` | Tried again from the first step |
 | Tier is not `pooled` | Marked `failed` | Not tried again |
 
 **Example of the safe case.** Tick 1 creates domain `northfield`, then `registry` times out on `MarkReady`. Tick 2, 15 seconds later, lists `northfield` again. `tenancy` sees the domain already exists and answers success. `MarkReady` works this time. One domain, organization `ready`.
 
-**Example of the sharp edge.** Tick 1 lists `northfield`. `tenancy` is mid-restart, so `CreateDomain` fails with `tenancy unreachable`. The reconciler marks `northfield` as `failed` with the note `tenancy provisioning failed: tenancy unreachable: …`. The next tick does not retry it: `failed` is a final state. A two-second blip in `tenancy` costs the customer their account, until someone fixes it by hand.
+**Example of a short outage.** Tick 1 lists `northfield`. `tenancy` is mid-restart, so `CreateDomain` fails with `tenancy unreachable`. The tick logs `reconcile: organization …: creating domain: tenancy unreachable: …` and `northfield` stays `provisioning`. Tick 2, 15 seconds later, finds `tenancy` back up, creates the domain and marks `northfield` `ready`. If `tenancy` stays down, the same line repeats every tick until it is back.
 
 ---
 
@@ -736,7 +720,7 @@ The loop is built so that doing the same thing twice is harmless. Here is each f
 | `TENANCY_URL` | required | Base URL of `tenancy` |
 | `INTERNAL_SIGNING_SECRET` | required | HMAC secret used by both clients |
 
-Fixed in code: tick every 15 seconds, HTTP timeout 5 seconds per call, health port `:3000`.
+Fixed in code: tick every 15 seconds, HTTP timeout 5 seconds per call.
 
 ---
 
@@ -748,7 +732,8 @@ just test provisioner
 
 | File | What it checks |
 |---|---|
-| `reconciler_test.go` | A `pooled` organization is built and marked `ready`. `byo-idp` gets `open-via-idp`, `platform` gets `invite-only`. A `tenancy` error marks `failed`. Other tiers are marked `failed`. One failure does not stop the rest. An empty list does nothing. A `registry` error is returned |
+| `reconciler_test.go` | A `pooled` organization is built and marked `ready`. `byo-idp` gets `open-via-idp`, `platform` gets `invite-only`. A `tenancy` error leaves the organization pending and is returned. Other tiers are marked `failed`. One failure does not stop the rest. A failed `registry` status call is returned, naming the organization, and the others still go on. An empty list does nothing. A `registry` error is returned |
+| `signedhttp/client_test.go` | The signature matches the body sent. Only a request with a body is marked JSON |
 | `registryclient/client_test.go` | Requests are signed. The list is parsed. The `ready` and `failed` bodies are right. A non-`200`/`204`, an unreachable server, bad JSON and a bad URL are all errors |
 | `tenancyclient/client_test.go` | The body is signed. `201` and `409` succeed. `500` and an unreachable server fail. A bad URL fails before any call |
 
@@ -769,9 +754,7 @@ And a test reads like the story it checks:
 ```go
 registry := &fakeRegistry{pending: []org{{ID: "org-1", Name: "unibo", DisplayName: "UniBO", Tier: "pooled"}}}
 tenancy := &fakeTenancy{}
-rec := reconciler.New(registry, tenancy)
-
-rec.ReconcileOnce(context.Background())
+reconcile(t, registry, tenancy) // runs one tick, fails the test on an error
 // tenancy.created == ["unibo"], registry.ready == ["org-1"]
 ```
 
@@ -781,7 +764,6 @@ One pending organization goes in. One domain is asked for, one `ready` stamp com
 
 ## Gaps
 
-- **A temporary error becomes a permanent `failed`.** Any `CreateDomain` error, even "tenancy was restarting", marks the organization `failed`. Nothing moves it back to `provisioning`. Only a manual database change does.
 - **Only `pooled`.** `registry` accepts `dedicated` and `on-prem`, and this service fails them at once.
 - **Nothing calls signup.** `registry`'s `POST /organizations` has no route at the edge and no caller in the repo. Organizations reach this loop only through a direct call inside the network.
 - **A domain is all it builds.** No Keycloak organization, no first admin, no starting data.

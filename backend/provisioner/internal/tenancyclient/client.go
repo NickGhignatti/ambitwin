@@ -1,25 +1,20 @@
 package tenancyclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
 
-	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
-	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/reconciler"
+	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/signedhttp"
 )
 
 type Client struct {
-	baseURL string
-	secret  []byte
-	http    *http.Client
+	signed *signedhttp.Client
 }
 
 func New(baseURL string, secret []byte) *Client {
-	return &Client{baseURL: baseURL, secret: secret, http: &http.Client{Timeout: 5 * time.Second}}
+	return &Client{signed: signedhttp.New(baseURL, secret)}
 }
 
 func (c *Client) CreateDomain(ctx context.Context, name, displayName, joinPolicy string) error {
@@ -30,23 +25,15 @@ func (c *Client) CreateDomain(ctx context.Context, name, displayName, joinPolicy
 		return err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/internal/domains", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, body))
-
-	resp, err := c.http.Do(req)
+	resp, err := c.signed.Send(ctx, http.MethodPost, "/internal/domains", body)
 	if err != nil {
 		return fmt.Errorf("tenancy unreachable: %w", err)
 	}
 	defer resp.Body.Close()
 
+	// 409: a concurrent create of the same name won; the domain exists either way
 	if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusConflict {
 		return nil
 	}
 	return fmt.Errorf("tenancy returned %d", resp.StatusCode)
 }
-
-var _ reconciler.TenancyClient = (*Client)(nil)

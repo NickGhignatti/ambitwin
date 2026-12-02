@@ -39,7 +39,7 @@ Each part does one job. Signing in and signing up change for different reasons, 
         P["provisioner"] --> R
         P --> T
 
-Solid: sign-in. Dotted: signup. `registry` and `provisioner` have no route at the edge: they are reached only from inside the network.
+Solid: sign-in. Dotted: signup. `registry` and `provisioner` have no route at the edge. `registry` is reached only from inside the network; `provisioner` listens on no port at all.
 
 ---
 
