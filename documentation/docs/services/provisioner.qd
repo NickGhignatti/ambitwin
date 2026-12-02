@@ -70,9 +70,10 @@ The signup request in `registry` could build the domain itself. It does not, on 
 | `cmd/provisioner/main.go` | Starts everything: reads config, builds the two clients, runs the timer |
 | `internal/config/config.go` | Reads three environment variables |
 | `internal/reconciler/reconciler.go` | The actual logic, plus the two ports it talks through |
+| `internal/signedhttp/client.go` | Sends one signed request with a 5 second timeout. Both clients use it |
 | `internal/registryclient/client.go` | Signed HTTP calls to `registry`: `Pending`, `MarkReady`, `MarkFailed` |
 | `internal/tenancyclient/client.go` | Signed HTTP call to `tenancy`: `CreateDomain` |
-| `*_test.go` | Tests for the reconciler and for both clients |
+| `*_test.go` | Tests for the reconciler, `signedhttp` and both clients |
 
 The rule of the house: the reconciler knows **only** the two ports (`RegistryClient`, `TenancyClient`). It never imports an HTTP package. In production `main.go` hands it the real HTTP clients. In tests, a fake that just records calls takes their place.
 
@@ -84,6 +85,8 @@ The rule of the house: the reconciler knows **only** the two ports (`RegistryCli
         M --> RE["reconciler"]
         RC -. "implements RegistryClient" .-> RE
         TC -. "implements TenancyClient" .-> RE
+        RC --> SH["signedhttp"]
+        TC --> SH
 
 The dotted lines point at the ports. Only `registryclient` imports the reconciler, for its `Organization` type. The reconciler imports neither client.
 
@@ -284,43 +287,66 @@ The flow for one organization, as a picture:
 
 ---
 
-## `registryclient/client.go`: talking to `registry`
+## `signedhttp/client.go`: one signed call
 
-This client turns the three port methods into signed HTTP calls.
-
-### Setup
+Every call the provisioner makes has the same four steps: build the request, sign it, send it with a timeout, hand back the answer. This package does them once, for both clients.
 
 ```go
 type Client struct {
-	baseURL string
-	secret  []byte
-	http    *http.Client
+	baseURL    string
+	secret     []byte
+	httpClient *http.Client
 }
 
 func New(baseURL string, secret []byte) *Client {
-	return &Client{baseURL: baseURL, secret: secret, http: &http.Client{Timeout: 5 * time.Second}}
+	return &Client{baseURL: baseURL, secret: secret, httpClient: &http.Client{Timeout: 5 * time.Second}}
 }
 ```
 
-- `baseURL`: where `registry` lives, like `http://registry:3000`.
+- `baseURL`: where the service lives, like `http://registry:3000`.
 - `secret`: the shared key used to sign every call.
-- `http`: a Go HTTP client with a **5 second timeout**. Go's default client has no timeout, so a hung `registry` would hang the service silently, with no error and no fallback. Five seconds turns a hang into an error the loop can log.
+- `httpClient`: a Go HTTP client with a **5 second timeout**. Go's default client has no timeout, so a hung service would hang the provisioner silently, with no error and no fallback. Five seconds turns a hang into an error the loop can log.
+
+```go
+func (c *Client) Send(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	request.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, body))
+	return c.httpClient.Do(request)
+}
+```
+
+- `NewRequestWithContext` ties the call to the tick's deadline: if the tick runs out of time, this call stops too.
+- A body is always JSON here, so only a request with a body gets `Content-Type`.
+- The signature covers **the exact bytes sent**. `registry` and `tenancy` check it against the bytes they receive. Sign one string and send another, even with the same meaning, and the check fails. With no body (a `GET`), `Sign` runs over empty bytes.
+- The answer goes back as it is. Which status counts as success is each client's call, so `Send` does not judge it.
+
+---
+
+## `registryclient/client.go`: talking to `registry`
+
+This client turns the three port methods into signed HTTP calls, through `signedhttp`.
+
+```go
+type Client struct {
+	signed *signedhttp.Client
+}
+
+func New(baseURL string, secret []byte) *Client {
+	return &Client{signed: signedhttp.New(baseURL, secret)}
+}
+```
 
 ### `Pending`: read the tray
 
 ```go
 func (c *Client) Pending(ctx context.Context) ([]reconciler.Organization, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/internal/organizations/pending", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, nil))
-```
-
-Build a `GET` request. `NewRequestWithContext` ties it to the tick's deadline, so if the tick runs out of time, this call stops too. Then sign it. A `GET` has no body, so `Sign` runs over empty bytes. The result goes in the `X-Signature` header.
-
-```go
-	resp, err := c.http.Do(req)
+	resp, err := c.signed.Send(ctx, http.MethodGet, "/internal/organizations/pending", nil)
 	if err != nil {
 		return nil, fmt.Errorf("registry unreachable: %w", err)
 	}
@@ -330,7 +356,7 @@ Build a `GET` request. `NewRequestWithContext` ties it to the tick's deadline, s
 	}
 ```
 
-Send it. Network trouble becomes `registry unreachable: …`. Any status other than `200` becomes `registry returned 403` (or whatever came back). `defer resp.Body.Close()` frees the connection when the function ends.
+A signed `GET`, no body. Network trouble becomes `registry unreachable: …`. Any status other than `200` becomes `registry returned 403` (or whatever came back). `defer resp.Body.Close()` frees the connection when the function ends.
 
 ```go
 	var organizations []reconciler.Organization
@@ -372,24 +398,12 @@ Organization{
 ### `MarkReady` and `MarkFailed`: stamp the form
 
 ```go
-func (c *Client) setStatus(ctx context.Context, id string, body map[string]string) error {
-	raw, err := json.Marshal(body)
+func (c *Client) setStatus(ctx context.Context, id string, status map[string]string) error {
+	body, err := json.Marshal(status)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.baseURL+"/internal/organizations/"+id+"/status", bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, raw))
-```
-
-Both stamps share this one helper. It turns the map into JSON bytes (`raw`), builds a `POST` to `/internal/organizations/{id}/status`, and signs **those exact bytes**. This detail matters: `registry` checks the signature against the bytes it receives. Sign one string and send another, even with the same meaning, and the check fails.
-
-```go
-	resp, err := c.http.Do(req)
+	resp, err := c.signed.Send(ctx, http.MethodPost, "/internal/organizations/"+id+"/status", body)
 	if err != nil {
 		return fmt.Errorf("registry unreachable: %w", err)
 	}
@@ -401,7 +415,7 @@ Both stamps share this one helper. It turns the map into JSON bytes (`raw`), bui
 }
 ```
 
-Send it. Only `204 No Content` counts as success. Anything else is an error.
+Both stamps share this one helper. It turns the map into JSON bytes and sends a signed `POST` to `/internal/organizations/{id}/status`. Only `204 No Content` counts as success. Anything else is an error.
 
 ```go
 func (c *Client) MarkReady(ctx context.Context, id string) error {
@@ -421,7 +435,7 @@ There is no separate check that `Client` matches the port: `main.go` passes it t
 
 ## `tenancyclient/client.go`: talking to `tenancy`
 
-Same setup as the registry client (base URL, secret, 5 second timeout). One method.
+Same setup as the registry client: one `signedhttp.Client`. One method.
 
 ```go
 func (c *Client) CreateDomain(ctx context.Context, name, displayName, joinPolicy string) error {
@@ -432,18 +446,7 @@ func (c *Client) CreateDomain(ctx context.Context, name, displayName, joinPolicy
 		return err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/internal/domains", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, body))
-```
-
-Make the JSON body, build a `POST` to `/internal/domains`, sign the exact body bytes.
-
-```go
-	resp, err := c.http.Do(req)
+	resp, err := c.signed.Send(ctx, http.MethodPost, "/internal/domains", body)
 	if err != nil {
 		return fmt.Errorf("tenancy unreachable: %w", err)
 	}
@@ -456,7 +459,7 @@ Make the JSON body, build a `POST` to `/internal/domains`, sign the exact body b
 }
 ```
 
-Send it and look at the answer:
+Make the JSON body, send a signed `POST` to `/internal/domains`, and look at the answer:
 
 - `201 Created`: the domain was made, or it already existed. Success.
 - `409 Conflict`: two creators raced on the same name. **Also success.** The goal was "this domain exists", and it does.
@@ -730,6 +733,7 @@ just test provisioner
 | File | What it checks |
 |---|---|
 | `reconciler_test.go` | A `pooled` organization is built and marked `ready`. `byo-idp` gets `open-via-idp`, `platform` gets `invite-only`. A `tenancy` error marks `failed`. Other tiers are marked `failed`. One failure does not stop the rest. A failed `registry` status call is returned, naming the organization, and the others still go on. An empty list does nothing. A `registry` error is returned |
+| `signedhttp/client_test.go` | The signature matches the body sent. Only a request with a body is marked JSON |
 | `registryclient/client_test.go` | Requests are signed. The list is parsed. The `ready` and `failed` bodies are right. A non-`200`/`204`, an unreachable server, bad JSON and a bad URL are all errors |
 | `tenancyclient/client_test.go` | The body is signed. `201` and `409` succeed. `500` and an unreachable server fail. A bad URL fails before any call |
 
