@@ -404,8 +404,9 @@ mod tests {
     async fn a_breach_publishes_a_domain_scoped_alert_and_pushes_to_its_subscribers() {
         let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
 
-        fixture.alerts.on_breach(&breach()).await;
+        let outcome = fixture.alerts.on_breach(&breach()).await;
 
+        assert_eq!(outcome, BreachOutcome::Delivered);
         let published = published(&fixture);
         assert_eq!(published.len(), 1);
         assert_eq!(
@@ -482,6 +483,7 @@ mod tests {
             assert_eq!(fixture.alerts.on_breach(raw).await, BreachOutcome::Invalid);
         }
         assert!(published(&fixture).is_empty());
+        assert!(fixture.cooldown.started.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -506,94 +508,35 @@ mod tests {
             .unwrap()
             .push("alert:temperature:b1:r1".to_string());
 
-        fixture.alerts.on_breach(&breach()).await;
+        let outcome = fixture.alerts.on_breach(&breach()).await;
 
+        assert_eq!(outcome, BreachOutcome::Suppressed);
         assert!(fixture.directory.calls.lock().unwrap().is_empty());
         assert!(published(&fixture).is_empty());
         assert!(fixture.cooldown.started.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn an_alert_that_reaches_no_domain_is_reported_as_unroutable() {
-        let fixture = fixture(StubDirectory::empty());
-
-        let outcome = fixture.alerts.on_breach(&breach()).await;
-
-        assert_eq!(outcome, BreachOutcome::Unroutable);
-    }
-
-    #[tokio::test]
-    async fn a_failed_lookup_is_reported_as_failed() {
+    async fn a_failed_lookup_is_failed_publishes_nothing_and_leaves_the_cooldown_unarmed() {
         let fixture = fixture(StubDirectory::failing());
 
         let outcome = fixture.alerts.on_breach(&breach()).await;
 
         assert_eq!(outcome, BreachOutcome::Failed);
-    }
-
-    #[tokio::test]
-    async fn an_alert_fanned_out_to_a_domain_is_reported_as_delivered() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        let outcome = fixture.alerts.on_breach(&breach()).await;
-
-        assert_eq!(outcome, BreachOutcome::Delivered);
-    }
-
-    #[tokio::test]
-    async fn an_alert_inside_the_cooldown_is_reported_as_suppressed() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-        fixture
-            .cooldown
-            .active
-            .lock()
-            .unwrap()
-            .push("alert:temperature:b1:r1".to_string());
-
-        let outcome = fixture.alerts.on_breach(&breach()).await;
-
-        assert_eq!(outcome, BreachOutcome::Suppressed);
-    }
-
-    #[tokio::test]
-    async fn a_malformed_message_is_reported_as_invalid() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        let outcome = fixture.alerts.on_breach("not-json").await;
-
-        assert_eq!(outcome, BreachOutcome::Invalid);
-    }
-
-    #[tokio::test]
-    async fn a_failed_lookup_publishes_nothing_and_leaves_the_cooldown_unarmed() {
-        let fixture = fixture(StubDirectory::failing());
-
-        fixture.alerts.on_breach(&breach()).await;
-
         assert!(published(&fixture).is_empty());
         assert!(fixture.sender.sent.lock().unwrap().is_empty());
         assert!(fixture.cooldown.started.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn a_building_in_no_domain_publishes_nothing_but_arms_the_cooldown() {
+    async fn a_building_in_no_domain_is_unroutable_publishes_nothing_but_arms_the_cooldown() {
         let fixture = fixture(StubDirectory::empty());
 
-        fixture.alerts.on_breach(&breach()).await;
+        let outcome = fixture.alerts.on_breach(&breach()).await;
 
+        assert_eq!(outcome, BreachOutcome::Unroutable);
         assert!(published(&fixture).is_empty());
         assert_eq!(fixture.cooldown.started.lock().unwrap().len(), 1);
-    }
-
-    #[tokio::test]
-    async fn a_breach_skips_a_domain_with_no_name() {
-        let fixture = fixture(StubDirectory::returning("b1", &["", "domain-a"]));
-
-        fixture.alerts.on_breach(&breach()).await;
-
-        let published = published(&fixture);
-        assert_eq!(published.len(), 1);
-        assert_eq!(published[0].domain_name, "domain-a");
     }
 
     #[tokio::test]
@@ -608,16 +551,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_malformed_message_publishes_nothing_and_does_not_panic() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        fixture.alerts.on_breach("not-json").await;
-
-        assert!(published(&fixture).is_empty());
-        assert!(fixture.cooldown.started.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
     async fn the_listener_survives_a_malformed_message_and_handles_the_next_one() {
         let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
 
@@ -628,15 +561,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn duplicate_domains_are_delivered_once() {
+    async fn duplicate_and_blank_domains_are_delivered_once() {
         let fixture = fixture(StubDirectory::returning(
             "b1",
-            &["domain-a", "domain-a", ""],
+            &["", "domain-a", "domain-a"],
         ));
 
         fixture.alerts.on_breach(&breach()).await;
 
-        assert_eq!(published(&fixture).len(), 1);
+        let published = published(&fixture);
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].domain_name, "domain-a");
     }
 
     #[tokio::test]
