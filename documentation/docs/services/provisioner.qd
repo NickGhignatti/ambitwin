@@ -754,9 +754,7 @@ And a test reads like the story it checks:
 ```go
 registry := &fakeRegistry{pending: []org{{ID: "org-1", Name: "unibo", DisplayName: "UniBO", Tier: "pooled"}}}
 tenancy := &fakeTenancy{}
-rec := reconciler.New(registry, tenancy)
-
-rec.ReconcileOnce(context.Background())
+reconcile(t, registry, tenancy) // runs one tick, fails the test on an error
 // tenancy.created == ["unibo"], registry.ready == ["org-1"]
 ```
 
