@@ -921,7 +921,7 @@ CV.headerReady(function () {
     G --&gt; T[&quot;tenancy&quot;]
     B -.-&gt; R[&quot;registry&quot;]
     P[&quot;provisioner&quot;] --&gt; R
-    P --&gt; T</pre></figure><p>Solid: sign-in. Dotted: signup. <span class="codespan-content"><code>registry</code></span> and <span class="codespan-content"><code>provisioner</code></span> have no route at the edge: they are reached only from inside the network.</p><hr /><h2 id="inside-each-service">Inside each service</h2><p>All four have the same shape: a core with the rules, and adapters around it.</p><figure><pre class="mermaid">flowchart LR
+    P --&gt; T</pre></figure><p>Solid: sign-in. Dotted: signup. <span class="codespan-content"><code>registry</code></span> and <span class="codespan-content"><code>provisioner</code></span> have no route at the edge. <span class="codespan-content"><code>registry</code></span> is reached only from inside the network; <span class="codespan-content"><code>provisioner</code></span> listens on no port at all.</p><hr /><h2 id="inside-each-service">Inside each service</h2><p>All four have the same shape: a core with the rules, and adapters around it.</p><figure><pre class="mermaid">flowchart LR
     IN[&quot;HTTP handlers, or a timer&quot;] --&gt; CORE[&quot;Core: the rules&quot;]
     CORE --&gt; PORT[&quot;Ports: what the core needs&quot;]
     PORT -.-&gt; AD[&quot;Adapters: database, Keycloak, other services&quot;]
