@@ -1,4 +1,3 @@
-# Build context is the repo root — see backend/tenancy/Dockerfile.
 FROM golang:1.27.4-bookworm AS tools
 ARG TARGETARCH
 ARG AIR_VERSION=1.67.1

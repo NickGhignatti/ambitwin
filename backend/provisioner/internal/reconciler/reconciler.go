@@ -54,8 +54,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, org Organization) error {
 			fmt.Sprintf("provisioner does not yet support tier %q (only pooled)", org.Tier))
 	}
 
-	// Only an org whose identity is federated to its own IdP (BYO-IdP) gets a
-	// self-service-join domain.
+	// a byo-idp vouches for its own people, so they may join without an invite
 	joinPolicy := "invite-only"
 	if org.IdentityMode == "byo-idp" {
 		joinPolicy = "open-via-idp"

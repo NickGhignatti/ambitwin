@@ -31,6 +31,7 @@ func (c *Client) CreateDomain(ctx context.Context, name, displayName, joinPolicy
 	}
 	defer resp.Body.Close()
 
+	// 409: a concurrent create of the same name won; the domain exists either way
 	if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusConflict {
 		return nil
 	}

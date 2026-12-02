@@ -236,8 +236,7 @@ Guard first. Only `pooled` is built. Any other tier is marked `failed` with a re
 The error from `MarkFailed`, if any, goes back to `ReconcileOnce`, which logs it.
 
 ```go
-	// Only an org whose identity is federated to its own IdP (BYO-IdP) gets a
-	// self-service-join domain.
+	// a byo-idp vouches for its own people, so they may join without an invite
 	joinPolicy := "invite-only"
 	if org.IdentityMode == "byo-idp" {
 		joinPolicy = "open-via-idp"
@@ -452,6 +451,7 @@ func (c *Client) CreateDomain(ctx context.Context, name, displayName, joinPolicy
 	}
 	defer resp.Body.Close()
 
+	// 409: a concurrent create of the same name won; the domain exists either way
 	if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusConflict {
 		return nil
 	}
@@ -598,7 +598,7 @@ Log one startup line (`provisioner reconciling every 15s`) and start a ticker th
 	}
 ```
 
-One tick, wrapped in a function. Each tick gets its own deadline of 15 seconds. If a tick hangs, it is cut off before the next one is due, so two ticks never overlap. An error from the tick is logged and nothing more. The next tick is the retry.
+One tick, wrapped in a function. Each tick gets its own deadline of 15 seconds, so a hung call can never stall the loop. Ticks never overlap anyway: they run one after another, and the ticker drops the beats it misses. An error from the tick is logged and nothing more. The next tick is the retry.
 
 ```go
 	runOnce()
