@@ -152,7 +152,6 @@ pub async fn trigger_alert(
             body.kind.as_deref(),
             body.building_name.as_deref(),
             body.notification_type.as_deref(),
-            &claims.raw,
             &Audience::of(&claims),
         )
         .await?;
@@ -524,7 +523,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn triggering_an_alert_forwards_the_callers_claims_header_to_the_directory() {
+    async fn triggering_an_alert_looks_up_domains_as_notification_itself() {
         let directory = Arc::new(StubDirectory::returning("b1", &["eng"]));
         let harness = harness(directory.clone());
 
@@ -540,7 +539,7 @@ mod tests {
 
         assert_eq!(
             *directory.calls.lock().unwrap(),
-            vec![("b1".to_string(), claims_header("ada"))]
+            vec![("b1".to_string(), crate::domain::system_claims_header())]
         );
     }
 

@@ -129,7 +129,6 @@ impl Alerts {
         kind: Option<&str>,
         building_name: Option<&str>,
         notification_type: Option<&str>,
-        claims_header: &str,
         audience: &Audience,
     ) -> Result<(), DomainError> {
         let message = message
@@ -148,7 +147,7 @@ impl Alerts {
         let domains = unique_non_empty(
             &self
                 .domain_directory
-                .domains_for_building(building, claims_header)
+                .domains_for_building(building, &system_claims_header())
                 .await
                 .map_err(DomainError::Internal)?,
         );
@@ -380,14 +379,7 @@ mod tests {
 
         let result = fixture
             .alerts
-            .trigger(
-                None,
-                Some("alert"),
-                Some("b1"),
-                None,
-                "claims",
-                &every_domain(),
-            )
+            .trigger(None, Some("alert"), Some("b1"), None, &every_domain())
             .await;
 
         assert!(matches!(
@@ -403,14 +395,7 @@ mod tests {
 
         fixture
             .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "claims",
-                &every_domain(),
-            )
+            .trigger(Some("hi"), None, Some("b1"), None, &every_domain())
             .await
             .unwrap();
 
@@ -662,7 +647,7 @@ mod tests {
 
         let result = fixture
             .alerts
-            .trigger(None, None, None, None, "claims", &every_domain())
+            .trigger(None, None, None, None, &every_domain())
             .await;
 
         assert!(matches!(
@@ -677,7 +662,7 @@ mod tests {
 
         fixture
             .alerts
-            .trigger(None, None, Some("b1"), None, "claims", &every_domain())
+            .trigger(None, None, Some("b1"), None, &every_domain())
             .await
             .unwrap();
 
@@ -687,25 +672,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn triggering_forwards_the_callers_own_claims_header() {
+    async fn triggering_looks_up_the_buildings_domains_as_notification_itself() {
         let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
 
         fixture
             .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "caller-claims",
-                &every_domain(),
-            )
+            .trigger(Some("hi"), None, Some("b1"), None, &every_domain())
             .await
             .unwrap();
 
         assert_eq!(
             fixture.directory.calls.lock().unwrap()[0].1,
-            "caller-claims"
+            system_claims_header()
         );
     }
 
@@ -715,14 +693,7 @@ mod tests {
 
         let result = fixture
             .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "claims",
-                &every_domain(),
-            )
+            .trigger(Some("hi"), None, Some("b1"), None, &every_domain())
             .await;
 
         assert!(matches!(result, Err(DomainError::Internal(_))));
@@ -739,7 +710,6 @@ mod tests {
                 None,
                 Some("b1"),
                 None,
-                "claims",
                 &member_of(&["domain-b"]),
             )
             .await
@@ -761,7 +731,6 @@ mod tests {
                 None,
                 Some("b1"),
                 None,
-                "claims",
                 &member_of(&["domain-z"]),
             )
             .await;
@@ -779,14 +748,7 @@ mod tests {
 
         fixture
             .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "claims",
-                &Audience::Unrestricted,
-            )
+            .trigger(Some("hi"), None, Some("b1"), None, &Audience::Unrestricted)
             .await
             .unwrap();
 
@@ -801,14 +763,7 @@ mod tests {
 
         fixture
             .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "claims",
-                &Audience::Unrestricted,
-            )
+            .trigger(Some("hi"), None, Some("b1"), None, &Audience::Unrestricted)
             .await
             .unwrap();
 

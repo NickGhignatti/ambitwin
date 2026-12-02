@@ -1002,11 +1002,11 @@ A stored choice always wins: a document that already has the metric is not touch
         participant R as Redis
         participant P as Push
         C->>H: POST /trigger {buildingName, message, type, notificationType}
-        H->>A: trigger(…, claims.raw, Audience::of(claims))
+        H->>A: trigger(…, Audience::of(claims))
         A->>A: message defaults to Manual Alert Triggered
         A->>A: type must parse as Severity, default danger
         A->>A: buildingName required
-        A->>T: domains_for_building(building, caller's header)
+        A->>T: domains_for_building(building, system header)
         T-->>A: domains
         A->>A: permitted_by(domains, audience)
         loop each permitted domain
@@ -1025,7 +1025,7 @@ if permitted.is_empty() && !domains.is_empty() {
 }
 ```
 
-`GET /domain/{building}` does **not** limit its answer to the caller's domains, so `trigger` filters it itself.
+`trigger` looks up the building's domains as `system:notification-service`, the only caller `GET /domain/{building}` answers with every domain. The caller's own identity would get only its domains, and that partial answer would sit in the shared 15-minute cache, hiding breaches from the other domains. `trigger` then filters by the caller's audience itself.
 
 | Building's domains | Caller's domains | Result |
 |---|---|---|
@@ -1038,7 +1038,7 @@ if permitted.is_empty() && !domains.is_empty() {
 - `type` is a severity: `info`, `warning` or `danger`. Anything else is `400 type must be one of: info, warning, danger`.
 - `notificationType` is optional. Absent, push reaches every subscriber of the domain with any switch on.
 - A lookup failure is `500`.
-- `digital-twin` calls `/trigger` as `system:digital-twin` when a registration fails, so its alert reaches every domain of the building.
+- `digital-twin` calls `/trigger` as `system:digital-twin` when a registration fails. That caller is unrestricted, so the alert reaches every domain of the building.
 
 The breach path takes no caller. It looks up owners with the system identity, whose memberships are empty, and does not filter by audience. The audience filter lives in `trigger` and the handlers only. Moving it into the shared `fan_out` would silence every breach.
 
