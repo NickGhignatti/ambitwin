@@ -845,7 +845,7 @@ The server POSTs to the endpoint, so an arbitrary URL would let a caller point t
         H->>D: new(account, endpoint, p256dh, auth)
         D-->>H: ok, or 400
         H->>Pr: register_device
-        Pr->>DB: find_one_and_replace by endpoint, upsert
+        Pr->>DB: replace_one by endpoint, upsert
         alt domainName or domainId given
             H->>H: require_membership(claims, domain)
             H->>H: resolve_lenient(account, domain)
