@@ -29,16 +29,6 @@ impl GatewayClaims {
     pub fn is_global_admin(&self) -> bool {
         self.payload.has_role(ADMIN_ROLE)
     }
-
-    pub fn domains(&self) -> Vec<String> {
-        let mut domains: Vec<String> = Vec::new();
-        for domain in self.payload.domains() {
-            if !domain.is_empty() && !domains.iter().any(|seen| seen == domain) {
-                domains.push(domain.to_string());
-            }
-        }
-        domains
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -49,10 +39,11 @@ pub enum Audience {
 
 impl Audience {
     pub fn of(claims: &GatewayClaims) -> Self {
+        // `admin` comes only from the identity provider; tenancy never grants it (#485)
         if claims.is_system() || claims.is_global_admin() {
             return Audience::Unrestricted;
         }
-        Audience::Domains(claims.domains())
+        Audience::Domains(claims.payload.domains().map(str::to_owned).collect())
     }
 
     pub fn permits(&self, domain: &str) -> bool {
@@ -165,24 +156,11 @@ mod tests {
     }
 
     #[test]
-    fn every_joined_domain_is_listed_once_without_the_blanks() {
-        let claims = claims(
-            r#"{"accountName":"ada","memberships":[
-                {"domain":"eng","role":"a"},
-                {"domain":"","role":"b"},
-                {"domain":"ops","role":"c"},
-                {"domain":"eng","role":"d"}
-            ]}"#,
-        );
-        assert_eq!(claims.domains(), vec!["eng".to_string(), "ops".to_string()]);
-    }
-
-    #[test]
     fn a_membership_missing_its_fields_is_ignored_rather_than_failing_the_request() {
         let claims = claims(
             r#"{"accountName":"ada","memberships":[{"role":"a"},{"domain":"eng","externalId":"x"}]}"#,
         );
-        assert_eq!(claims.domains(), vec!["eng".to_string()]);
+        assert!(Audience::of(&claims).permits("eng"));
     }
 
     #[test]

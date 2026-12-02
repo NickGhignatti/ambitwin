@@ -202,10 +202,11 @@ pub enum Audience {
 
 impl Audience {
     pub fn of(claims: &GatewayClaims) -> Self {
+        // `admin` comes only from the identity provider; tenancy never grants it (#485)
         if claims.is_system() || claims.is_global_admin() {
             return Audience::Unrestricted;
         }
-        Audience::Domains(claims.domains())
+        Audience::Domains(claims.payload.domains().map(str::to_owned).collect())
     }
 
     pub fn permits(&self, domain: &str) -> bool {
