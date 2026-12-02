@@ -137,6 +137,24 @@ async fn distinct_types_coexist_on_one_account_and_domain() {
 }
 
 #[tokio::test]
+async fn reading_preferences_returns_only_that_accounts_records() {
+    let (_, preferences) = stores().await;
+
+    preferences
+        .set(&update("ada", "eng", "temperature", true))
+        .await
+        .unwrap();
+    preferences
+        .set(&update("bob", "eng", "temperature", true))
+        .await
+        .unwrap();
+
+    let stored = preferences.find_by_account("ada").await.unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].account_name, "ada");
+}
+
+#[tokio::test]
 async fn a_stored_record_carries_a_javascript_shaped_timestamp() {
     let (_, preferences) = stores().await;
     preferences
