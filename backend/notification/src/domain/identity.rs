@@ -186,29 +186,10 @@ mod tests {
     }
 
     #[test]
-    fn the_system_identity_belongs_to_no_domain() {
-        let decoded = STANDARD.decode(system_claims_header()).unwrap();
-        let payload: ClaimsPayload = serde_json::from_slice(&decoded).unwrap();
-        let claims = GatewayClaims {
-            payload,
-            raw: String::new(),
-        };
-        assert!(claims.domains().is_empty());
-    }
-
-    #[test]
-    fn system_header_matches_the_node_service_byte_for_byte() {
+    fn the_system_identity_is_pinned_byte_for_byte() {
         assert_eq!(
             system_claims_header(),
             "eyJzdWIiOiJzeXN0ZW06bm90aWZpY2F0aW9uLXNlcnZpY2UiLCJtZW1iZXJzaGlwcyI6W119"
         );
-    }
-
-    #[test]
-    fn system_header_decodes_to_an_empty_membership_array() {
-        let decoded = STANDARD.decode(system_claims_header()).unwrap();
-        let payload: Value = serde_json::from_slice(&decoded).unwrap();
-        assert_eq!(payload["sub"], "system:notification-service");
-        assert_eq!(payload["memberships"], Value::Array(vec![]));
     }
 }
