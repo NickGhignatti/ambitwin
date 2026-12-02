@@ -149,8 +149,7 @@ impl Alerts {
             &self
                 .domain_directory
                 .domains_for_building(building, &system_claims_header())
-                .await
-                .map_err(DomainError::Internal)?,
+                .await?,
         );
 
         let permitted = permitted_by(&domains, audience);

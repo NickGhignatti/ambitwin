@@ -23,28 +23,19 @@ impl Preferences {
         &self,
         subscription: &WebPushSubscription,
     ) -> Result<(), DomainError> {
-        self.subscriptions
-            .upsert(subscription)
-            .await
-            .map_err(DomainError::Internal)
+        Ok(self.subscriptions.upsert(subscription).await?)
     }
 
     pub async fn of_account(
         &self,
         account_name: &str,
     ) -> Result<Vec<AccountPreferences>, DomainError> {
-        self.preferences
-            .find_by_account(account_name)
-            .await
-            .map_err(DomainError::Internal)
+        Ok(self.preferences.find_by_account(account_name).await?)
     }
 
     pub async fn apply(&self, updates: &[PreferenceUpdate]) -> Result<(), DomainError> {
         for update in updates {
-            self.preferences
-                .set(update)
-                .await
-                .map_err(DomainError::Internal)?;
+            self.preferences.set(update).await?;
         }
         Ok(())
     }
