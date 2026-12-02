@@ -1085,7 +1085,6 @@ The membership check is the same `Audience` as everywhere else. So an `admin` or
 | `Validation` | 400 | `Validation Error` |
 | `Unauthorized` | 401 | `Unauthorized Error` |
 | `Forbidden` | 403 | `Forbidden Error` |
-| `NotFound` | 404 | `Not Found Error` |
 | `Internal` | 500 | `Internal Server Error`. The message is generic, the cause only logged |
 
 A client over 300 requests in 60 s gets `429`. The client IP is the **rightmost** `x-forwarded-for` entry, the one the edge appended, so a forged left entry cannot reset the count.

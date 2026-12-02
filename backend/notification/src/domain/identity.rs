@@ -1,7 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
-pub use claims_schema::{CLAIMS_HEADER, ClaimsPayload, Membership};
+pub use claims_schema::{CLAIMS_HEADER, ClaimsPayload};
 
 const SYSTEM_SUBJECT_PREFIX: &str = "system:";
 
@@ -28,10 +28,6 @@ impl GatewayClaims {
 
     pub fn is_global_admin(&self) -> bool {
         self.payload.has_role(ADMIN_ROLE)
-    }
-
-    pub fn belongs_to(&self, domain: &str) -> bool {
-        self.payload.belongs_to(domain)
     }
 
     pub fn domains(&self) -> Vec<String> {
@@ -89,7 +85,6 @@ mod tests {
             r#"{"sub":"3f2b","accountName":"ada","memberships":[{"domain":"unibo","role":"business_admin"}]}"#,
         );
 
-        assert!(!claims.belongs_to("eng.unibo"));
         assert!(!Audience::of(&claims).permits("eng.unibo"));
     }
 
@@ -170,34 +165,6 @@ mod tests {
     }
 
     #[test]
-    fn a_member_of_the_domain_is_recognised() {
-        let claims = claims(
-            r#"{"accountName":"ada","memberships":[{"domain":"eng","role":"business_admin"}]}"#,
-        );
-        assert!(claims.belongs_to("eng"));
-    }
-
-    #[test]
-    fn a_domain_the_account_is_not_a_member_of_is_rejected() {
-        let claims = claims(
-            r#"{"accountName":"ada","memberships":[{"domain":"eng","role":"business_admin"}]}"#,
-        );
-        assert!(!claims.belongs_to("ops"));
-    }
-
-    #[test]
-    fn an_account_with_no_memberships_belongs_nowhere() {
-        assert!(!claims(r#"{"accountName":"ada"}"#).belongs_to("eng"));
-        assert!(!claims(r#"{"accountName":"ada","memberships":[]}"#).belongs_to("eng"));
-    }
-
-    #[test]
-    fn an_empty_domain_never_matches() {
-        let claims = claims(r#"{"accountName":"ada","memberships":[{"domain":"","role":"x"}]}"#);
-        assert!(!claims.belongs_to(""));
-    }
-
-    #[test]
     fn every_joined_domain_is_listed_once_without_the_blanks() {
         let claims = claims(
             r#"{"accountName":"ada","memberships":[
@@ -215,7 +182,6 @@ mod tests {
         let claims = claims(
             r#"{"accountName":"ada","memberships":[{"role":"a"},{"domain":"eng","externalId":"x"}]}"#,
         );
-        assert!(claims.belongs_to("eng"));
         assert_eq!(claims.domains(), vec!["eng".to_string()]);
     }
 

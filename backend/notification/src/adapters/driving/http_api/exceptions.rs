@@ -8,7 +8,6 @@ impl IntoResponse for DomainError {
     fn into_response(self) -> Response {
         let (status, error_type, message) = match self {
             DomainError::Validation(m) => (StatusCode::BAD_REQUEST, "Validation Error", m),
-            DomainError::NotFound(m) => (StatusCode::NOT_FOUND, "Not Found Error", m),
             DomainError::Unauthorized(m) => (StatusCode::UNAUTHORIZED, "Unauthorized Error", m),
             DomainError::Forbidden(m) => (StatusCode::FORBIDDEN, "Forbidden Error", m),
             DomainError::Internal(e) => {

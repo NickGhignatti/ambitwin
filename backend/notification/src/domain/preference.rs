@@ -183,7 +183,7 @@ impl PreferenceRequest {
 }
 
 fn parameter_is_required(name: &str) -> DomainError {
-    DomainError::validation(format!("{} is required", name).as_str())
+    DomainError::Validation(format!("{name} is required"))
 }
 
 #[cfg(test)]
