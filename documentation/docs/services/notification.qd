@@ -1133,7 +1133,7 @@ MongoDB, two collections plus one bookkeeping collection:
 
 | Collection | One document per | Fields | Indexes |
 |---|---|---|---|
-| `webpushsubscriptions` | Device | `accountName`, `endpoint`, `keys {p256dh, auth}` | unique `endpoint`. unique `accountName + endpoint`. `accountName` |
+| `webpushsubscriptions` | Device | `accountName`, `endpoint`, `keys {p256dh, auth}` | unique `endpoint`. `accountName` |
 | `notificationsubscriptions` | Account and domain | `accountName`, `domainName`, `preferences [{notificationType, isSubscribed}]`, `createdAt` | unique `accountName + domainName`. `domainName` |
 | `migrations` | One-time change | `_id` like `switched-on:indoor_aqi`, `at` | |
 

@@ -18,9 +18,6 @@ pub async fn connect(uri: &str) -> anyhow::Result<Database> {
         .create_index(unique(doc! { "endpoint": 1 }))
         .await?;
     subscriptions
-        .create_index(unique(doc! { "accountName": 1, "endpoint": 1 }))
-        .await?;
-    subscriptions
         .create_index(
             IndexModel::builder()
                 .keys(doc! { "accountName": 1 })
