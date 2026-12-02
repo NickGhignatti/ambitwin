@@ -250,7 +250,7 @@ Pick who may join the new domain on their own.
 
 ```go
 	if err := r.tenancy.CreateDomain(ctx, org.Name, org.DisplayName, joinPolicy); err != nil {
-		return r.registry.MarkFailed(ctx, org.ID, "tenancy provisioning failed: "+err.Error())
+		return fmt.Errorf("creating domain: %w", err)
 	}
 
 	return r.registry.MarkReady(ctx, org.ID)
@@ -259,7 +259,7 @@ Pick who may join the new domain on their own.
 
 The real work, in two steps:
 
-- Ask `tenancy` for the domain. On any error, mark the organization `failed` with the error text attached, and stop.
+- Ask `tenancy` for the domain. On any error, return it and leave the organization pending: the next tick tries again. No answer `tenancy` can give is the organization's fault (down, `500`, a wrong signing secret), and a retry is safe because an existing domain answers success.
 - On success, mark it `ready`.
 
 The flow for one organization, as a picture:
@@ -273,7 +273,7 @@ The flow for one organization, as a picture:
         P -- no --> J2["joinPolicy = invite-only"]
         J1 --> C["CreateDomain"]
         J2 --> C
-        C -- error --> F2["MarkFailed:<br/>tenancy provisioning failed"]
+        C -- error --> W["stays pending:<br/>error logged, next tick retries"]
         C -- ok --> R["MarkReady"]
 
 **Worked example, three organizations in one tick:**
@@ -701,14 +701,14 @@ The loop is built so that doing the same thing twice is harmless. Here is each f
 | What fails | What happens now | On the next tick |
 |---|---|---|
 | The `Pending` call | The tick ends and logs the error | Tries again |
-| `CreateDomain` fails (any reason) | That organization is marked `failed`. The others carry on | `failed` is not pending, so it is **not** tried again |
+| `CreateDomain` fails (any reason) | Error logged. That organization stays `provisioning`. The others carry on | Tried again from the first step |
 | `MarkReady`, after the domain was made | Error logged. Organization stays `provisioning` | Listed again. `tenancy` finds the domain and answers success. `MarkReady` runs again |
 | `MarkFailed` | Error logged. Organization stays `provisioning` | Tried again from the first step |
 | Tier is not `pooled` | Marked `failed` | Not tried again |
 
 **Example of the safe case.** Tick 1 creates domain `northfield`, then `registry` times out on `MarkReady`. Tick 2, 15 seconds later, lists `northfield` again. `tenancy` sees the domain already exists and answers success. `MarkReady` works this time. One domain, organization `ready`.
 
-**Example of the sharp edge.** Tick 1 lists `northfield`. `tenancy` is mid-restart, so `CreateDomain` fails with `tenancy unreachable`. The reconciler marks `northfield` as `failed` with the note `tenancy provisioning failed: tenancy unreachable: …`. The next tick does not retry it: `failed` is a final state. A two-second blip in `tenancy` costs the customer their account, until someone fixes it by hand.
+**Example of a short outage.** Tick 1 lists `northfield`. `tenancy` is mid-restart, so `CreateDomain` fails with `tenancy unreachable`. The tick logs `reconcile: organization …: creating domain: tenancy unreachable: …` and `northfield` stays `provisioning`. Tick 2, 15 seconds later, finds `tenancy` back up, creates the domain and marks `northfield` `ready`. If `tenancy` stays down, the same line repeats every tick until it is back.
 
 ---
 
@@ -732,7 +732,7 @@ just test provisioner
 
 | File | What it checks |
 |---|---|
-| `reconciler_test.go` | A `pooled` organization is built and marked `ready`. `byo-idp` gets `open-via-idp`, `platform` gets `invite-only`. A `tenancy` error marks `failed`. Other tiers are marked `failed`. One failure does not stop the rest. A failed `registry` status call is returned, naming the organization, and the others still go on. An empty list does nothing. A `registry` error is returned |
+| `reconciler_test.go` | A `pooled` organization is built and marked `ready`. `byo-idp` gets `open-via-idp`, `platform` gets `invite-only`. A `tenancy` error leaves the organization pending and is returned. Other tiers are marked `failed`. One failure does not stop the rest. A failed `registry` status call is returned, naming the organization, and the others still go on. An empty list does nothing. A `registry` error is returned |
 | `signedhttp/client_test.go` | The signature matches the body sent. Only a request with a body is marked JSON |
 | `registryclient/client_test.go` | Requests are signed. The list is parsed. The `ready` and `failed` bodies are right. A non-`200`/`204`, an unreachable server, bad JSON and a bad URL are all errors |
 | `tenancyclient/client_test.go` | The body is signed. `201` and `409` succeed. `500` and an unreachable server fail. A bad URL fails before any call |
@@ -764,7 +764,6 @@ One pending organization goes in. One domain is asked for, one `ready` stamp com
 
 ## Gaps
 
-- **A temporary error becomes a permanent `failed`.** Any `CreateDomain` error, even "tenancy was restarting", marks the organization `failed`. Nothing moves it back to `provisioning`. Only a manual database change does.
 - **Only `pooled`.** `registry` accepts `dedicated` and `on-prem`, and this service fails them at once.
 - **Nothing calls signup.** `registry`'s `POST /organizations` has no route at the edge and no caller in the repo. Organizations reach this loop only through a direct call inside the network.
 - **A domain is all it builds.** No Keycloak organization, no first admin, no starting data.

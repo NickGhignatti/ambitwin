@@ -61,7 +61,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, org Organization) error {
 	}
 
 	if err := r.tenancy.CreateDomain(ctx, org.Name, org.DisplayName, joinPolicy); err != nil {
-		return r.registry.MarkFailed(ctx, org.ID, "tenancy provisioning failed: "+err.Error())
+		return fmt.Errorf("creating domain: %w", err)
 	}
 
 	return r.registry.MarkReady(ctx, org.ID)

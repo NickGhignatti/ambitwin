@@ -91,15 +91,16 @@ func TestReconcileOnce_JoinPolicyFollowsIdentityMode(t *testing.T) {
 	}
 }
 
-func TestReconcileOnce_MarksFailedWhenTenancyCreateErrors(t *testing.T) {
+func TestReconcileOnce_LeavesOrgPendingWhenTenancyErrors(t *testing.T) {
 	registry := &fakeRegistry{pending: []org{{ID: "org-1", Name: "unibo", DisplayName: "UniBO", Tier: "pooled"}}}
-	reconcile(t, registry, &fakeTenancy{failFor: map[string]error{"unibo": errors.New("connection refused")}})
+	tenancy := &fakeTenancy{failFor: map[string]error{"unibo": errors.New("connection refused")}}
+	err := reconciler.New(registry, tenancy).ReconcileOnce(context.Background())
 
-	if len(registry.ready) != 0 {
-		t.Fatalf("got %v ready, want none", registry.ready)
+	if err == nil || !strings.Contains(err.Error(), "org-1") {
+		t.Fatalf("got %v, want an error naming org-1", err)
 	}
-	if registry.failed["org-1"] == "" {
-		t.Fatal("expected org-1 to be marked failed with a detail")
+	if len(registry.ready) != 0 || len(registry.failed) != 0 {
+		t.Fatalf("got ready %v, failed %v; want org-1 left pending for the next tick", registry.ready, registry.failed)
 	}
 }
 
@@ -122,13 +123,11 @@ func TestReconcileOnce_ContinuesAfterOneOrgFails(t *testing.T) {
 		{ID: "org-1", Name: "broken", DisplayName: "Broken", Tier: "pooled"},
 		{ID: "org-2", Name: "fine", DisplayName: "Fine", Tier: "pooled"},
 	}}
-	reconcile(t, registry, &fakeTenancy{failFor: map[string]error{"broken": errors.New("boom")}})
+	tenancy := &fakeTenancy{failFor: map[string]error{"broken": errors.New("boom")}}
+	_ = reconciler.New(registry, tenancy).ReconcileOnce(context.Background())
 
 	if len(registry.ready) != 1 || registry.ready[0] != "org-2" {
 		t.Fatalf("got %v, want only org-2 ready", registry.ready)
-	}
-	if registry.failed["org-1"] == "" {
-		t.Fatal("expected org-1 to be marked failed")
 	}
 }
 
