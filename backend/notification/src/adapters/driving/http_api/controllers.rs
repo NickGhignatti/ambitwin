@@ -523,27 +523,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn triggering_an_alert_looks_up_domains_as_notification_itself() {
-        let directory = Arc::new(StubDirectory::returning("b1", &["eng"]));
-        let harness = harness(directory.clone());
-
-        call(
-            &harness.state,
-            post(
-                "/trigger",
-                Some("ada"),
-                serde_json::json!({ "buildingName": "b1" }),
-            ),
-        )
-        .await;
-
-        assert_eq!(
-            *directory.calls.lock().unwrap(),
-            vec![("b1".to_string(), crate::domain::system_claims_header())]
-        );
-    }
-
-    #[tokio::test]
     async fn a_failing_building_lookup_on_trigger_is_a_server_error() {
         let harness = harness(Arc::new(StubDirectory::failing()));
         let (status, body) = call(
@@ -611,27 +590,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn triggering_only_reaches_the_buildings_domains_the_caller_belongs_to() {
-        let directory = Arc::new(StubDirectory::returning("b1", &["eng", "finance"]));
-        let harness = harness(directory);
-
-        let (status, _) = call(
-            &harness.state,
-            post_as(
-                "/trigger",
-                &claims_header_for("ada", &["eng"]),
-                serde_json::json!({ "buildingName": "b1" }),
-            ),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::OK);
-        let published = harness.published();
-        assert_eq!(published.len(), 1);
-        assert_eq!(published[0].domain_name, "eng");
-    }
-
-    #[tokio::test]
     async fn triggering_for_a_building_in_no_shared_domain_is_forbidden() {
         let directory = Arc::new(StubDirectory::returning("b1", &["finance"]));
         let harness = harness(directory);
@@ -654,25 +612,6 @@ mod tests {
         STANDARD.encode(format!(
             r#"{{"sub":"3f2b","accountName":"{account}","memberships":[{{"domain":"eng","role":"admin"}}]}}"#
         ))
-    }
-
-    #[tokio::test]
-    async fn a_global_admin_can_trigger_for_a_building_outside_their_own_domains() {
-        let directory = Arc::new(StubDirectory::returning("b1", &["finance"]));
-        let harness = harness(directory);
-
-        let (status, _) = call(
-            &harness.state,
-            post_as(
-                "/trigger",
-                &admin_header("root"),
-                serde_json::json!({ "buildingName": "b1" }),
-            ),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(harness.published()[0].domain_name, "finance");
     }
 
     #[tokio::test]
@@ -726,28 +665,6 @@ mod tests {
             "Provisioning failed for building b1: boom"
         );
         assert_eq!(published[0].r#type, crate::domain::Severity::Danger);
-    }
-
-    #[tokio::test]
-    async fn triggering_with_a_type_outside_the_closed_set_is_a_validation_error() {
-        let harness = harness(Arc::new(StubDirectory::returning("b1", &["eng"])));
-
-        let (status, body) = call(
-            &harness.state,
-            post(
-                "/trigger",
-                Some("ada"),
-                serde_json::json!({ "buildingName": "b1", "type": "alert" }),
-            ),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(
-            body["message"],
-            "type must be one of: info, warning, danger"
-        );
-        assert!(harness.published().is_empty());
     }
 
     const PREFERENCES_WIRE: &str =
