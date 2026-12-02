@@ -95,7 +95,7 @@ Both get the **same** `Notification` value, serialised by the same code. So the 
         participant W as Push server
         participant B as Browser
         A->>A: domains_for_building gives eng
-        A->>A: fan_out, one round per domain
+        A->>A: deliver, one round per domain
         A->>Dm: notification(now, now, Danger, title, message, eng)
         Dm-->>A: Notification, metric set to temperature
         A->>R: RedisBus publish: serde_json::to_string on notifications

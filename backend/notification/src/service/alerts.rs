@@ -107,12 +107,13 @@ impl Alerts {
             );
             BreachOutcome::Unroutable
         } else {
-            self.fan_out(
-                &message,
-                &breach_push_title(&alert),
-                &domains,
-                &alert.metric,
-            )
+            let title = breach_push_title(&alert);
+            self.deliver(&domains, Some(&alert.metric), |now, domain_name| {
+                Notification {
+                    metric: Some(alert.metric.clone()),
+                    ..notification(now, now, Severity::Danger, &title, &message, domain_name)
+                }
+            })
             .await;
             BreachOutcome::Delivered
         };
@@ -159,27 +160,24 @@ impl Alerts {
             ));
         }
 
-        for domain_name in &permitted {
-            let now = self.clock.now_millis();
-            let sent = notification(now, now, severity, "Ambitwin Alert", message, domain_name);
-            self.publish(&sent).await;
-            self.push
-                .to_domain(&sent, domain_name, notification_type)
-                .await;
-        }
+        self.deliver(&permitted, notification_type, |now, domain_name| {
+            notification(now, now, severity, "Ambitwin Alert", message, domain_name)
+        })
+        .await;
         Ok(())
     }
 
-    /// One bell message per domain, carrying the metric the browser filters on; push filters here.
-    async fn fan_out(&self, message: &str, push_title: &str, domains: &[String], metric: &str) {
+    /// Publishes one bell message per domain and pushes it; `push_type` limits push to subscribers of that type.
+    async fn deliver(
+        &self,
+        domains: &[String],
+        push_type: Option<&str>,
+        build: impl Fn(i64, &str) -> Notification,
+    ) {
         for domain_name in domains {
-            let now = self.clock.now_millis();
-            let sent = Notification {
-                metric: Some(metric.to_owned()),
-                ..notification(now, now, Severity::Danger, push_title, message, domain_name)
-            };
+            let sent = build(self.clock.now_millis(), domain_name);
             self.publish(&sent).await;
-            self.push.to_domain(&sent, domain_name, Some(metric)).await;
+            self.push.to_domain(&sent, domain_name, push_type).await;
         }
     }
 

@@ -318,7 +318,12 @@ Build the text. Ask `digital-twin` which domains own the building, as the system
         log::error!("[Event] {label} alert for building {building} belongs to no domain, dropped. Alert: {message}", label = alert.label);
         BreachOutcome::Unroutable
     } else {
-        self.fan_out(&message, &breach_push_title(&alert), &domains, &alert.metric).await;
+        let title = breach_push_title(&alert);
+        self.deliver(&domains, Some(&alert.metric), |now, domain_name| Notification {
+            metric: Some(alert.metric.clone()),
+            ..notification(now, now, Severity::Danger, &title, &message, domain_name)
+        })
+        .await;
         BreachOutcome::Delivered
     };
 
@@ -330,26 +335,27 @@ Build the text. Ask `digital-twin` which domains own the building, as the system
 ```
 
 - No domain: **never broadcast**. `Unroutable`.
-- One or more domains: deliver to each (`fan_out`).
+- One or more domains: deliver to each (`deliver`).
 - In both cases the cooldown is armed **after** the work, for 300 seconds. If arming fails it is only logged.
 
-### `fan_out`: the same message to every domain
+### `deliver`: one message per domain, bell then push
 
 ```rust
-async fn fan_out(&self, message: &str, push_title: &str, domains: &[String], metric: &str) {
+async fn deliver(
+    &self,
+    domains: &[String],
+    push_type: Option<&str>,
+    build: impl Fn(i64, &str) -> Notification,
+) {
     for domain_name in domains {
-        let now = self.clock.now_millis();
-        let sent = Notification {
-            metric: Some(metric.to_owned()),
-            ..notification(now, now, Severity::Danger, push_title, message, domain_name)
-        };
+        let sent = build(self.clock.now_millis(), domain_name);
         self.publish(&sent).await;
-        self.push.to_domain(&sent, domain_name, Some(metric)).await;
+        self.push.to_domain(&sent, domain_name, push_type).await;
     }
 }
 ```
 
-For each domain, one `Notification` with `severity = danger` and the `metric` filled in. It goes out twice: `publish` (the bell) and `to_domain` (devices, filtered by the metric). A failed Redis publish is only logged:
+`build` says what the message looks like; `deliver` sends it. A breach builds one `Notification` per domain with `severity = danger` and the `metric` filled in, and pushes only to subscribers of that metric. `trigger` uses the same loop with its own message. Each message goes out twice: `publish` (the bell) and `to_domain` (devices). A failed Redis publish is only logged:
 
 ```rust
 async fn publish(&self, sent: &Notification) {
@@ -1040,7 +1046,7 @@ if permitted.is_empty() && !domains.is_empty() {
 - A lookup failure is `500`.
 - `digital-twin` calls `/trigger` as `system:digital-twin` when a registration fails. That caller is unrestricted, so the alert reaches every domain of the building.
 
-The breach path takes no caller. It looks up owners with the system identity, whose memberships are empty, and does not filter by audience. The audience filter lives in `trigger` and the handlers only. Moving it into the shared `fan_out` would silence every breach.
+The breach path takes no caller. It looks up owners with the system identity, whose memberships are empty, and does not filter by audience. The audience filter lives in `trigger` and the handlers only. Moving it into the shared `deliver` would silence every breach.
 
 ---
 
