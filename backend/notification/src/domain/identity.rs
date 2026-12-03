@@ -49,7 +49,7 @@ impl Audience {
     pub fn permits(&self, domain: &str) -> bool {
         match self {
             Audience::Unrestricted => true,
-            Audience::Domains(domains) => domains.iter().any(|d| d == domain),
+            Audience::Domains(domains) => domains.iter().any(|member_of| member_of == domain),
         }
     }
 }
@@ -110,7 +110,9 @@ mod tests {
         let admin = ladder["admin"].as_i64().unwrap();
 
         assert!(
-            ladder.values().all(|w| w.as_i64().unwrap() <= admin),
+            ladder
+                .values()
+                .all(|weight| weight.as_i64().unwrap() <= admin),
             "`is_global_admin` treats the admin role as the strongest; \
              that holds only while admin tops the ladder"
         );

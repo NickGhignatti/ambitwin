@@ -51,7 +51,7 @@ impl PreferenceUpdate {
             ));
         }
         let notification_type = notification_type
-            .filter(|t| !t.is_empty())
+            .filter(|named| !named.is_empty())
             .unwrap_or(TEMPERATURE);
         if !NOTIFICATION_TYPES.contains(&notification_type) {
             return Err(DomainError::Validation(format!(
@@ -91,7 +91,10 @@ impl PreferenceRequest {
         account_name: &str,
         domain_name: &str,
     ) -> Option<Result<Vec<PreferenceUpdate>, DomainError>> {
-        let entries = self.preferences.as_ref().filter(|p| !p.is_empty())?;
+        let entries = self
+            .preferences
+            .as_ref()
+            .filter(|entries| !entries.is_empty())?;
         Some(
             entries
                 .iter()
@@ -108,7 +111,7 @@ impl PreferenceRequest {
     }
 
     fn listed(&self) -> Option<&Vec<String>> {
-        self.types.as_ref().filter(|t| !t.is_empty())
+        self.types.as_ref().filter(|types| !types.is_empty())
     }
 
     /// `/subscribe` rules: no list of types means every alertable metric; `enabled` is on unless sent `false`.
@@ -183,16 +186,16 @@ mod tests {
     fn pairs(updates: Vec<PreferenceUpdate>) -> Vec<(String, bool)> {
         updates
             .into_iter()
-            .map(|u| (u.notification_type, u.enabled))
+            .map(|update| (update.notification_type, update.enabled))
             .collect()
     }
 
     fn update(
         account: &str,
         domain: &str,
-        kind: Option<&str>,
+        notification_type: Option<&str>,
     ) -> Result<PreferenceUpdate, DomainError> {
-        PreferenceUpdate::new(account, domain, kind, true)
+        PreferenceUpdate::new(account, domain, notification_type, true)
     }
 
     #[test]
@@ -224,7 +227,7 @@ mod tests {
     fn every_type(enabled: bool) -> Vec<(String, bool)> {
         NOTIFICATION_TYPES
             .iter()
-            .map(|t| (t.to_string(), enabled))
+            .map(|notification_type| (notification_type.to_string(), enabled))
             .collect()
     }
 

@@ -53,7 +53,7 @@ impl WebPushSubscription {
             ));
         }
         fn present(value: Option<&str>) -> Result<&str, DomainError> {
-            value.filter(|v| !v.is_empty()).ok_or_else(|| {
+            value.filter(|text| !text.is_empty()).ok_or_else(|| {
                 DomainError::Validation("Invalid push subscription payload".to_string())
             })
         }

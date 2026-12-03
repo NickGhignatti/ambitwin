@@ -95,14 +95,14 @@ mod tests {
     fn preferences(
         account: &str,
         domain: &str,
-        kind: &str,
+        notification_type: &str,
         subscribed: bool,
     ) -> AccountPreferences {
         AccountPreferences {
             account_name: account.to_string(),
             domain_name: domain.to_string(),
             preferences: vec![Preference {
-                notification_type: kind.to_string(),
+                notification_type: notification_type.to_string(),
                 is_subscribed: subscribed,
             }],
             created_at: "1970-01-01T00:00:00.000Z".to_string(),

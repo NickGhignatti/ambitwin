@@ -50,7 +50,7 @@ pub struct UpdatePreferenceRequest {
 pub struct TriggerRequest {
     pub message: Option<String>,
     #[serde(rename = "type")]
-    pub kind: Option<String>,
+    pub severity: Option<String>,
     #[serde(rename = "buildingName")]
     pub building_name: Option<String>,
     #[serde(rename = "notificationType")]
@@ -58,7 +58,7 @@ pub struct TriggerRequest {
 }
 
 fn domain_of(domain_name: Option<String>, domain_id: Option<String>) -> Option<String> {
-    domain_name.or(domain_id).filter(|d| !d.is_empty())
+    domain_name.or(domain_id).filter(|name| !name.is_empty())
 }
 
 fn require_membership(claims: &GatewayClaims, domain_name: &str) -> Result<(), DomainError> {
@@ -145,7 +145,7 @@ pub async fn trigger_alert(
         .alerts
         .trigger(
             body.message.as_deref(),
-            body.kind.as_deref(),
+            body.severity.as_deref(),
             body.building_name.as_deref(),
             body.notification_type.as_deref(),
             &Audience::of(&claims),
@@ -224,8 +224,8 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .filter(|s| s.account_name == account)
-                .map(|s| s.endpoint.clone())
+                .filter(|subscription| subscription.account_name == account)
+                .map(|subscription| subscription.endpoint.clone())
                 .collect()
         }
 
@@ -249,7 +249,7 @@ mod tests {
     fn claims_header_for(account: &str, domains: &[&str]) -> String {
         let memberships: Vec<String> = domains
             .iter()
-            .map(|d| format!(r#"{{"domain":"{d}","role":"business_admin"}}"#))
+            .map(|domain| format!(r#"{{"domain":"{domain}","role":"business_admin"}}"#))
             .collect();
         STANDARD.encode(format!(
             r#"{{"sub":"u1","accountName":"{account}","memberships":[{}]}}"#,

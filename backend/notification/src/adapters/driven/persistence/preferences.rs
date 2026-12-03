@@ -54,7 +54,10 @@ impl MongoPreferences {
     /// Those accounts subscribed before the metric existed; an explicit choice already stored wins.
     pub async fn switch_on_new_metrics_once(&self) -> anyhow::Result<u64> {
         let mut switched = 0;
-        for metric in NOTIFICATION_TYPES.iter().filter(|m| **m != TEMPERATURE) {
+        for metric in NOTIFICATION_TYPES
+            .iter()
+            .filter(|metric| **metric != TEMPERATURE)
+        {
             let marker = format!("switched-on:{metric}");
             if self
                 .migrations

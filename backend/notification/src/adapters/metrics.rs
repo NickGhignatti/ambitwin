@@ -86,7 +86,7 @@ pub async fn track_metrics(request: Request, next: Next) -> Response {
     let route = request
         .extensions()
         .get::<MatchedPath>()
-        .map(|m| m.as_str().to_string())
+        .map(|matched| matched.as_str().to_string())
         .unwrap_or(path);
     let start = Instant::now();
 

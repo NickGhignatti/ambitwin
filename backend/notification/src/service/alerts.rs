@@ -127,23 +127,25 @@ impl Alerts {
     pub async fn trigger(
         &self,
         message: Option<&str>,
-        kind: Option<&str>,
+        severity: Option<&str>,
         building_name: Option<&str>,
         notification_type: Option<&str>,
         audience: &Audience,
     ) -> Result<(), DomainError> {
         let message = message
-            .filter(|m| !m.is_empty())
+            .filter(|text| !text.is_empty())
             .unwrap_or("Manual Alert Triggered");
-        let severity = match kind.filter(|t| !t.is_empty()) {
-            Some(kind) => kind.parse().map_err(|_| {
+        let severity = match severity.filter(|text| !text.is_empty()) {
+            Some(text) => text.parse().map_err(|_| {
                 DomainError::Validation("type must be one of: info, warning, danger".to_string())
             })?,
             None => Severity::Danger,
         };
-        let building = building_name.filter(|b| !b.is_empty()).ok_or_else(|| {
-            DomainError::Validation("Missing required field: buildingName".to_string())
-        })?;
+        let building = building_name
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| {
+                DomainError::Validation("Missing required field: buildingName".to_string())
+            })?;
 
         let domains = unique_non_empty(
             &self
@@ -197,7 +199,7 @@ fn permitted_by(domains: &[String], audience: &Audience) -> Vec<String> {
 
 fn unique_non_empty(domains: &[String]) -> Vec<String> {
     let mut unique: Vec<String> = Vec::new();
-    for domain in domains.iter().filter(|d| !d.is_empty()) {
+    for domain in domains.iter().filter(|name| !name.is_empty()) {
         if !unique.contains(domain) {
             unique.push(domain.clone());
         }
@@ -323,7 +325,7 @@ mod tests {
     }
 
     fn member_of(domains: &[&str]) -> Audience {
-        Audience::Domains(domains.iter().map(|d| d.to_string()).collect())
+        Audience::Domains(domains.iter().map(|domain| domain.to_string()).collect())
     }
 
     fn every_domain() -> Audience {
@@ -335,7 +337,7 @@ mod tests {
     fn wire_case(name: &str) -> serde_json::Value {
         let wire: serde_json::Value = serde_json::from_str(WIRE).unwrap();
         let cases = wire["cases"].as_array().unwrap();
-        cases.iter().find(|c| c["name"] == name).unwrap()["body"].clone()
+        cases.iter().find(|case| case["name"] == name).unwrap()["body"].clone()
     }
 
     fn wire_breach() -> String {

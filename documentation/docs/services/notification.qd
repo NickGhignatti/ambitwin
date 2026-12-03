@@ -212,7 +212,7 @@ impl Audience {
     pub fn permits(&self, domain: &str) -> bool {
         match self {
             Audience::Unrestricted => true,
-            Audience::Domains(domains) => domains.iter().any(|d| d == domain),
+            Audience::Domains(domains) => domains.iter().any(|member_of| member_of == domain),
         }
     }
 }
@@ -875,7 +875,7 @@ pub fn new(account_name: &str, domain_name: &str, notification_type: Option<&str
     -> Result<Self, DomainError>
 {
     // … account not blank, domain not empty
-    let notification_type = notification_type.filter(|t| !t.is_empty()).unwrap_or(TEMPERATURE);
+    let notification_type = notification_type.filter(|named| !named.is_empty()).unwrap_or(TEMPERATURE);
     if !NOTIFICATION_TYPES.contains(&notification_type) {
         return Err(DomainError::Validation(format!(
             "type must be one of: {}", NOTIFICATION_TYPES.join(", ")
@@ -973,7 +973,7 @@ With a type: documents of the domain that have an element `{isSubscribed: true, 
 ### New metrics for old accounts
 
 ```rust
-for metric in NOTIFICATION_TYPES.iter().filter(|m| **m != TEMPERATURE) {
+for metric in NOTIFICATION_TYPES.iter().filter(|metric| **metric != TEMPERATURE) {
     let marker = format!("switched-on:{metric}");
     if self.migrations.find_one(doc! { "_id": &marker }).await?.is_some() {
         continue;
