@@ -8,7 +8,7 @@ pub const NOTIFICATION_TYPES: &[&str] = telemetry_schema::ALERTABLE_METRICS;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preference {
     #[serde(rename = "notificationType")]
-    pub notification_type: String, // can become an enum if notification types are fixed
+    pub notification_type: String,
     #[serde(rename = "isSubscribed")]
     pub is_subscribed: bool,
 }
@@ -89,7 +89,6 @@ pub struct PreferenceRequest {
 }
 
 impl PreferenceRequest {
-    /// Returns the explicit preference entries, if any, for the given account and domain.
     fn explicit(
         &self,
         account_name: &str,
@@ -111,12 +110,11 @@ impl PreferenceRequest {
         )
     }
 
-    /// Returns the list of notification types, if any.
     fn listed(&self) -> Option<&Vec<String>> {
         self.types.as_ref().filter(|t| !t.is_empty())
     }
 
-    /// Resolves a preference entry for the given account and domain, with lenient validation.
+    /// `/subscribe` rules: no list of types means every alertable metric; `enabled` is on unless sent `false`.
     pub fn resolve_lenient(
         &self,
         account_name: &str,
@@ -138,7 +136,7 @@ impl PreferenceRequest {
         }
     }
 
-    /// Resolves a preference entry for the given account and domain, with strict validation.
+    /// `POST /preferences` rules: `enabled` and a type (one, a list, or per entry) are required.
     pub fn resolve_strict(
         &self,
         account_name: &str,
