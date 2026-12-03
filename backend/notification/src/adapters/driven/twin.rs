@@ -54,10 +54,7 @@ impl TwinDirectory {
             .clone()
     }
 
-    /// One retry, because a GET is safe to repeat and a single dropped
-    /// connection should not cost an alert its routing. Transport failures and
-    /// 5xx only: a 404 means the building is not there, and asking twice will
-    /// not change that.
+    /// Retries once on a transport error or 5xx; a 404 means the building is not there.
     async fn fetch(&self, building_name: &str, claims_header: &str) -> anyhow::Result<Vec<String>> {
         let url = format!(
             "{}/domain/{}",
@@ -65,26 +62,21 @@ impl TwinDirectory {
             urlencoding::encode(building_name)
         );
 
-        let mut attempts = 0;
-        let response = loop {
-            let outcome = self
-                .client
+        let request = || {
+            self.client
                 .get(&url)
                 .header(CLAIMS_HEADER, claims_header)
                 .send()
-                .await;
-
-            let worth_retrying = match &outcome {
-                Err(_) => true,
-                Ok(response) => response.status().is_server_error(),
-            };
-            if worth_retrying && attempts == 0 {
-                attempts += 1;
-                tokio::time::sleep(backoff()).await;
-                continue;
-            }
-            break outcome?;
         };
+        let mut outcome = request().await;
+        if outcome
+            .as_ref()
+            .map_or(true, |response| response.status().is_server_error())
+        {
+            tokio::time::sleep(backoff()).await;
+            outcome = request().await;
+        }
+        let response = outcome?;
 
         if !response.status().is_success() {
             anyhow::bail!("Twin lookup failed for building {building_name}");
