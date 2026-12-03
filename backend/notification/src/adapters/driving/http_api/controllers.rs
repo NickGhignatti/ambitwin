@@ -257,16 +257,6 @@ mod tests {
         ))
     }
 
-    fn post_as(uri: &str, header: &str, body: Value) -> Request<Body> {
-        Request::builder()
-            .method("POST")
-            .uri(uri)
-            .header("content-type", "application/json")
-            .header(CLAIMS_HEADER, header)
-            .body(Body::from(body.to_string()))
-            .unwrap()
-    }
-
     async fn call(state: &AppState, request: Request<Body>) -> (StatusCode, Value) {
         let response = crate::build_router(state.clone())
             .oneshot(request)
@@ -278,15 +268,19 @@ mod tests {
         (status, body)
     }
 
-    fn post(uri: &str, account: Option<&str>, body: Value) -> Request<Body> {
+    fn post_with(uri: &str, header: Option<String>, body: Value) -> Request<Body> {
         let mut builder = Request::builder()
             .method("POST")
             .uri(uri)
             .header("content-type", "application/json");
-        if let Some(account) = account {
-            builder = builder.header(CLAIMS_HEADER, claims_header(account));
+        if let Some(header) = header {
+            builder = builder.header(CLAIMS_HEADER, header);
         }
         builder.body(Body::from(body.to_string())).unwrap()
+    }
+
+    fn post(uri: &str, account: Option<&str>, body: Value) -> Request<Body> {
+        post_with(uri, account.map(claims_header), body)
     }
 
     fn get(uri: &str, account: Option<&str>) -> Request<Body> {
@@ -543,7 +537,7 @@ mod tests {
 
         let (status, response) = call(
             &harness.state,
-            post_as("/subscribe", &claims_header_for("ada", &["eng"]), body),
+            post_with("/subscribe", Some(claims_header_for("ada", &["eng"])), body),
         )
         .await;
 
@@ -560,7 +554,7 @@ mod tests {
 
         call(
             &harness.state,
-            post_as("/subscribe", &claims_header_for("ada", &["eng"]), body),
+            post_with("/subscribe", Some(claims_header_for("ada", &["eng"])), body),
         )
         .await;
 
@@ -573,9 +567,9 @@ mod tests {
 
         let (status, _) = call(
             &harness.state,
-            post_as(
+            post_with(
                 "/preferences",
-                &claims_header_for("ada", &["eng"]),
+                Some(claims_header_for("ada", &["eng"])),
                 serde_json::json!({ "domainName": "finance", "enabled": true }),
             ),
         )
@@ -592,9 +586,9 @@ mod tests {
 
         let (status, _) = call(
             &harness.state,
-            post_as(
+            post_with(
                 "/trigger",
-                &claims_header_for("ada", &["eng"]),
+                Some(claims_header_for("ada", &["eng"])),
                 serde_json::json!({ "buildingName": "b1" }),
             ),
         )
@@ -616,9 +610,9 @@ mod tests {
 
         let (status, _) = call(
             &harness.state,
-            post_as(
+            post_with(
                 "/preferences",
-                &admin_header("root"),
+                Some(admin_header("root")),
                 serde_json::json!({ "domainName": "finance", "type": "temperature", "enabled": true }),
             ),
         )
@@ -641,9 +635,9 @@ mod tests {
 
         let (status, _) = call(
             &harness.state,
-            post_as(
+            post_with(
                 "/trigger",
-                &system,
+                Some(system),
                 serde_json::json!({
                     "buildingName": "b1",
                     "message": "Provisioning failed for building b1: boom",
