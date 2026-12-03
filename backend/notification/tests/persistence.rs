@@ -1,25 +1,12 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
 
-use notification::adapters::driven::persistence::db;
 use notification::adapters::driven::persistence::preferences::MongoPreferences;
 use notification::adapters::driven::persistence::subscriptions::MongoSubscriptions;
 use notification::domain::{PreferenceUpdate, WebPushSubscription};
 use notification::service::ports::{PreferenceStore, SubscriptionStore};
 
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
 async fn stores() -> (MongoSubscriptions, MongoPreferences) {
-    let base =
-        std::env::var("MONGO_URI").unwrap_or_else(|_| "mongodb://localhost:27017".to_string());
-    let suffix = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let uri = format!(
-        "{}/notification_test_{}",
-        base.trim_end_matches('/'),
-        suffix
-    );
-    let database = db::connect(&uri).await.unwrap();
-    database.drop().await.unwrap();
-    let database = db::connect(&uri).await.unwrap();
+    let database = common::fresh_database("notification_test_").await;
     (
         MongoSubscriptions::new(&database),
         MongoPreferences::new(&database),
