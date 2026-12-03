@@ -8,32 +8,22 @@ pub mod state;
 
 use state::AppState;
 
-fn public_routes() -> Router<AppState> {
-    Router::new()
-        .route("/health", get(adapters::metrics::health))
-        .route("/health/", get(adapters::metrics::health))
-        .route("/metrics", get(adapters::metrics::metrics_handler))
-        .route("/metrics/", get(adapters::metrics::metrics_handler))
-        .route(
-            "/public-key",
-            get(adapters::driving::http_api::controllers::public_key),
-        )
-}
-
-fn protected_routes() -> Router<AppState> {
+pub fn build_router(state: AppState) -> Router {
     use adapters::driving::http_api::controllers::*;
+    use adapters::metrics::{health, metrics_handler};
 
+    let rate_limiter = state.rate_limiter.clone();
+    // a handler taking `GatewayClaims` is the auth check; the rest are public
     Router::new()
+        .route("/health", get(health))
+        .route("/health/", get(health))
+        .route("/metrics", get(metrics_handler))
+        .route("/metrics/", get(metrics_handler))
+        .route("/public-key", get(public_key))
         .route("/subscribe", post(subscribe))
         .route("/preferences", get(get_preferences).post(update_preference))
         .route("/preferences/{account_name}", get(get_preferences))
         .route("/trigger", post(trigger_alert))
-}
-
-pub fn build_router(state: AppState) -> Router {
-    let rate_limiter = state.rate_limiter.clone();
-    public_routes()
-        .merge(protected_routes())
         .layer(axum::middleware::from_fn_with_state(
             rate_limiter,
             adapters::ratelimit::rate_limit,
