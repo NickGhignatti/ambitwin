@@ -138,7 +138,14 @@ mod tests {
     }
 
     fn sample() -> crate::domain::Notification {
-        crate::domain::notification(0, 0, crate::domain::Severity::Info, "t", "m", "d1")
+        crate::domain::notification(
+            "n1".into(),
+            0,
+            crate::domain::Severity::Info,
+            "t",
+            "m",
+            "d1",
+        )
     }
 
     async fn outcome_for(status: u16) -> PushOutcome {

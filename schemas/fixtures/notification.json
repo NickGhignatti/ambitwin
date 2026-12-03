@@ -1,6 +1,7 @@
 {
   "description": "One message, two deliveries. notification publishes it on the Redis `notifications` channel and sends the same bytes as a Web Push payload. socket routes it by domainName; the frontend bell renders type, message and timestamp, hiding a breach whose metric the account switched off; the service worker renders title, message and icon.",
   "rules": {
+    "id": "Unique per message: the send time in epoch milliseconds, a dash, then a counter, so messages sent in the same millisecond still differ.",
     "type": "Severity, a closed set: info | warning | danger. It is not the metric: that is the metric field.",
     "domainName": "Required and non-empty: only that domain's room receives the message. There is no broadcast: an alert notification cannot scope is dropped, never sent to every tenant.",
     "metric": "Set on a breach: the alertable metric, the same key as a preference's notificationType. The bell shows the breach only if the account switched that metric on for this domain; push was already filtered the same way server-side. Absent on a manual alert, which always shows.",
@@ -11,7 +12,7 @@
     {
       "name": "temperature breach, scoped to its domain",
       "body": {
-        "id": "1757251200000",
+        "id": "1757251200000-0",
         "type": "danger",
         "title": "Temperature Alert - Innovation Hub",
         "message": "Innovation Hub : Lab 2 Temperature is 31.4 °C (above maximum)",
@@ -23,7 +24,7 @@
     {
       "name": "warning",
       "body": {
-        "id": "1757251260000",
+        "id": "1757251260000-0",
         "type": "warning",
         "title": "Ambitwin Alert",
         "message": "Fire drill in Innovation Hub at 15:00",
@@ -34,7 +35,7 @@
     {
       "name": "info with an icon",
       "body": {
-        "id": "1757251320000",
+        "id": "1757251320000-0",
         "type": "info",
         "title": "Ambitwin",
         "message": "Maintenance tonight at 22:00",

@@ -50,7 +50,7 @@ Both get the **same** `Notification` value, serialised by the same code. So the 
 ## The message
 
 ```json
-{"id":"1757251200000","type":"danger",
+{"id":"1757251200000-0","type":"danger",
  "title":"Temperature Alert - Innovation Hub",
  "message":"Innovation Hub : Lab 2 Temperature is 31.4 °C (above maximum)",
  "timestamp":"2025-09-07T13:20:00.000Z","domainName":"eng","metric":"temperature"}
@@ -58,7 +58,7 @@ Both get the **same** `Notification` value, serialised by the same code. So the 
 
 | Field | Rust | Rule | Read by |
 |---|---|---|---|
-| `id` | `id: String` | Millisecond clock at build time, as text | Bell, to tell items apart |
+| `id` | `id: String` | Unique per message: millisecond clock, a dash, a counter (`1757251200000-0`) | Bell, to tell items apart |
 | `type` | `r#type: Severity` | Only `info`, `warning`, `danger`. Anything else fails to parse | Bell colour |
 | `title` | `title` | Required | Pop-up heading |
 | `message` | `message` | Required | Bell text and pop-up body |
@@ -117,7 +117,7 @@ Example: a 31.4 °C breach in Lab 2 of Innovation Hub, building owned by domain 
 | Step | Holder | Data |
 |---|---|---|
 | 1 | `on_breach` | `["eng"]` |
-| 3 | arguments | id and time 1757251200000, `Danger`, title `Temperature Alert - Innovation Hub`, message `Innovation Hub : Lab 2 Temperature is 31.4 °C (above maximum)`, domain `eng` |
+| 3 | arguments | id `1757251200000-0`, time 1757251200000, `Danger`, title `Temperature Alert - Innovation Hub`, message `Innovation Hub : Lab 2 Temperature is 31.4 °C (above maximum)`, domain `eng` |
 | 4 | `Notification` | the JSON above; `timestamp` from `iso8601(1757251200000)` is `2025-09-07T13:20:00.000Z` |
 | 5 | Text on `notifications` | the same JSON as one string |
 | 8 | `Delivery` in `socket` | room `domain:eng`, payload the parsed JSON |
@@ -163,7 +163,7 @@ Push makes the same choice on the server, in `accounts_subscribed_to`. So one ru
 | `tests/notification_conformance.rs` | Every fixture case re-serialises **byte for byte**; every rejected case fails; `Severity` parses only its own names; channel is `notifications` |
 | `tests/notification_schema.rs` | Every fixture case passes `schemas/json/notification.schema.json`; every rejected case fails it |
 | `tests/notification_preferences_schema.rs` | The `GET` / `POST /notification/preferences` fixture against its schema |
-| `notification` `domain/notification.rs` | `id` is the clock as text; `timestamp` like `2023-11-14T22:13:20.123Z`; `type` not `kind`; no `icon` by default |
+| `notification` `domain/notification.rs` | `id` is what the caller passes; `timestamp` like `2023-11-14T22:13:20.123Z`; `type` not `kind`; no `icon` by default |
 | `socket` `core/relay.rs` | Every case routed to its domain room, every rejection skipped |
 | `frontend` `notification.spec.ts` | Every severity has a colour; `isVisible` follows the stored preferences |
 

@@ -111,7 +111,7 @@ pub trait DomainDirectory    { domains_for_building(building_name, claims_header
 pub trait Clock              { now_millis() }
 ```
 
-(Shortened here: the real ones are `async` and return `anyhow::Result`.) Every outside thing the service touches is behind one of these. The `Clock` is there on purpose: the notification id and time come from it, so a test can fix the time and compare the whole message.
+(Shortened here: the real ones are `async` and return `anyhow::Result`.) Every outside thing the service touches is behind one of these. The `Clock` is there on purpose: the notification time, and so its id, come from it, so a test can fix the time and compare the whole message.
 
 ```rust
 pub enum PushOutcome {
@@ -135,11 +135,11 @@ The message is built from the alert itself. The service holds no table of per-me
 pub const COOLDOWN_SECONDS: u64 = 300;
 
 pub fn notification(
-    id_millis: i64, at_millis: i64, severity: Severity,
+    id: String, at_millis: i64, severity: Severity,
     title: &str, message: &str, domain_name: &str,
 ) -> Notification {
     Notification {
-        id: id_millis.to_string(),
+        id,
         r#type: severity,
         title: title.to_string(),
         message: message.to_string(),
@@ -151,7 +151,7 @@ pub fn notification(
 }
 ```
 
-The **one** message that both deliveries send, for one domain. The id is the time in milliseconds as text. `metric` starts empty: a breach fills it in, a manual alert does not.
+The **one** message that both deliveries send, for one domain. The caller picks the id: `Alerts` writes the time in milliseconds, a dash, then a counter, e.g. `1757251200000-0`. Two domains of one building get two messages in the same millisecond, and the bell tells items apart by id, so the counter keeps them different. `metric` starts empty: a breach fills it in, a manual alert does not.
 
 ```rust
 pub fn breach_message(alert: &AlertEvent) -> String {
@@ -472,7 +472,7 @@ Example: room `r1` of building `b1` ("HQ", room "Lab 2") reaches 31 °C, limit 2
 | 6 | Key `alert:temperature:b1:r1` |
 | 8 | Message `HQ : Lab 2 Temperature is 31 °C (above maximum)`. Push title `Temperature Alert - HQ` |
 | 9 | Header = base64 of `{"sub":"system:notification-service","memberships":[]}` |
-| 11 | `{"id":"1700000000123","type":"danger","title":"Temperature Alert - HQ","message":"HQ : Lab 2 Temperature is 31 °C (above maximum)","timestamp":"2023-11-14T22:13:20.123Z","domainName":"eng","metric":"temperature"}` |
+| 11 | `{"id":"1700000000123-0","type":"danger","title":"Temperature Alert - HQ","message":"HQ : Lab 2 Temperature is 31 °C (above maximum)","timestamp":"2023-11-14T22:13:20.123Z","domainName":"eng","metric":"temperature"}` |
 | 13 | `["ada"]` |
 | 14 | Ada's 2 subscriptions |
 | 15 | 2 encrypted POSTs, same JSON as step 11 |

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use telemetry_schema::AlertEvent;
 
@@ -38,6 +39,7 @@ pub struct Alerts {
     domain_directory: Arc<dyn DomainDirectory>,
     push: Arc<Push>,
     clock: Arc<dyn Clock>,
+    sent_count: AtomicU64,
 }
 
 impl Alerts {
@@ -54,6 +56,7 @@ impl Alerts {
             domain_directory,
             push,
             clock,
+            sent_count: AtomicU64::new(0),
         }
     }
 
@@ -108,10 +111,10 @@ impl Alerts {
             BreachOutcome::Unroutable
         } else {
             let title = breach_push_title(&alert);
-            self.deliver(&domains, Some(&alert.metric), |now, domain_name| {
+            self.deliver(&domains, Some(&alert.metric), |id, now, domain_name| {
                 Notification {
                     metric: Some(alert.metric.clone()),
-                    ..notification(now, now, Severity::Danger, &title, &message, domain_name)
+                    ..notification(id, now, Severity::Danger, &title, &message, domain_name)
                 }
             })
             .await;
@@ -161,8 +164,8 @@ impl Alerts {
             ));
         }
 
-        self.deliver(&permitted, notification_type, |now, domain_name| {
-            notification(now, now, severity, "Ambitwin Alert", message, domain_name)
+        self.deliver(&permitted, notification_type, |id, now, domain_name| {
+            notification(id, now, severity, "Ambitwin Alert", message, domain_name)
         })
         .await;
         Ok(())
@@ -173,10 +176,13 @@ impl Alerts {
         &self,
         domains: &[String],
         push_type: Option<&str>,
-        build: impl Fn(i64, &str) -> Notification,
+        build: impl Fn(String, i64, &str) -> Notification,
     ) {
         for domain_name in domains {
-            let sent = build(self.clock.now_millis(), domain_name);
+            let now = self.clock.now_millis();
+            // the counter keeps ids apart when several messages share a millisecond
+            let id = format!("{now}-{}", self.sent_count.fetch_add(1, Ordering::Relaxed));
+            let sent = build(id, now, domain_name);
             self.publish(&sent).await;
             self.push.to_domain(&sent, domain_name, push_type).await;
         }
@@ -652,6 +658,21 @@ mod tests {
         let published = published(&fixture);
         assert_eq!(published.len(), 1);
         assert_eq!(published[0].domain_name, "domain-b");
+    }
+
+    #[tokio::test]
+    async fn messages_built_in_the_same_millisecond_get_different_ids() {
+        let fixture = fixture(StubDirectory::returning("b1", &["domain-a", "domain-b"]));
+
+        fixture
+            .alerts
+            .trigger(Some("hi"), None, Some("b1"), None, &every_domain())
+            .await
+            .unwrap();
+
+        let published = published(&fixture);
+        assert_eq!(published.len(), 2);
+        assert_ne!(published[0].id, published[1].id);
     }
 
     #[tokio::test]
