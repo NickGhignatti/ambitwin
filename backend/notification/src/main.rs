@@ -20,6 +20,10 @@ use notification::service::preferences::Preferences;
 use notification::service::push::Push;
 use notification::state::AppState;
 
+fn env_or(name: &str, default: &str) -> String {
+    env::var(name).unwrap_or_else(|_| default.to_string())
+}
+
 async fn shutdown_signal() {
     let ctrl_c = async {
         tokio::signal::ctrl_c()
@@ -27,15 +31,12 @@ async fn shutdown_signal() {
             .expect("failed to install Ctrl+C handler");
     };
 
-    #[cfg(unix)]
     let terminate = async {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("failed to install signal handler")
             .recv()
             .await;
     };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
 
     tokio::select! {
         _ = ctrl_c => {},
@@ -47,12 +48,10 @@ async fn shutdown_signal() {
 async fn main() {
     env_logger::Builder::from_env(Env::default().default_filter_or("info")).init();
 
-    let mongo_uri = env::var("MONGO_URI")
-        .unwrap_or_else(|_| "mongodb://localhost:27017/notificationdb".to_string());
-    let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://localhost:6379".to_string());
-    let twin_url =
-        env::var("DIGITAL_TWIN_URL").unwrap_or_else(|_| "http://localhost:3000".to_string());
-    let brokers = env::var("KAFKA_BROKERS").unwrap_or_else(|_| "kafka:9092".to_string());
+    let mongo_uri = env_or("MONGO_URI", "mongodb://localhost:27017/notificationdb");
+    let redis_url = env_or("REDIS_URL", "redis://localhost:6379");
+    let twin_url = env_or("DIGITAL_TWIN_URL", "http://localhost:3000");
+    let brokers = env_or("KAFKA_BROKERS", "kafka:9092");
     let vapid_public_key = env::var("VAPID_PUBLIC_KEY").unwrap_or_default();
     let vapid_private_key = env::var("VAPID_PRIVATE_KEY").unwrap_or_default();
 
@@ -97,19 +96,16 @@ async fn main() {
     };
 
     let app = build_router(state);
-    let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
-    if let Ok(listener) = TcpListener::bind(format!("0.0.0.0:{port}")).await {
-        info!("Notification Service started on port {port}");
-        if let Err(e) = axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(shutdown_signal())
+    let port = env_or("PORT", "3000");
+    let listener = TcpListener::bind(format!("0.0.0.0:{port}"))
         .await
-        {
-            error!("Failed to serve: {e}");
-        }
-    } else {
-        error!("Failed to bind to port {port}");
-    }
+        .unwrap_or_else(|error| panic!("Failed to bind to port {port}: {error}"));
+    info!("Notification Service started on port {port}");
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .expect("Failed to serve");
 }
