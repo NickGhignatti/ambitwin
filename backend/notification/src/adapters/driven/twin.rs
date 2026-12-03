@@ -18,9 +18,7 @@ pub struct TwinDirectory {
     gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
-/// Spreads a fleet's retries instead of having every pod come back at the same
-/// instant. Taken from the clock rather than a `rand` dependency: this needs to
-/// be uneven, not unpredictable.
+/// Jittered from the clock so pods do not retry in step; uneven is enough, so no `rand`.
 fn backoff() -> Duration {
     let jitter = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -42,9 +40,7 @@ impl TwinDirectory {
         }
     }
 
-    /// One lookup per building at a time. Without this, N concurrent misses on
-    /// the same building become N requests — precisely when digital-twin is
-    /// already slow enough for them to pile up.
+    /// One lookup per building at a time, so concurrent misses make one request.
     fn gate(&self, building_name: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.gates
             .lock()
