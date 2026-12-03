@@ -152,6 +152,7 @@ impl Cooldown for InMemoryCooldown {
     }
 }
 
+#[derive(Default)]
 pub struct StubDirectory {
     pub domains: HashMap<String, Vec<String>>,
     pub fails: bool,
@@ -165,25 +166,19 @@ impl StubDirectory {
                 building.to_string(),
                 domains.iter().map(|domain| domain.to_string()).collect(),
             )]),
-            fails: false,
-            calls: Mutex::new(Vec::new()),
+            ..Self::default()
         }
     }
 
     pub fn failing() -> Self {
         StubDirectory {
-            domains: HashMap::new(),
             fails: true,
-            calls: Mutex::new(Vec::new()),
+            ..Self::default()
         }
     }
 
     pub fn empty() -> Self {
-        StubDirectory {
-            domains: HashMap::new(),
-            fails: false,
-            calls: Mutex::new(Vec::new()),
-        }
+        Self::default()
     }
 }
 
