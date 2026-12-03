@@ -10,17 +10,13 @@ use crate::state::AppState;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct IncomingKeys {
-    #[serde(default)]
     pub p256dh: Option<String>,
-    #[serde(default)]
     pub auth: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct IncomingSubscription {
-    #[serde(default)]
     pub endpoint: Option<String>,
-    #[serde(default)]
     pub keys: Option<IncomingKeys>,
 }
 

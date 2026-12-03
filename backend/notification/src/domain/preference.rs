@@ -70,7 +70,7 @@ impl PreferenceUpdate {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PreferenceEntry {
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type")]
     pub notification_type: Option<String>,
     #[serde(default)]
     pub enabled: bool,
@@ -78,13 +78,10 @@ pub struct PreferenceEntry {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PreferenceRequest {
-    #[serde(default)]
     pub preferences: Option<Vec<PreferenceEntry>>,
-    #[serde(default)]
     pub types: Option<Vec<String>>,
-    #[serde(default)]
     pub enabled: Option<bool>,
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type")]
     pub notification_type: Option<String>,
 }
 
