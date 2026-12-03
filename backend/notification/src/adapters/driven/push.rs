@@ -92,25 +92,14 @@ impl PushSender for WebPushSender {
         subscription: &WebPushSubscription,
         payload: &Notification,
     ) -> PushOutcome {
-        let body = match serde_json::to_vec(payload) {
-            Ok(body) => body,
-            Err(e) => {
-                log::error!("Push failed: {e}");
-                return PushOutcome::Failed;
-            }
+        let status = async {
+            let body = serde_json::to_vec(payload)?;
+            self.post(self.encrypt(subscription, &body)?).await
         };
 
-        let message = match self.encrypt(subscription, &body) {
-            Ok(message) => message,
-            Err(e) => {
-                log::error!("Push failed: {e}");
-                return PushOutcome::Failed;
-            }
-        };
-
-        match self.post(message).await {
+        match status.await {
             // 403 is a rejected VAPID signature, not a dead device: deleting on it would drop every subscription.
-            Ok(404) | Ok(410) => PushOutcome::SubscriptionGone,
+            Ok(404 | 410) => PushOutcome::SubscriptionGone,
             Ok(status) if (200..300).contains(&status) => PushOutcome::Delivered,
             Ok(status) => {
                 log::error!("Push failed: {status}");
