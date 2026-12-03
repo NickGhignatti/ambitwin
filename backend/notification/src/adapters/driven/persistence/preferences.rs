@@ -115,29 +115,23 @@ impl PreferenceStore for MongoPreferences {
     async fn set(&self, update: &PreferenceUpdate) -> anyhow::Result<()> {
         let owner = owner(&update.account_name, &update.domain_name);
 
-        self.collection
-            .update_one(
-                owner.clone(),
-                doc! { "$pull": { "preferences": { "notificationType": &update.notification_type } } },
-            )
-            .await?;
-
+        // one pipeline update: a separate pull and push interleave and store the type twice
+        let other_types = doc! { "$filter": {
+            "input": { "$ifNull": ["$preferences", []] },
+            "cond": { "$ne": ["$$this.notificationType", &update.notification_type] },
+        } };
         self.collection
             .update_one(
                 owner,
-                doc! {
-                    "$setOnInsert": {
-                        "accountName": &update.account_name,
-                        "domainName": &update.domain_name,
-                        "createdAt": DateTime::now(),
-                    },
-                    "$push": {
-                        "preferences": {
-                            "notificationType": &update.notification_type,
-                            "isSubscribed": update.enabled,
-                        }
-                    },
-                },
+                vec![doc! { "$set": {
+                    "accountName": &update.account_name,
+                    "domainName": &update.domain_name,
+                    "createdAt": { "$ifNull": ["$createdAt", "$$NOW"] },
+                    "preferences": { "$concatArrays": [other_types, [{
+                        "notificationType": &update.notification_type,
+                        "isSubscribed": update.enabled,
+                    }]] },
+                } }],
             )
             .upsert(true)
             .await?;

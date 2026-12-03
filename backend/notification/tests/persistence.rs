@@ -137,6 +137,21 @@ async fn distinct_types_coexist_on_one_account_and_domain() {
 }
 
 #[tokio::test]
+async fn concurrent_writes_for_the_same_type_store_it_once() {
+    let (_, preferences) = stores().await;
+    let updates: Vec<_> = (0..40)
+        .map(|i| update("ada", "eng", "temperature", i % 2 == 0))
+        .collect();
+
+    futures::future::try_join_all(updates.iter().map(|update| preferences.set(update)))
+        .await
+        .unwrap();
+
+    let stored = preferences.find_by_account("ada").await.unwrap();
+    assert_eq!(stored[0].preferences.len(), 1);
+}
+
+#[tokio::test]
 async fn reading_preferences_returns_only_that_accounts_records() {
     let (_, preferences) = stores().await;
 

@@ -931,30 +931,28 @@ pub fn resolve_strict(...)   // used by POST /preferences
 ```rust
 async fn set(&self, update: &PreferenceUpdate) -> anyhow::Result<()> {
     let owner = owner(&update.account_name, &update.domain_name);
-
+    let other_types = doc! { "$filter": {
+        "input": { "$ifNull": ["$preferences", []] },
+        "cond": { "$ne": ["$$this.notificationType", &update.notification_type] },
+    } };
     self.collection
-        .update_one(owner.clone(),
-            doc! { "$pull": { "preferences": { "notificationType": &update.notification_type } } })
-        .await?;
-
-    self.collection
-        .update_one(owner,
-            doc! {
-                "$setOnInsert": { "accountName": …, "domainName": …, "createdAt": DateTime::now() },
-                "$push": { "preferences": { "notificationType": &update.notification_type, "isSubscribed": update.enabled } },
-            })
+        .update_one(owner, vec![doc! { "$set": {
+            "accountName": …, "domainName": …,
+            "createdAt": { "$ifNull": ["$createdAt", "$$NOW"] },
+            "preferences": { "$concatArrays": [other_types, [{ "notificationType": …, "isSubscribed": update.enabled }]] },
+        } }])
         .upsert(true)
         .await?;
     Ok(())
 }
 ```
 
-Two writes on the one document of {account, domain}:
+One write on the one document of {account, domain}, an update pipeline:
 
-1. `$pull` any entry with this `notificationType`.
-2. `$push` the new `{notificationType, isSubscribed}`. `upsert` creates the document on the first write, and `$setOnInsert` sets `createdAt` only then.
+1. Keep every entry whose `notificationType` is another type.
+2. Append the new `{notificationType, isSubscribed}`. `upsert` creates the document on the first write; `createdAt` keeps its value, or takes the current time when there is none.
 
-So writing the same switch twice leaves **one** entry. The two writes are not atomic: a crash between them leaves the type missing, which reads as off.
+Mongo applies one update to one document atomically, so two requests for the same switch at once (a double click) still leave **one** entry. With a separate `$pull` and `$push` they interleaved and stored the type twice.
 
 `apply` writes updates one after the other and **stops at the first error**, so a list can be half applied.
 
@@ -1168,7 +1166,6 @@ just test notification-integration   # tests/*.rs against throwaway Kafka, Mongo
 - **`alerts.dlq` has no reader.** Parked records stay there until the topic's retention removes them.
 - **The cooldown check is not atomic.** Read, deliver, then set: two copies of one breach handled together both deliver.
 - **A long breach alerts every 5 minutes.** `telemetry` sends one record per breaching reading, and nothing marks the end of a breach.
-- **Preference writes are two steps.** A crash between `$pull` and `$push` loses that switch, which then reads as off.
 - **A forbidden domain on `/subscribe` still stores the device.** The answer is `403`, which can read as "nothing stored".
 - **The owner cache and its gates are never emptied.** Each building name ever looked up keeps an entry and a lock for the life of the process.
 - **The push contact address is fixed in code.** The VAPID `sub` claim is `mailto:admin@kubeet.dev`, with no setting to change it.
