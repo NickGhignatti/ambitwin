@@ -87,12 +87,7 @@ async fn main() {
         Arc::new(SystemClock),
     ));
 
-    let listener_alerts = alerts.clone();
-    tokio::spawn(async move {
-        if let Err(e) = alert_listener::listen(&brokers, listener_alerts).await {
-            error!("[Event] Alert listener stopped: {e:?}");
-        }
-    });
+    tokio::spawn(alert_listener::listen(brokers, alerts.clone()));
 
     let state = AppState {
         alerts,

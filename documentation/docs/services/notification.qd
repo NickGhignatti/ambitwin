@@ -505,9 +505,9 @@ Before subscribing, `ensure_topics` creates `alerts` and `alerts.dlq` (1 partiti
 ### The loop that never ends
 
 ```rust
-pub async fn listen(brokers: &str, alerts: Arc<Alerts>) -> anyhow::Result<()> {
+pub async fn listen(brokers: String, alerts: Arc<Alerts>) {
     loop {
-        match consume(brokers, alerts.clone()).await {
+        match consume(&brokers, alerts.clone()).await {
             Ok(()) => log::warn!("[Event] Alert stream ended, reconnecting"),
             Err(e) => log::error!("[Event] Alert consumer failed: {e}"),
         }
@@ -516,7 +516,7 @@ pub async fn listen(brokers: &str, alerts: Arc<Alerts>) -> anyhow::Result<()> {
 }
 ```
 
-Any ending (clean or error) waits 5 seconds and starts again. A broker that is down at start is not fatal: the listener retries every 5 s.
+Any ending (clean or error) waits 5 seconds and starts again. A broker that is down at start is not fatal: the listener retries every 5 s. `listen` never returns, so it has no `Result`: `main` spawns it as it is.
 
 ### 16 at a time
 
@@ -601,8 +601,8 @@ async fn handle(alerts: &Alerts, payload: Option<&[u8]>) -> Disposition {
     let outcome = alerts.on_breach(raw).await;
     metrics::record_alert_consumed(outcome.label());
 
-    match outcome.label() {
-        label @ ("invalid" | "failed") => Disposition::Park(label),
+    match outcome {
+        BreachOutcome::Invalid | BreachOutcome::Failed => Disposition::Park(outcome.label()),
         _ => Disposition::Settled,
     }
 }

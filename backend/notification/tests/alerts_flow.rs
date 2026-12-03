@@ -163,10 +163,7 @@ async fn a_breach_produced_while_nobody_listens_is_still_delivered_on_return() {
     let observer = next_notification().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    let listener = {
-        let alerts = alerts.clone();
-        tokio::spawn(async move { alert_listener::listen(&brokers(), alerts).await })
-    };
+    let listener = tokio::spawn(alert_listener::listen(brokers(), alerts.clone()));
 
     let notification = observer
         .await
@@ -293,10 +290,7 @@ async fn an_alert_that_can_never_be_handled_is_parked_rather_than_dropped() {
     );
     produce(poison.clone()).await;
 
-    let listener = {
-        let alerts = alerts.clone();
-        tokio::spawn(async move { alert_listener::listen(&brokers(), alerts).await })
-    };
+    let listener = tokio::spawn(alert_listener::listen(brokers(), alerts.clone()));
 
     let (payload, reason) = parked_for(&dlq, &building).await;
 

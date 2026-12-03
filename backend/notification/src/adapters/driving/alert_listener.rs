@@ -13,7 +13,7 @@ use rdkafka::{ClientConfig, Offset, TopicPartitionList};
 
 use crate::adapters::metrics;
 use crate::domain::{ALERTS_DLQ_TOPIC, ALERTS_TOPIC};
-use crate::service::alerts::Alerts;
+use crate::service::alerts::{Alerts, BreachOutcome};
 
 pub const GROUP_ID: &str = "alerts";
 
@@ -81,9 +81,9 @@ impl Watermarks {
     }
 }
 
-pub async fn listen(brokers: &str, alerts: Arc<Alerts>) -> anyhow::Result<()> {
+pub async fn listen(brokers: String, alerts: Arc<Alerts>) {
     loop {
-        match consume(brokers, alerts.clone()).await {
+        match consume(&brokers, alerts.clone()).await {
             Ok(()) => log::warn!("[Event] Alert stream ended, reconnecting"),
             Err(e) => log::error!("[Event] Alert consumer failed: {e}"),
         }
@@ -224,10 +224,9 @@ async fn handle(alerts: &Alerts, payload: Option<&[u8]>) -> Disposition {
     let outcome = alerts.on_breach(raw).await;
     metrics::record_alert_consumed(outcome.label());
 
-    match outcome.label() {
-        // Malformed beyond parsing, or a dependency was down. Neither is
-        // fixed by reading the same record again in a moment.
-        label @ ("invalid" | "failed") => Disposition::Park(label),
+    match outcome {
+        // retrying in place will not fix a malformed record or a down dependency
+        BreachOutcome::Invalid | BreachOutcome::Failed => Disposition::Park(outcome.label()),
         _ => Disposition::Settled,
     }
 }
