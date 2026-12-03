@@ -124,16 +124,16 @@ impl PreferenceRequest {
             return updates;
         }
         let enabled = self.enabled != Some(false);
-        match self.listed() {
-            Some(types) => types
-                .iter()
-                .map(|t| PreferenceUpdate::new(account_name, domain_name, Some(t), enabled))
-                .collect(),
-            None => NOTIFICATION_TYPES
-                .iter()
-                .map(|t| PreferenceUpdate::new(account_name, domain_name, Some(t), enabled))
-                .collect(),
-        }
+        let types: Vec<&str> = match self.listed() {
+            Some(listed) => listed.iter().map(String::as_str).collect(),
+            None => NOTIFICATION_TYPES.to_vec(),
+        };
+        types
+            .into_iter()
+            .map(|notification_type| {
+                PreferenceUpdate::new(account_name, domain_name, Some(notification_type), enabled)
+            })
+            .collect()
     }
 
     /// `POST /preferences` rules: `enabled` and a type (one, a list, or per entry) are required.
@@ -150,33 +150,24 @@ impl PreferenceRequest {
         if let Some(updates) = self.explicit(account_name, domain_name) {
             return updates;
         }
-        match self.listed() {
-            Some(types) => {
-                let enabled = self
-                    .enabled
-                    .ok_or_else(|| parameter_is_required("enabled"))?;
-                types
-                    .iter()
-                    .map(|t| PreferenceUpdate::new(account_name, domain_name, Some(t), enabled))
-                    .collect()
-            }
-            None => {
-                let enabled = self
-                    .enabled
-                    .ok_or_else(|| parameter_is_required("enabled"))?;
-                let notification_type = self
-                    .notification_type
+        let enabled = self
+            .enabled
+            .ok_or_else(|| parameter_is_required("enabled"))?;
+        let types: Vec<&str> = match self.listed() {
+            Some(listed) => listed.iter().map(String::as_str).collect(),
+            None => vec![
+                self.notification_type
                     .as_deref()
-                    .filter(|t| !t.is_empty())
-                    .ok_or_else(|| parameter_is_required("type"))?;
-                Ok(vec![PreferenceUpdate::new(
-                    account_name,
-                    domain_name,
-                    Some(notification_type),
-                    enabled,
-                )?])
-            }
-        }
+                    .filter(|named| !named.is_empty())
+                    .ok_or_else(|| parameter_is_required("type"))?,
+            ],
+        };
+        types
+            .into_iter()
+            .map(|notification_type| {
+                PreferenceUpdate::new(account_name, domain_name, Some(notification_type), enabled)
+            })
+            .collect()
     }
 }
 
