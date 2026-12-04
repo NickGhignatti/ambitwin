@@ -57,7 +57,7 @@
     "eslint": "^10.5.0",
     "eslint-plugin-playwright": "^2.3.0",
     "eslint-plugin-vue": "~10.9.2",
-    "happy-dom": "^20.10.6",
+    "happy-dom": "^21.0.4",
     "jiti": "^2.6.1",
     "npm-run-all2": "^9.0.2",
     "path-browserify": "^1.0.1",
@@ -71,7 +71,7 @@
   },
   "overrides": {
     "socket.io-parser": ">=4.2.6",
-    "ws": ">=8.20.1",
+    "ws": ">=8.23.0",
     "flatted": ">=3.4.2",
     "js-cookie": ">3.0.5",
     "minimatch": ">=3.1.4",
