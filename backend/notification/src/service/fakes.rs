@@ -156,7 +156,7 @@ impl Cooldown for InMemoryCooldown {
 pub struct StubDirectory {
     pub domains: HashMap<String, Vec<String>>,
     pub fails: bool,
-    pub calls: Mutex<Vec<(String, String)>>,
+    pub calls: Mutex<Vec<String>>,
 }
 
 impl StubDirectory {
@@ -184,15 +184,8 @@ impl StubDirectory {
 
 #[async_trait]
 impl DomainDirectory for StubDirectory {
-    async fn domains_for_building(
-        &self,
-        building_name: &str,
-        claims_header: &str,
-    ) -> anyhow::Result<Vec<String>> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((building_name.to_string(), claims_header.to_string()));
+    async fn domains_for_building(&self, building_name: &str) -> anyhow::Result<Vec<String>> {
+        self.calls.lock().unwrap().push(building_name.to_string());
         if self.fails {
             anyhow::bail!("Twin lookup failed for building {building_name}");
         }

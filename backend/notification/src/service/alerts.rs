@@ -5,7 +5,7 @@ use telemetry_schema::AlertEvent;
 
 use crate::domain::{
     Audience, COOLDOWN_SECONDS, DomainError, Notification, Severity, breach_cooldown_key,
-    breach_message, breach_push_title, notification, system_claims_header,
+    breach_message, breach_push_title, notification,
 };
 use crate::service::ports::{Clock, Cooldown, DomainDirectory, NotificationBus};
 use crate::service::push::Push;
@@ -90,11 +90,7 @@ impl Alerts {
 
         let message = breach_message(&alert);
         let building = alert.building_id.as_str();
-        let domains = match self
-            .domain_directory
-            .domains_for_building(building, &system_claims_header())
-            .await
-        {
+        let domains = match self.domain_directory.domains_for_building(building).await {
             Ok(domains) => unique_non_empty(&domains),
             Err(e) => {
                 log::error!("[Event] Failed to resolve domains for building {building}: {e:?}");
@@ -150,12 +146,8 @@ impl Alerts {
                 DomainError::Validation("Missing required field: buildingName".to_string())
             })?;
 
-        let domains = unique_non_empty(
-            &self
-                .domain_directory
-                .domains_for_building(building, &system_claims_header())
-                .await?,
-        );
+        let domains =
+            unique_non_empty(&self.domain_directory.domains_for_building(building).await?);
 
         let permitted = permitted_by(&domains, audience);
         if permitted.is_empty() && !domains.is_empty() {
@@ -547,17 +539,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_lookup_uses_the_system_identity() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        fixture.alerts.on_breach(&breach()).await;
-
-        let calls = fixture.directory.calls.lock().unwrap();
-        assert_eq!(calls[0].0, "b1");
-        assert_eq!(calls[0].1, system_claims_header());
-    }
-
-    #[tokio::test]
     async fn the_listener_survives_a_malformed_message_and_handles_the_next_one() {
         let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
 
@@ -609,22 +590,6 @@ mod tests {
         let published = published(&fixture);
         assert_eq!(published[0].message, "Manual Alert Triggered");
         assert_eq!(published[0].r#type, Severity::Danger);
-    }
-
-    #[tokio::test]
-    async fn triggering_looks_up_the_buildings_domains_as_notification_itself() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        fixture
-            .alerts
-            .trigger(Some("hi"), None, Some("b1"), None, &every_domain())
-            .await
-            .unwrap();
-
-        assert_eq!(
-            fixture.directory.calls.lock().unwrap()[0].1,
-            system_claims_header()
-        );
     }
 
     #[tokio::test]

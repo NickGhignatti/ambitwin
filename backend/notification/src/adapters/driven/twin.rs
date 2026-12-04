@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::domain::CLAIMS_HEADER;
+use crate::domain::{CLAIMS_HEADER, system_claims_header};
 use crate::service::ports::DomainDirectory;
 
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -51,17 +51,18 @@ impl TwinDirectory {
     }
 
     /// Retries once on a transport error or 5xx; a 404 means the building is not there.
-    async fn fetch(&self, building_name: &str, claims_header: &str) -> anyhow::Result<Vec<String>> {
+    async fn fetch(&self, building_name: &str) -> anyhow::Result<Vec<String>> {
         let url = format!(
             "{}/domain/{}",
             self.base_url,
             urlencoding::encode(building_name)
         );
 
+        let claims_header = system_claims_header();
         let request = || {
             self.client
                 .get(&url)
-                .header(CLAIMS_HEADER, claims_header)
+                .header(CLAIMS_HEADER, &claims_header)
                 .send()
         };
         let mut outcome = request().await;
@@ -96,11 +97,7 @@ impl TwinDirectory {
 
 #[async_trait]
 impl DomainDirectory for TwinDirectory {
-    async fn domains_for_building(
-        &self,
-        building_name: &str,
-        claims_header: &str,
-    ) -> anyhow::Result<Vec<String>> {
+    async fn domains_for_building(&self, building_name: &str) -> anyhow::Result<Vec<String>> {
         if let Some(domains) = self.cached(building_name) {
             return Ok(domains);
         }
@@ -112,7 +109,7 @@ impl DomainDirectory for TwinDirectory {
             return Ok(domains);
         }
 
-        let domains = self.fetch(building_name, claims_header).await?;
+        let domains = self.fetch(building_name).await?;
         if !domains.is_empty() {
             self.remember(building_name, &domains);
         }
@@ -131,17 +128,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_building_resolves_to_its_domains() {
+    async fn a_building_resolves_to_its_domains_asked_as_notification_itself() {
         let server = server().await;
         Mock::given(method("GET"))
             .and(path("/domain/b1"))
-            .and(header(CLAIMS_HEADER, "claims"))
+            .and(header(CLAIMS_HEADER, system_claims_header()))
             .respond_with(ResponseTemplate::new(200).set_body_json(["domain-a", "domain-b"]))
             .mount(&server)
             .await;
 
         let domains = TwinDirectory::new(server.uri())
-            .domains_for_building("b1", "claims")
+            .domains_for_building("b1")
             .await
             .unwrap();
 
@@ -158,7 +155,7 @@ mod tests {
             .await;
 
         let domains = TwinDirectory::new(server.uri())
-            .domains_for_building("main hall", "claims")
+            .domains_for_building("main hall")
             .await
             .unwrap();
 
@@ -176,7 +173,7 @@ mod tests {
 
         let started = std::time::Instant::now();
         let result = TwinDirectory::new(server.uri())
-            .domains_for_building("b1", "claims")
+            .domains_for_building("b1")
             .await;
 
         assert!(result.is_err());
@@ -194,14 +191,8 @@ mod tests {
             .await;
 
         let directory = TwinDirectory::new(server.uri());
-        let first = directory
-            .domains_for_building("b1", "claims")
-            .await
-            .unwrap();
-        let second = directory
-            .domains_for_building("b1", "claims")
-            .await
-            .unwrap();
+        let first = directory.domains_for_building("b1").await.unwrap();
+        let second = directory.domains_for_building("b1").await.unwrap();
 
         assert_eq!(first, second);
         assert_eq!(second, vec!["domain-a"]);
@@ -224,17 +215,11 @@ mod tests {
         let directory = TwinDirectory::new(server.uri());
 
         assert_eq!(
-            directory
-                .domains_for_building("b1", "claims")
-                .await
-                .unwrap(),
+            directory.domains_for_building("b1").await.unwrap(),
             vec!["domain-a"]
         );
         assert_eq!(
-            directory
-                .domains_for_building("b2", "claims")
-                .await
-                .unwrap(),
+            directory.domains_for_building("b2").await.unwrap(),
             vec!["domain-b"]
         );
     }
@@ -252,14 +237,14 @@ mod tests {
         let directory = TwinDirectory::new(server.uri());
         assert!(
             directory
-                .domains_for_building("b1", "claims")
+                .domains_for_building("b1")
                 .await
                 .unwrap()
                 .is_empty()
         );
         assert!(
             directory
-                .domains_for_building("b1", "claims")
+                .domains_for_building("b1")
                 .await
                 .unwrap()
                 .is_empty()
@@ -279,18 +264,8 @@ mod tests {
             .await;
 
         let directory = TwinDirectory::new(server.uri());
-        assert!(
-            directory
-                .domains_for_building("b1", "claims")
-                .await
-                .is_err()
-        );
-        assert!(
-            directory
-                .domains_for_building("b1", "claims")
-                .await
-                .is_err()
-        );
+        assert!(directory.domains_for_building("b1").await.is_err());
+        assert!(directory.domains_for_building("b1").await.is_err());
     }
 
     #[tokio::test]
@@ -304,7 +279,7 @@ mod tests {
 
         assert!(
             TwinDirectory::new(server.uri())
-                .domains_for_building("b1", "claims")
+                .domains_for_building("b1")
                 .await
                 .is_err()
         );
@@ -328,7 +303,7 @@ mod tests {
             .await;
 
         let domains = TwinDirectory::new(server.uri())
-            .domains_for_building("b1", "claims")
+            .domains_for_building("b1")
             .await
             .unwrap();
 
@@ -347,7 +322,7 @@ mod tests {
 
         assert!(
             TwinDirectory::new(server.uri())
-                .domains_for_building("b1", "claims")
+                .domains_for_building("b1")
                 .await
                 .is_err()
         );
@@ -371,7 +346,7 @@ mod tests {
         let lookups: Vec<_> = (0..5)
             .map(|_| {
                 let directory = directory.clone();
-                tokio::spawn(async move { directory.domains_for_building("b1", "claims").await })
+                tokio::spawn(async move { directory.domains_for_building("b1").await })
             })
             .collect();
 
@@ -400,11 +375,11 @@ mod tests {
         let started = Instant::now();
         let first = {
             let directory = directory.clone();
-            tokio::spawn(async move { directory.domains_for_building("b1", "claims").await })
+            tokio::spawn(async move { directory.domains_for_building("b1").await })
         };
         let second = {
             let directory = directory.clone();
-            tokio::spawn(async move { directory.domains_for_building("b2", "claims").await })
+            tokio::spawn(async move { directory.domains_for_building("b2").await })
         };
         first.await.unwrap().unwrap();
         second.await.unwrap().unwrap();

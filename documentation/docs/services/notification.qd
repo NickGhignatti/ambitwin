@@ -107,7 +107,7 @@ pub trait PreferenceStore    { find_by_account, set, accounts_subscribed_to }
 pub trait PushSender         { send(subscription, payload) -> PushOutcome }
 pub trait NotificationBus    { publish(notification) }
 pub trait Cooldown           { is_active(key), start(key, seconds) }
-pub trait DomainDirectory    { domains_for_building(building_name, claims_header) }
+pub trait DomainDirectory    { domains_for_building(building_name) }
 pub trait Clock              { now_millis() }
 ```
 
@@ -300,7 +300,7 @@ Is the cooldown key set? Yes: `Suppressed`, stop. Not set: go on. Redis failed: 
     let building = alert.building_id.as_str();
     let domains = match self
         .domain_directory
-        .domains_for_building(building, &system_claims_header())
+        .domains_for_building(building)
         .await
     {
         Ok(domains) => unique_non_empty(&domains),
@@ -452,7 +452,7 @@ Example: room `r1` of building `b1` ("HQ", room "Lab 2") reaches 31 °C, limit 2
         A->>R: GET alert:temperature:b1:r1
         R-->>A: none
         A->>A: breach_message(alert)
-        A->>T: domains_for_building(b1, system claims)
+        A->>T: domains_for_building(b1), asked as notification
         T-->>A: eng, from cache or GET /domain/b1
         loop each domain
             A->>R: PUBLISH notifications, Notification with metric
@@ -726,7 +726,7 @@ The same lookup pattern as in [Socket](socket.qd), with one difference in how it
 const TIMEOUT: Duration = Duration::from_secs(2);
 const TTL: Duration = Duration::from_secs(15 * 60);
 
-async fn domains_for_building(&self, building_name: &str, claims_header: &str) -> anyhow::Result<Vec<String>> {
+async fn domains_for_building(&self, building_name: &str) -> anyhow::Result<Vec<String>> {
     if let Some(domains) = self.cached(building_name) {
         return Ok(domains);
     }
@@ -738,7 +738,7 @@ async fn domains_for_building(&self, building_name: &str, claims_header: &str) -
         return Ok(domains);
     }
 
-    let domains = self.fetch(building_name, claims_header).await?;
+    let domains = self.fetch(building_name).await?;
     if !domains.is_empty() {
         self.remember(building_name, &domains);
     }
@@ -753,7 +753,7 @@ async fn domains_for_building(&self, building_name: &str, claims_header: &str) -
 
 ```rust
 let url = format!("{}/domain/{}", self.base_url, urlencoding::encode(building_name));
-// … GET with the claims header; on a network error or 5xx, wait 50 to 100 ms and try once more
+// … GET as `system_claims_header()`, never the caller's: the cache is per building; on a network error or 5xx, wait 50 to 100 ms and try once more
 if !response.status().is_success() {
     anyhow::bail!("Twin lookup failed for building {building_name}");
 }
@@ -1010,7 +1010,7 @@ A stored choice always wins: a document that already has the metric is not touch
         A->>A: message defaults to Manual Alert Triggered
         A->>A: type must parse as Severity, default danger
         A->>A: buildingName required
-        A->>T: domains_for_building(building, system header)
+        A->>T: domains_for_building(building), asked as notification
         T-->>A: domains
         A->>A: permitted_by(domains, audience)
         loop each permitted domain
