@@ -1,4 +1,4 @@
-use notification_schema::{NOTIFICATIONS_CHANNEL, Notification, Severity};
+use notification_schema::{NOTIFICATIONS_CHANNEL, Notification};
 
 const FIXTURE: &str = include_str!("../../fixtures/notification.json");
 
@@ -26,13 +26,6 @@ fn every_rejected_case_fails_to_parse() {
             case["reason"]
         );
     }
-}
-
-#[test]
-fn severity_parses_from_its_wire_name_only() {
-    assert_eq!("warning".parse::<Severity>().ok(), Some(Severity::Warning));
-    assert!("alert".parse::<Severity>().is_err());
-    assert!("Danger".parse::<Severity>().is_err());
 }
 
 #[test]

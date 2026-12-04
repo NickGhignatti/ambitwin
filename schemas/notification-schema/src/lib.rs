@@ -1,5 +1,3 @@
-use std::str::FromStr;
-
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 
 /// Redis channel notification publishes on and socket relays from.
@@ -11,14 +9,6 @@ pub enum Severity {
     Info,
     Warning,
     Danger,
-}
-
-impl FromStr for Severity {
-    type Err = serde_json::Error;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        serde_json::from_value(serde_json::Value::from(s))
-    }
 }
 
 /// One message for both deliveries: the in-app bell and the Web Push pop-up.
