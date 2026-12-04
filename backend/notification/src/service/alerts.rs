@@ -1,10 +1,11 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use telemetry_schema::AlertEvent;
 
 use crate::domain::{
-    Audience, COOLDOWN_SECONDS, DomainError, Notification, Severity, breach_cooldown_key,
-    breach_message, breach_push_title, notification, system_claims_header,
+    COOLDOWN_SECONDS, Notification, Severity, breach_cooldown_key, breach_message,
+    breach_push_title, notification,
 };
 use crate::service::ports::{Clock, Cooldown, DomainDirectory, NotificationBus};
 use crate::service::push::Push;
@@ -38,6 +39,7 @@ pub struct Alerts {
     domain_directory: Arc<dyn DomainDirectory>,
     push: Arc<Push>,
     clock: Arc<dyn Clock>,
+    sent_count: AtomicU64,
 }
 
 impl Alerts {
@@ -54,6 +56,7 @@ impl Alerts {
             domain_directory,
             push,
             clock,
+            sent_count: AtomicU64::new(0),
         }
     }
 
@@ -87,11 +90,7 @@ impl Alerts {
 
         let message = breach_message(&alert);
         let building = alert.building_id.as_str();
-        let domains = match self
-            .domain_directory
-            .domains_for_building(building, &system_claims_header())
-            .await
-        {
+        let domains = match self.domain_directory.domains_for_building(building).await {
             Ok(domains) => unique_non_empty(&domains),
             Err(e) => {
                 log::error!("[Event] Failed to resolve domains for building {building}: {e:?}");
@@ -107,13 +106,7 @@ impl Alerts {
             );
             BreachOutcome::Unroutable
         } else {
-            self.fan_out(
-                &message,
-                &breach_push_title(&alert),
-                &domains,
-                &alert.metric,
-            )
-            .await;
+            self.deliver(&domains, &alert, &message).await;
             BreachOutcome::Delivered
         };
 
@@ -123,64 +116,19 @@ impl Alerts {
         outcome
     }
 
-    pub async fn trigger(
-        &self,
-        message: Option<&str>,
-        kind: Option<&str>,
-        building_name: Option<&str>,
-        notification_type: Option<&str>,
-        claims_header: &str,
-        audience: &Audience,
-    ) -> Result<(), DomainError> {
-        let message = message
-            .filter(|m| !m.is_empty())
-            .unwrap_or("Manual Alert Triggered");
-        let severity = match kind.filter(|t| !t.is_empty()) {
-            Some(kind) => kind.parse().map_err(|_| {
-                DomainError::Validation("type must be one of: info, warning, danger".to_string())
-            })?,
-            None => Severity::Danger,
-        };
-        let building = building_name.filter(|b| !b.is_empty()).ok_or_else(|| {
-            DomainError::Validation("Missing required field: buildingName".to_string())
-        })?;
-
-        let domains = unique_non_empty(
-            &self
-                .domain_directory
-                .domains_for_building(building, claims_header)
-                .await
-                .map_err(DomainError::Internal)?,
-        );
-
-        let permitted = permitted_by(&domains, audience);
-        if permitted.is_empty() && !domains.is_empty() {
-            return Err(DomainError::Forbidden(
-                "Not a member of any domain for this building".to_string(),
-            ));
-        }
-
-        for domain_name in &permitted {
-            let now = self.clock.now_millis();
-            let sent = notification(now, now, severity, "Ambitwin Alert", message, domain_name);
-            self.publish(&sent).await;
-            self.push
-                .to_domain(&sent, domain_name, notification_type)
-                .await;
-        }
-        Ok(())
-    }
-
-    /// One bell message per domain, carrying the metric the browser filters on; push filters here.
-    async fn fan_out(&self, message: &str, push_title: &str, domains: &[String], metric: &str) {
+    /// Publishes one bell message per domain and pushes it to that domain's subscribers of the metric.
+    async fn deliver(&self, domains: &[String], alert: &AlertEvent, message: &str) {
+        let title = breach_push_title(alert);
         for domain_name in domains {
             let now = self.clock.now_millis();
+            // the counter keeps ids apart when several messages share a millisecond
+            let id = format!("{now}-{}", self.sent_count.fetch_add(1, Ordering::Relaxed));
             let sent = Notification {
-                metric: Some(metric.to_owned()),
-                ..notification(now, now, Severity::Danger, push_title, message, domain_name)
+                metric: Some(alert.metric.clone()),
+                ..notification(id, now, Severity::Danger, &title, message, domain_name)
             };
             self.publish(&sent).await;
-            self.push.to_domain(&sent, domain_name, Some(metric)).await;
+            self.push.to_domain(&sent, domain_name, &alert.metric).await;
         }
     }
 
@@ -191,17 +139,9 @@ impl Alerts {
     }
 }
 
-fn permitted_by(domains: &[String], audience: &Audience) -> Vec<String> {
-    domains
-        .iter()
-        .filter(|domain| audience.permits(domain))
-        .cloned()
-        .collect()
-}
-
 fn unique_non_empty(domains: &[String]) -> Vec<String> {
     let mut unique: Vec<String> = Vec::new();
-    for domain in domains.iter().filter(|d| !d.is_empty()) {
+    for domain in domains.iter().filter(|name| !name.is_empty()) {
         if !unique.contains(domain) {
             unique.push(domain.clone());
         }
@@ -326,20 +266,12 @@ mod tests {
         fixture.bus.published.lock().unwrap().clone()
     }
 
-    fn member_of(domains: &[&str]) -> Audience {
-        Audience::Domains(domains.iter().map(|d| d.to_string()).collect())
-    }
-
-    fn every_domain() -> Audience {
-        member_of(&["domain-a", "domain-b"])
-    }
-
     const WIRE: &str = include_str!("../../../../schemas/fixtures/notification.json");
 
     fn wire_case(name: &str) -> serde_json::Value {
         let wire: serde_json::Value = serde_json::from_str(WIRE).unwrap();
         let cases = wire["cases"].as_array().unwrap();
-        cases.iter().find(|c| c["name"] == name).unwrap()["body"].clone()
+        cases.iter().find(|case| case["name"] == name).unwrap()["body"].clone()
     }
 
     fn wire_breach() -> String {
@@ -375,54 +307,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn triggering_with_a_type_outside_the_closed_set_is_a_validation_error() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        let result = fixture
-            .alerts
-            .trigger(
-                None,
-                Some("alert"),
-                Some("b1"),
-                None,
-                "claims",
-                &every_domain(),
-            )
-            .await;
-
-        assert!(matches!(
-            result,
-            Err(DomainError::Validation(m)) if m == "type must be one of: info, warning, danger"
-        ));
-        assert!(published(&fixture).is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_manual_alert_carries_no_metric_so_the_bell_never_hides_it() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        fixture
-            .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "claims",
-                &every_domain(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(published(&fixture)[0].metric, None);
-    }
-
-    #[tokio::test]
     async fn a_breach_publishes_a_domain_scoped_alert_and_pushes_to_its_subscribers() {
         let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
 
-        fixture.alerts.on_breach(&breach()).await;
+        let outcome = fixture.alerts.on_breach(&breach()).await;
 
+        assert_eq!(outcome, BreachOutcome::Delivered);
         let published = published(&fixture);
         assert_eq!(published.len(), 1);
         assert_eq!(
@@ -499,6 +389,7 @@ mod tests {
             assert_eq!(fixture.alerts.on_breach(raw).await, BreachOutcome::Invalid);
         }
         assert!(published(&fixture).is_empty());
+        assert!(fixture.cooldown.started.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -523,115 +414,35 @@ mod tests {
             .unwrap()
             .push("alert:temperature:b1:r1".to_string());
 
-        fixture.alerts.on_breach(&breach()).await;
+        let outcome = fixture.alerts.on_breach(&breach()).await;
 
+        assert_eq!(outcome, BreachOutcome::Suppressed);
         assert!(fixture.directory.calls.lock().unwrap().is_empty());
         assert!(published(&fixture).is_empty());
         assert!(fixture.cooldown.started.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn an_alert_that_reaches_no_domain_is_reported_as_unroutable() {
-        let fixture = fixture(StubDirectory::empty());
-
-        let outcome = fixture.alerts.on_breach(&breach()).await;
-
-        assert_eq!(outcome, BreachOutcome::Unroutable);
-    }
-
-    #[tokio::test]
-    async fn a_failed_lookup_is_reported_as_failed() {
+    async fn a_failed_lookup_is_failed_publishes_nothing_and_leaves_the_cooldown_unarmed() {
         let fixture = fixture(StubDirectory::failing());
 
         let outcome = fixture.alerts.on_breach(&breach()).await;
 
         assert_eq!(outcome, BreachOutcome::Failed);
-    }
-
-    #[tokio::test]
-    async fn an_alert_fanned_out_to_a_domain_is_reported_as_delivered() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        let outcome = fixture.alerts.on_breach(&breach()).await;
-
-        assert_eq!(outcome, BreachOutcome::Delivered);
-    }
-
-    #[tokio::test]
-    async fn an_alert_inside_the_cooldown_is_reported_as_suppressed() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-        fixture
-            .cooldown
-            .active
-            .lock()
-            .unwrap()
-            .push("alert:temperature:b1:r1".to_string());
-
-        let outcome = fixture.alerts.on_breach(&breach()).await;
-
-        assert_eq!(outcome, BreachOutcome::Suppressed);
-    }
-
-    #[tokio::test]
-    async fn a_malformed_message_is_reported_as_invalid() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        let outcome = fixture.alerts.on_breach("not-json").await;
-
-        assert_eq!(outcome, BreachOutcome::Invalid);
-    }
-
-    #[tokio::test]
-    async fn a_failed_lookup_publishes_nothing_and_leaves_the_cooldown_unarmed() {
-        let fixture = fixture(StubDirectory::failing());
-
-        fixture.alerts.on_breach(&breach()).await;
-
         assert!(published(&fixture).is_empty());
         assert!(fixture.sender.sent.lock().unwrap().is_empty());
         assert!(fixture.cooldown.started.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn a_building_in_no_domain_publishes_nothing_but_arms_the_cooldown() {
+    async fn a_building_in_no_domain_is_unroutable_publishes_nothing_but_arms_the_cooldown() {
         let fixture = fixture(StubDirectory::empty());
 
-        fixture.alerts.on_breach(&breach()).await;
+        let outcome = fixture.alerts.on_breach(&breach()).await;
 
+        assert_eq!(outcome, BreachOutcome::Unroutable);
         assert!(published(&fixture).is_empty());
         assert_eq!(fixture.cooldown.started.lock().unwrap().len(), 1);
-    }
-
-    #[tokio::test]
-    async fn a_breach_skips_a_domain_with_no_name() {
-        let fixture = fixture(StubDirectory::returning("b1", &["", "domain-a"]));
-
-        fixture.alerts.on_breach(&breach()).await;
-
-        let published = published(&fixture);
-        assert_eq!(published.len(), 1);
-        assert_eq!(published[0].domain_name, "domain-a");
-    }
-
-    #[tokio::test]
-    async fn the_lookup_uses_the_system_identity() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        fixture.alerts.on_breach(&breach()).await;
-
-        let calls = fixture.directory.calls.lock().unwrap();
-        assert_eq!(calls[0].0, "b1");
-        assert_eq!(calls[0].1, system_claims_header());
-    }
-
-    #[tokio::test]
-    async fn a_malformed_message_publishes_nothing_and_does_not_panic() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        fixture.alerts.on_breach("not-json").await;
-
-        assert!(published(&fixture).is_empty());
-        assert!(fixture.cooldown.started.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -645,150 +456,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn duplicate_domains_are_delivered_once() {
-        let fixture = fixture(StubDirectory::returning(
-            "b1",
-            &["domain-a", "domain-a", ""],
-        ));
-
-        fixture.alerts.on_breach(&breach()).await;
-
-        assert_eq!(published(&fixture).len(), 1);
-    }
-
-    #[tokio::test]
-    async fn triggering_without_a_building_name_is_a_validation_error() {
-        let fixture = fixture(StubDirectory::empty());
-
-        let result = fixture
-            .alerts
-            .trigger(None, None, None, None, "claims", &every_domain())
-            .await;
-
-        assert!(matches!(
-            result,
-            Err(DomainError::Validation(m)) if m == "Missing required field: buildingName"
-        ));
-    }
-
-    #[tokio::test]
-    async fn triggering_defaults_the_message_and_type() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        fixture
-            .alerts
-            .trigger(None, None, Some("b1"), None, "claims", &every_domain())
-            .await
-            .unwrap();
-
-        let published = published(&fixture);
-        assert_eq!(published[0].message, "Manual Alert Triggered");
-        assert_eq!(published[0].r#type, Severity::Danger);
-    }
-
-    #[tokio::test]
-    async fn triggering_forwards_the_callers_own_claims_header() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        fixture
-            .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "caller-claims",
-                &every_domain(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(
-            fixture.directory.calls.lock().unwrap()[0].1,
-            "caller-claims"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_failed_lookup_on_trigger_is_an_internal_error() {
-        let fixture = fixture(StubDirectory::failing());
-
-        let result = fixture
-            .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "claims",
-                &every_domain(),
-            )
-            .await;
-
-        assert!(matches!(result, Err(DomainError::Internal(_))));
-    }
-
-    #[tokio::test]
-    async fn triggering_skips_the_buildings_domains_the_caller_is_not_a_member_of() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a", "domain-b"]));
-
-        fixture
-            .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "claims",
-                &member_of(&["domain-b"]),
-            )
-            .await
-            .unwrap();
-
-        let published = published(&fixture);
-        assert_eq!(published.len(), 1);
-        assert_eq!(published[0].domain_name, "domain-b");
-    }
-
-    #[tokio::test]
-    async fn triggering_for_a_building_sharing_no_domain_with_the_caller_is_forbidden() {
-        let fixture = fixture(StubDirectory::returning("b1", &["domain-a"]));
-
-        let result = fixture
-            .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "claims",
-                &member_of(&["domain-z"]),
-            )
-            .await;
-
-        assert!(matches!(result, Err(DomainError::Forbidden(_))));
-        assert!(published(&fixture).is_empty());
-    }
-
-    #[tokio::test]
-    async fn triggering_skips_a_domain_with_no_name_even_for_an_unrestricted_caller() {
+    async fn duplicate_and_blank_domains_are_delivered_once() {
         let fixture = fixture(StubDirectory::returning(
             "b1",
             &["", "domain-a", "domain-a"],
         ));
 
-        fixture
-            .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "claims",
-                &Audience::Unrestricted,
-            )
-            .await
-            .unwrap();
+        fixture.alerts.on_breach(&breach()).await;
 
         let published = published(&fixture);
         assert_eq!(published.len(), 1);
@@ -796,22 +470,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn triggering_for_a_building_with_no_domains_at_all_still_succeeds() {
-        let fixture = fixture(StubDirectory::returning("b1", &[]));
+    async fn messages_built_in_the_same_millisecond_get_different_ids() {
+        let fixture = fixture(StubDirectory::returning("b1", &["domain-a", "domain-b"]));
 
-        fixture
-            .alerts
-            .trigger(
-                Some("hi"),
-                None,
-                Some("b1"),
-                None,
-                "claims",
-                &Audience::Unrestricted,
-            )
-            .await
-            .unwrap();
+        fixture.alerts.on_breach(&breach()).await;
 
-        assert!(published(&fixture).is_empty());
+        let published = published(&fixture);
+        assert_eq!(published.len(), 2);
+        assert_ne!(published[0].id, published[1].id);
     }
 }

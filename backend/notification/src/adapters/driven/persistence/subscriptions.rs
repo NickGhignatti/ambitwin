@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use futures::TryStreamExt;
 use mongodb::bson::doc;
-use mongodb::options::ReturnDocument;
 use mongodb::{Collection, Database};
 
 use crate::adapters::driven::persistence::db::WEB_PUSH_SUBSCRIPTIONS;
@@ -24,12 +23,11 @@ impl MongoSubscriptions {
 impl SubscriptionStore for MongoSubscriptions {
     async fn upsert(&self, subscription: &WebPushSubscription) -> anyhow::Result<()> {
         self.collection
-            .find_one_and_replace(
+            .replace_one(
                 doc! { "endpoint": { "$eq": &subscription.endpoint } },
                 subscription,
             )
             .upsert(true)
-            .return_document(ReturnDocument::After)
             .await?;
         Ok(())
     }

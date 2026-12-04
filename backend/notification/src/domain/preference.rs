@@ -8,7 +8,7 @@ pub const NOTIFICATION_TYPES: &[&str] = telemetry_schema::ALERTABLE_METRICS;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preference {
     #[serde(rename = "notificationType")]
-    pub notification_type: String, // can become an enum if notification types are fixed
+    pub notification_type: String,
     #[serde(rename = "isSubscribed")]
     pub is_subscribed: bool,
 }
@@ -51,7 +51,7 @@ impl PreferenceUpdate {
             ));
         }
         let notification_type = notification_type
-            .filter(|t| !t.is_empty())
+            .filter(|named| !named.is_empty())
             .unwrap_or(TEMPERATURE);
         if !NOTIFICATION_TYPES.contains(&notification_type) {
             return Err(DomainError::Validation(format!(
@@ -70,7 +70,7 @@ impl PreferenceUpdate {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PreferenceEntry {
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type")]
     pub notification_type: Option<String>,
     #[serde(default)]
     pub enabled: bool,
@@ -78,24 +78,23 @@ pub struct PreferenceEntry {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PreferenceRequest {
-    #[serde(default)]
     pub preferences: Option<Vec<PreferenceEntry>>,
-    #[serde(default)]
     pub types: Option<Vec<String>>,
-    #[serde(default)]
     pub enabled: Option<bool>,
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type")]
     pub notification_type: Option<String>,
 }
 
 impl PreferenceRequest {
-    /// Returns the explicit preference entries, if any, for the given account and domain.
     fn explicit(
         &self,
         account_name: &str,
         domain_name: &str,
     ) -> Option<Result<Vec<PreferenceUpdate>, DomainError>> {
-        let entries = self.preferences.as_ref().filter(|p| !p.is_empty())?;
+        let entries = self
+            .preferences
+            .as_ref()
+            .filter(|entries| !entries.is_empty())?;
         Some(
             entries
                 .iter()
@@ -111,12 +110,20 @@ impl PreferenceRequest {
         )
     }
 
-    /// Returns the list of notification types, if any.
-    fn listed(&self) -> Option<&Vec<String>> {
-        self.types.as_ref().filter(|t| !t.is_empty())
+    /// The metrics the request names: `types` if given, else the single `type`.
+    fn named_types(&self) -> Option<Vec<&str>> {
+        if let Some(listed) = self.types.as_ref().filter(|types| !types.is_empty()) {
+            return Some(listed.iter().map(String::as_str).collect());
+        }
+
+        let single = self
+            .notification_type
+            .as_deref()
+            .filter(|named| !named.is_empty())?;
+        Some(vec![single])
     }
 
-    /// Resolves a preference entry for the given account and domain, with lenient validation.
+    /// `/subscribe` rules: no type named means every alertable metric; `enabled` is on unless sent `false`.
     pub fn resolve_lenient(
         &self,
         account_name: &str,
@@ -126,19 +133,18 @@ impl PreferenceRequest {
             return updates;
         }
         let enabled = self.enabled != Some(false);
-        match self.listed() {
-            Some(types) => types
-                .iter()
-                .map(|t| PreferenceUpdate::new(account_name, domain_name, Some(t), enabled))
-                .collect(),
-            None => NOTIFICATION_TYPES
-                .iter()
-                .map(|t| PreferenceUpdate::new(account_name, domain_name, Some(t), enabled))
-                .collect(),
-        }
+        let types = self
+            .named_types()
+            .unwrap_or_else(|| NOTIFICATION_TYPES.to_vec());
+        types
+            .into_iter()
+            .map(|notification_type| {
+                PreferenceUpdate::new(account_name, domain_name, Some(notification_type), enabled)
+            })
+            .collect()
     }
 
-    /// Resolves a preference entry for the given account and domain, with strict validation.
+    /// `POST /preferences` rules: `enabled` and a type (one, a list, or per entry) are required.
     pub fn resolve_strict(
         &self,
         account_name: &str,
@@ -152,38 +158,23 @@ impl PreferenceRequest {
         if let Some(updates) = self.explicit(account_name, domain_name) {
             return updates;
         }
-        match self.listed() {
-            Some(types) => {
-                let enabled = self
-                    .enabled
-                    .ok_or_else(|| parameter_is_required("enabled"))?;
-                types
-                    .iter()
-                    .map(|t| PreferenceUpdate::new(account_name, domain_name, Some(t), enabled))
-                    .collect()
-            }
-            None => {
-                let enabled = self
-                    .enabled
-                    .ok_or_else(|| parameter_is_required("enabled"))?;
-                let notification_type = self
-                    .notification_type
-                    .as_deref()
-                    .filter(|t| !t.is_empty())
-                    .ok_or_else(|| parameter_is_required("type"))?;
-                Ok(vec![PreferenceUpdate::new(
-                    account_name,
-                    domain_name,
-                    Some(notification_type),
-                    enabled,
-                )?])
-            }
-        }
+        let enabled = self
+            .enabled
+            .ok_or_else(|| parameter_is_required("enabled"))?;
+        let types = self
+            .named_types()
+            .ok_or_else(|| parameter_is_required("type"))?;
+        types
+            .into_iter()
+            .map(|notification_type| {
+                PreferenceUpdate::new(account_name, domain_name, Some(notification_type), enabled)
+            })
+            .collect()
     }
 }
 
 fn parameter_is_required(name: &str) -> DomainError {
-    DomainError::validation(format!("{} is required", name).as_str())
+    DomainError::Validation(format!("{name} is required"))
 }
 
 #[cfg(test)]
@@ -197,16 +188,16 @@ mod tests {
     fn pairs(updates: Vec<PreferenceUpdate>) -> Vec<(String, bool)> {
         updates
             .into_iter()
-            .map(|u| (u.notification_type, u.enabled))
+            .map(|update| (update.notification_type, update.enabled))
             .collect()
     }
 
     fn update(
         account: &str,
         domain: &str,
-        kind: Option<&str>,
+        notification_type: Option<&str>,
     ) -> Result<PreferenceUpdate, DomainError> {
-        PreferenceUpdate::new(account, domain, kind, true)
+        PreferenceUpdate::new(account, domain, notification_type, true)
     }
 
     #[test]
@@ -238,7 +229,7 @@ mod tests {
     fn every_type(enabled: bool) -> Vec<(String, bool)> {
         NOTIFICATION_TYPES
             .iter()
-            .map(|t| (t.to_string(), enabled))
+            .map(|notification_type| (notification_type.to_string(), enabled))
             .collect()
     }
 
@@ -408,6 +399,24 @@ mod tests {
             request.resolve_lenient("ada", "d1"),
             Err(DomainError::Validation(m))
                 if m == "type must be one of: temperature, people_count, co2, indoor_aqi, humidity"
+        ));
+    }
+
+    #[test]
+    fn subscribe_with_a_single_type_switches_on_only_that_type() {
+        let request = request(serde_json::json!({ "type": "co2" }));
+        assert_eq!(
+            pairs(request.resolve_lenient("ada", "d1").unwrap()),
+            vec![("co2".to_string(), true)]
+        );
+    }
+
+    #[test]
+    fn subscribe_refuses_a_single_type_without_a_delivery_path() {
+        let request = request(serde_json::json!({ "type": "noise" }));
+        assert!(matches!(
+            request.resolve_lenient("ada", "d1"),
+            Err(DomainError::Validation(_))
         ));
     }
 

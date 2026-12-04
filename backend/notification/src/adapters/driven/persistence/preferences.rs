@@ -54,7 +54,10 @@ impl MongoPreferences {
     /// Those accounts subscribed before the metric existed; an explicit choice already stored wins.
     pub async fn switch_on_new_metrics_once(&self) -> anyhow::Result<u64> {
         let mut switched = 0;
-        for metric in NOTIFICATION_TYPES.iter().filter(|m| **m != TEMPERATURE) {
+        for metric in NOTIFICATION_TYPES
+            .iter()
+            .filter(|metric| **metric != TEMPERATURE)
+        {
             let marker = format!("switched-on:{metric}");
             if self
                 .migrations
@@ -115,29 +118,23 @@ impl PreferenceStore for MongoPreferences {
     async fn set(&self, update: &PreferenceUpdate) -> anyhow::Result<()> {
         let owner = owner(&update.account_name, &update.domain_name);
 
-        self.collection
-            .update_one(
-                owner.clone(),
-                doc! { "$pull": { "preferences": { "notificationType": &update.notification_type } } },
-            )
-            .await?;
-
+        // one pipeline update: a separate pull and push interleave and store the type twice
+        let other_types = doc! { "$filter": {
+            "input": { "$ifNull": ["$preferences", []] },
+            "cond": { "$ne": ["$$this.notificationType", &update.notification_type] },
+        } };
         self.collection
             .update_one(
                 owner,
-                doc! {
-                    "$setOnInsert": {
-                        "accountName": &update.account_name,
-                        "domainName": &update.domain_name,
-                        "createdAt": DateTime::now(),
-                    },
-                    "$push": {
-                        "preferences": {
-                            "notificationType": &update.notification_type,
-                            "isSubscribed": update.enabled,
-                        }
-                    },
-                },
+                vec![doc! { "$set": {
+                    "accountName": &update.account_name,
+                    "domainName": &update.domain_name,
+                    "createdAt": { "$ifNull": ["$createdAt", "$$NOW"] },
+                    "preferences": { "$concatArrays": [other_types, [{
+                        "notificationType": &update.notification_type,
+                        "isSubscribed": update.enabled,
+                    }]] },
+                } }],
             )
             .upsert(true)
             .await?;
@@ -147,28 +144,23 @@ impl PreferenceStore for MongoPreferences {
     async fn accounts_subscribed_to(
         &self,
         domain_name: &str,
-        notification_type: Option<&str>,
+        notification_type: &str,
     ) -> anyhow::Result<Vec<String>> {
-        let mut elem_match = doc! { "isSubscribed": true };
-        if let Some(notification_type) = notification_type {
-            elem_match.insert("notificationType", notification_type);
-        }
-
-        let cursor = self
+        let accounts = self
             .collection
-            .find(doc! {
-                "domainName": { "$eq": domain_name },
-                "preferences": { "$elemMatch": elem_match },
-            })
+            .distinct(
+                "accountName",
+                doc! {
+                    "domainName": { "$eq": domain_name },
+                    "preferences": {
+                        "$elemMatch": { "isSubscribed": true, "notificationType": notification_type }
+                    },
+                },
+            )
             .await?;
-        let documents: Vec<PreferenceDocument> = cursor.try_collect().await?;
-
-        let mut accounts: Vec<String> = Vec::new();
-        for document in documents {
-            if !accounts.contains(&document.account_name) {
-                accounts.push(document.account_name);
-            }
-        }
-        Ok(accounts)
+        Ok(accounts
+            .into_iter()
+            .filter_map(|account| account.as_str().map(str::to_owned))
+            .collect())
     }
 }

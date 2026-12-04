@@ -25,7 +25,7 @@
 - to the **bell**, through Redis and `socket`;
 - to **devices**, through Web Push.
 
-It also stores devices and preferences, and sends manual alerts.
+It also stores devices and preferences. It sends nothing else: a breach is the only thing it delivers.
 
 Role in the system: [Notification](../architecture/notification-architecture.qd). Breach shape and how it is parsed: [Telemetry Schema](../packages/telemetry-schema.qd). Message shape: [Notification Schema](../packages/notification-schema.qd).
 
@@ -107,11 +107,11 @@ pub trait PreferenceStore    { find_by_account, set, accounts_subscribed_to }
 pub trait PushSender         { send(subscription, payload) -> PushOutcome }
 pub trait NotificationBus    { publish(notification) }
 pub trait Cooldown           { is_active(key), start(key, seconds) }
-pub trait DomainDirectory    { domains_for_building(building_name, claims_header) }
+pub trait DomainDirectory    { domains_for_building(building_name) }
 pub trait Clock              { now_millis() }
 ```
 
-(Shortened here: the real ones are `async` and return `anyhow::Result`.) Every outside thing the service touches is behind one of these. The `Clock` is there on purpose: the notification id and time come from it, so a test can fix the time and compare the whole message.
+(Shortened here: the real ones are `async` and return `anyhow::Result`.) Every outside thing the service touches is behind one of these. The `Clock` is there on purpose: the notification time, and so its id, come from it, so a test can fix the time and compare the whole message.
 
 ```rust
 pub enum PushOutcome {
@@ -135,11 +135,11 @@ The message is built from the alert itself. The service holds no table of per-me
 pub const COOLDOWN_SECONDS: u64 = 300;
 
 pub fn notification(
-    id_millis: i64, at_millis: i64, severity: Severity,
+    id: String, at_millis: i64, severity: Severity,
     title: &str, message: &str, domain_name: &str,
 ) -> Notification {
     Notification {
-        id: id_millis.to_string(),
+        id,
         r#type: severity,
         title: title.to_string(),
         message: message.to_string(),
@@ -151,7 +151,7 @@ pub fn notification(
 }
 ```
 
-The **one** message that both deliveries send, for one domain. The id is the time in milliseconds as text. `metric` starts empty: a breach fills it in, a manual alert does not.
+The **one** message that both deliveries send, for one domain. The caller picks the id: `Alerts` writes the time in milliseconds, a dash, then a counter, e.g. `1757251200000-0`. Two domains of one building get two messages in the same millisecond, and the bell tells items apart by id, so the counter keeps them different. `metric` starts empty: the breach fills it in.
 
 ```rust
 pub fn breach_message(alert: &AlertEvent) -> String {
@@ -202,16 +202,17 @@ pub enum Audience {
 
 impl Audience {
     pub fn of(claims: &GatewayClaims) -> Self {
+        // `admin` comes only from the identity provider; tenancy never grants it (#485)
         if claims.is_system() || claims.is_global_admin() {
             return Audience::Unrestricted;
         }
-        Audience::Domains(claims.domains())
+        Audience::Domains(claims.payload.domains().map(str::to_owned).collect())
     }
 
     pub fn permits(&self, domain: &str) -> bool {
         match self {
             Audience::Unrestricted => true,
-            Audience::Domains(domains) => domains.iter().any(|d| d == domain),
+            Audience::Domains(domains) => domains.iter().any(|member_of| member_of == domain),
         }
     }
 }
@@ -299,7 +300,7 @@ Is the cooldown key set? Yes: `Suppressed`, stop. Not set: go on. Redis failed: 
     let building = alert.building_id.as_str();
     let domains = match self
         .domain_directory
-        .domains_for_building(building, &system_claims_header())
+        .domains_for_building(building)
         .await
     {
         Ok(domains) => unique_non_empty(&domains),
@@ -318,7 +319,12 @@ Build the text. Ask `digital-twin` which domains own the building, as the system
         log::error!("[Event] {label} alert for building {building} belongs to no domain, dropped. Alert: {message}", label = alert.label);
         BreachOutcome::Unroutable
     } else {
-        self.fan_out(&message, &breach_push_title(&alert), &domains, &alert.metric).await;
+        let title = breach_push_title(&alert);
+        self.deliver(&domains, Some(&alert.metric), |now, domain_name| Notification {
+            metric: Some(alert.metric.clone()),
+            ..notification(now, now, Severity::Danger, &title, &message, domain_name)
+        })
+        .await;
         BreachOutcome::Delivered
     };
 
@@ -330,26 +336,28 @@ Build the text. Ask `digital-twin` which domains own the building, as the system
 ```
 
 - No domain: **never broadcast**. `Unroutable`.
-- One or more domains: deliver to each (`fan_out`).
+- One or more domains: deliver to each (`deliver`).
 - In both cases the cooldown is armed **after** the work, for 300 seconds. If arming fails it is only logged.
 
-### `fan_out`: the same message to every domain
+### `deliver`: one message per domain, bell then push
 
 ```rust
-async fn fan_out(&self, message: &str, push_title: &str, domains: &[String], metric: &str) {
+async fn deliver(&self, domains: &[String], alert: &AlertEvent, message: &str) {
+    let title = breach_push_title(alert);
     for domain_name in domains {
         let now = self.clock.now_millis();
+        let id = format!("{now}-{}", self.sent_count.fetch_add(1, Ordering::Relaxed));
         let sent = Notification {
-            metric: Some(metric.to_owned()),
-            ..notification(now, now, Severity::Danger, push_title, message, domain_name)
+            metric: Some(alert.metric.clone()),
+            ..notification(id, now, Severity::Danger, &title, message, domain_name)
         };
         self.publish(&sent).await;
-        self.push.to_domain(&sent, domain_name, Some(metric)).await;
+        self.push.to_domain(&sent, domain_name, &alert.metric).await;
     }
 }
 ```
 
-For each domain, one `Notification` with `severity = danger` and the `metric` filled in. It goes out twice: `publish` (the bell) and `to_domain` (devices, filtered by the metric). A failed Redis publish is only logged:
+One `Notification` per domain, with `severity = danger` and the `metric` filled in; push reaches only subscribers of that metric. Each message goes out twice: `publish` (the bell) and `to_domain` (devices). A failed Redis publish is only logged:
 
 ```rust
 async fn publish(&self, sent: &Notification) {
@@ -445,7 +453,7 @@ Example: room `r1` of building `b1` ("HQ", room "Lab 2") reaches 31 °C, limit 2
         A->>R: GET alert:temperature:b1:r1
         R-->>A: none
         A->>A: breach_message(alert)
-        A->>T: domains_for_building(b1, system claims)
+        A->>T: domains_for_building(b1), asked as notification
         T-->>A: eng, from cache or GET /domain/b1
         loop each domain
             A->>R: PUBLISH notifications, Notification with metric
@@ -465,7 +473,7 @@ Example: room `r1` of building `b1` ("HQ", room "Lab 2") reaches 31 °C, limit 2
 | 6 | Key `alert:temperature:b1:r1` |
 | 8 | Message `HQ : Lab 2 Temperature is 31 °C (above maximum)`. Push title `Temperature Alert - HQ` |
 | 9 | Header = base64 of `{"sub":"system:notification-service","memberships":[]}` |
-| 11 | `{"id":"1700000000123","type":"danger","title":"Temperature Alert - HQ","message":"HQ : Lab 2 Temperature is 31 °C (above maximum)","timestamp":"2023-11-14T22:13:20.123Z","domainName":"eng","metric":"temperature"}` |
+| 11 | `{"id":"1700000000123-0","type":"danger","title":"Temperature Alert - HQ","message":"HQ : Lab 2 Temperature is 31 °C (above maximum)","timestamp":"2023-11-14T22:13:20.123Z","domainName":"eng","metric":"temperature"}` |
 | 13 | `["ada"]` |
 | 14 | Ada's 2 subscriptions |
 | 15 | 2 encrypted POSTs, same JSON as step 11 |
@@ -498,9 +506,9 @@ Before subscribing, `ensure_topics` creates `alerts` and `alerts.dlq` (1 partiti
 ### The loop that never ends
 
 ```rust
-pub async fn listen(brokers: &str, alerts: Arc<Alerts>) -> anyhow::Result<()> {
+pub async fn listen(brokers: String, alerts: Arc<Alerts>) {
     loop {
-        match consume(brokers, alerts.clone()).await {
+        match consume(&brokers, alerts.clone()).await {
             Ok(()) => log::warn!("[Event] Alert stream ended, reconnecting"),
             Err(e) => log::error!("[Event] Alert consumer failed: {e}"),
         }
@@ -509,7 +517,7 @@ pub async fn listen(brokers: &str, alerts: Arc<Alerts>) -> anyhow::Result<()> {
 }
 ```
 
-Any ending (clean or error) waits 5 seconds and starts again. A broker that is down at start is not fatal: the listener retries every 5 s.
+Any ending (clean or error) waits 5 seconds and starts again. A broker that is down at start is not fatal: the listener retries every 5 s. `listen` never returns, so it has no `Result`: `main` spawns it as it is.
 
 ### 16 at a time
 
@@ -594,8 +602,8 @@ async fn handle(alerts: &Alerts, payload: Option<&[u8]>) -> Disposition {
     let outcome = alerts.on_breach(raw).await;
     metrics::record_alert_consumed(outcome.label());
 
-    match outcome.label() {
-        label @ ("invalid" | "failed") => Disposition::Park(label),
+    match outcome {
+        BreachOutcome::Invalid | BreachOutcome::Failed => Disposition::Park(outcome.label()),
         _ => Disposition::Settled,
     }
 }
@@ -622,7 +630,7 @@ Parking copies the record to the dead-letter topic with a `reason` header (`unde
 ## `service/push.rs`: the devices
 
 ```rust
-pub async fn to_domain(&self, payload: &Notification, domain_name: &str, notification_type: Option<&str>) {
+pub async fn to_domain(&self, payload: &Notification, domain_name: &str, notification_type: &str) {
     match self.preferences.accounts_subscribed_to(domain_name, notification_type).await {
         Ok(accounts) => self.to_accounts(payload, &accounts).await,
         Err(e) => log::error!("Failed to resolve subscribers of {domain_name}: {e:?}"),
@@ -707,7 +715,6 @@ A plain `POST` to the device's endpoint, with a 10 second timeout on the HTTP cl
 - The bell message goes to the **whole domain** room and carries `metric`.
 - The browser hides a breach whose metric the account switched off (`isVisible` in `frontend/src/utils/commons/notification.ts`).
 - Push applies the same rule on the server, through `notificationType` in step 1.
-- A manual alert has no `metric`: the bell always shows it.
 
 ---
 
@@ -719,7 +726,7 @@ The same lookup pattern as in [Socket](socket.qd), with one difference in how it
 const TIMEOUT: Duration = Duration::from_secs(2);
 const TTL: Duration = Duration::from_secs(15 * 60);
 
-async fn domains_for_building(&self, building_name: &str, claims_header: &str) -> anyhow::Result<Vec<String>> {
+async fn domains_for_building(&self, building_name: &str) -> anyhow::Result<Vec<String>> {
     if let Some(domains) = self.cached(building_name) {
         return Ok(domains);
     }
@@ -731,7 +738,7 @@ async fn domains_for_building(&self, building_name: &str, claims_header: &str) -
         return Ok(domains);
     }
 
-    let domains = self.fetch(building_name, claims_header).await?;
+    let domains = self.fetch(building_name).await?;
     if !domains.is_empty() {
         self.remember(building_name, &domains);
     }
@@ -746,7 +753,7 @@ async fn domains_for_building(&self, building_name: &str, claims_header: &str) -
 
 ```rust
 let url = format!("{}/domain/{}", self.base_url, urlencoding::encode(building_name));
-// … GET with the claims header; on a network error or 5xx, wait 50 to 100 ms and try once more
+// … GET as `system_claims_header()`, never the caller's: the cache is per building; on a network error or 5xx, wait 50 to 100 ms and try once more
 if !response.status().is_success() {
     anyhow::bail!("Twin lookup failed for building {building_name}");
 }
@@ -838,7 +845,7 @@ The server POSTs to the endpoint, so an arbitrary URL would let a caller point t
         H->>D: new(account, endpoint, p256dh, auth)
         D-->>H: ok, or 400
         H->>Pr: register_device
-        Pr->>DB: find_one_and_replace by endpoint, upsert
+        Pr->>DB: replace_one by endpoint, upsert
         alt domainName or domainId given
             H->>H: require_membership(claims, domain)
             H->>H: resolve_lenient(account, domain)
@@ -868,7 +875,7 @@ pub fn new(account_name: &str, domain_name: &str, notification_type: Option<&str
     -> Result<Self, DomainError>
 {
     // … account not blank, domain not empty
-    let notification_type = notification_type.filter(|t| !t.is_empty()).unwrap_or(TEMPERATURE);
+    let notification_type = notification_type.filter(|named| !named.is_empty()).unwrap_or(TEMPERATURE);
     if !NOTIFICATION_TYPES.contains(&notification_type) {
         return Err(DomainError::Validation(format!(
             "type must be one of: {}", NOTIFICATION_TYPES.join(", ")
@@ -885,7 +892,7 @@ A missing type becomes `temperature` here. `NOTIFICATION_TYPES` **is** `ALERTABL
 ```rust
 pub fn resolve_lenient(...)  // used by /subscribe
 let enabled = self.enabled != Some(false);
-// types given: only those. Otherwise: every alertable metric.
+// types given: only those. Else a single type: only that. Otherwise: every alertable metric.
 
 pub fn resolve_strict(...)   // used by POST /preferences
 // an entry in preferences[] without a type -> 400 "type is required"
@@ -893,7 +900,7 @@ pub fn resolve_strict(...)   // used by POST /preferences
 // single form: enabled is required, then type is required
 ```
 
-- **Lenient**: for `/subscribe`. No type means every alertable metric. No `enabled` means on. Only an explicit `false` turns it off.
+- **Lenient**: for `/subscribe`. `types`, else `type`, picks the metrics; no type at all means every alertable metric. An unknown metric is a `400`, never "all". No `enabled` means on. Only an explicit `false` turns it off.
 - **Strict**: for `POST /preferences`. A missing `type` or `enabled` is a `400`: the person must say exactly what to change.
 
 .mermaid
@@ -924,52 +931,46 @@ pub fn resolve_strict(...)   // used by POST /preferences
 ```rust
 async fn set(&self, update: &PreferenceUpdate) -> anyhow::Result<()> {
     let owner = owner(&update.account_name, &update.domain_name);
-
+    let other_types = doc! { "$filter": {
+        "input": { "$ifNull": ["$preferences", []] },
+        "cond": { "$ne": ["$$this.notificationType", &update.notification_type] },
+    } };
     self.collection
-        .update_one(owner.clone(),
-            doc! { "$pull": { "preferences": { "notificationType": &update.notification_type } } })
-        .await?;
-
-    self.collection
-        .update_one(owner,
-            doc! {
-                "$setOnInsert": { "accountName": …, "domainName": …, "createdAt": DateTime::now() },
-                "$push": { "preferences": { "notificationType": &update.notification_type, "isSubscribed": update.enabled } },
-            })
+        .update_one(owner, vec![doc! { "$set": {
+            "accountName": …, "domainName": …,
+            "createdAt": { "$ifNull": ["$createdAt", "$$NOW"] },
+            "preferences": { "$concatArrays": [other_types, [{ "notificationType": …, "isSubscribed": update.enabled }]] },
+        } }])
         .upsert(true)
         .await?;
     Ok(())
 }
 ```
 
-Two writes on the one document of {account, domain}:
+One write on the one document of {account, domain}, an update pipeline:
 
-1. `$pull` any entry with this `notificationType`.
-2. `$push` the new `{notificationType, isSubscribed}`. `upsert` creates the document on the first write, and `$setOnInsert` sets `createdAt` only then.
+1. Keep every entry whose `notificationType` is another type.
+2. Append the new `{notificationType, isSubscribed}`. `upsert` creates the document on the first write; `createdAt` keeps its value, or takes the current time when there is none.
 
-So writing the same switch twice leaves **one** entry. The two writes are not atomic: a crash between them leaves the type missing, which reads as off.
+Mongo applies one update to one document atomically, so two requests for the same switch at once (a double click) still leave **one** entry. With a separate `$pull` and `$push` they interleaved and stored the type twice.
 
 `apply` writes updates one after the other and **stops at the first error**, so a list can be half applied.
 
 ### Who is subscribed to what
 
 ```rust
-async fn accounts_subscribed_to(&self, domain_name: &str, notification_type: Option<&str>) -> anyhow::Result<Vec<String>> {
-    let mut elem_match = doc! { "isSubscribed": true };
-    if let Some(notification_type) = notification_type {
-        elem_match.insert("notificationType", notification_type);
-    }
-    // find { domainName: {$eq: domain}, preferences: {$elemMatch: elem_match} }
-    // then make the account names unique
+async fn accounts_subscribed_to(&self, domain_name: &str, notification_type: &str) -> anyhow::Result<Vec<String>> {
+    // distinct accountName where { domainName: {$eq: domain},
+    //   preferences: {$elemMatch: {isSubscribed: true, notificationType: type}} }
 }
 ```
 
-With a type: documents of the domain that have an element `{isSubscribed: true, notificationType: type}`. Without one: any element with `isSubscribed: true`. `$elemMatch` makes sure both conditions hold for the **same** element.
+Documents of the domain that have an element `{isSubscribed: true, notificationType: type}`. `$elemMatch` makes sure both conditions hold for the **same** element.
 
 ### New metrics for old accounts
 
 ```rust
-for metric in NOTIFICATION_TYPES.iter().filter(|m| **m != TEMPERATURE) {
+for metric in NOTIFICATION_TYPES.iter().filter(|metric| **metric != TEMPERATURE) {
     let marker = format!("switched-on:{metric}");
     if self.migrations.find_one(doc! { "_id": &marker }).await?.is_some() {
         continue;
@@ -990,60 +991,6 @@ A stored choice always wins: a document that already has the metric is not touch
 
 ---
 
-## Manual alert: `trigger`
-
-.mermaid
-    sequenceDiagram
-        autonumber
-        participant C as Caller
-        participant H as trigger_alert
-        participant A as Alerts::trigger
-        participant T as TwinDirectory
-        participant R as Redis
-        participant P as Push
-        C->>H: POST /trigger {buildingName, message, type, notificationType}
-        H->>A: trigger(…, claims.raw, Audience::of(claims))
-        A->>A: message defaults to Manual Alert Triggered
-        A->>A: type must parse as Severity, default danger
-        A->>A: buildingName required
-        A->>T: domains_for_building(building, caller's header)
-        T-->>A: domains
-        A->>A: permitted_by(domains, audience)
-        loop each permitted domain
-            A->>R: PUBLISH notifications, title Ambitwin Alert
-            A->>P: to_domain(notification, domain, notificationType)
-        end
-        A-->>H: Ok
-        H-->>C: 200 {success, message: Notification sent}
-
-The code, in `Alerts::trigger`:
-
-```rust
-let permitted = permitted_by(&domains, audience);
-if permitted.is_empty() && !domains.is_empty() {
-    return Err(DomainError::Forbidden("Not a member of any domain for this building".to_string()));
-}
-```
-
-`GET /domain/{building}` does **not** limit its answer to the caller's domains, so `trigger` filters it itself.
-
-| Building's domains | Caller's domains | Result |
-|---|---|---|
-| `eng`, `finance` | `eng` | 200, delivered to `eng` only |
-| `finance` | `eng` | 403 `Not a member of any domain for this building` |
-| none | `eng` | 200, nothing delivered |
-| `finance` | admin | 200, delivered to `finance` |
-
-- **No cooldown**: every call delivers.
-- `type` is a severity: `info`, `warning` or `danger`. Anything else is `400 type must be one of: info, warning, danger`.
-- `notificationType` is optional. Absent, push reaches every subscriber of the domain with any switch on.
-- A lookup failure is `500`.
-- `digital-twin` calls `/trigger` as `system:digital-twin` when a registration fails, so its alert reaches every domain of the building.
-
-The breach path takes no caller. It looks up owners with the system identity, whose memberships are empty, and does not filter by audience. The audience filter lives in `trigger` and the handlers only. Moving it into the shared `fan_out` would silence every breach.
-
----
-
 ## Routes
 
 Every field and status code: [Notification API](../api/index.html?spec=notification.yaml) (OpenAPI).
@@ -1057,7 +1004,6 @@ All behind the edge at `/notification/*`. Every route except the public ones nee
 | `POST` | `/subscribe` | Signed-in account | Store this device. With a domain, also switch preferences on | `201 {success: true}` |
 | `GET` | `/preferences`, `/preferences/{accountName}` | Signed-in account | The caller's own preferences. The path name is ignored | `{success, accountPreferences}` |
 | `POST` | `/preferences` | Member of the named domain | Set one or more switches | `{success: true}` |
-| `POST` | `/trigger` | Signed-in account | Manual alert for a building, no cooldown | `{success, message: "Notification sent"}` |
 
 ```rust
 fn require_membership(claims: &GatewayClaims, domain_name: &str) -> Result<(), DomainError> {
@@ -1079,7 +1025,6 @@ The membership check is the same `Audience` as everywhere else. So an `admin` or
 | `Validation` | 400 | `Validation Error` |
 | `Unauthorized` | 401 | `Unauthorized Error` |
 | `Forbidden` | 403 | `Forbidden Error` |
-| `NotFound` | 404 | `Not Found Error` |
 | `Internal` | 500 | `Internal Server Error`. The message is generic, the cause only logged |
 
 A client over 300 requests in 60 s gets `429`. The client IP is the **rightmost** `x-forwarded-for` entry, the one the edge appended, so a forged left entry cannot reset the count.
@@ -1128,7 +1073,7 @@ MongoDB, two collections plus one bookkeeping collection:
 
 | Collection | One document per | Fields | Indexes |
 |---|---|---|---|
-| `webpushsubscriptions` | Device | `accountName`, `endpoint`, `keys {p256dh, auth}` | unique `endpoint`. unique `accountName + endpoint`. `accountName` |
+| `webpushsubscriptions` | Device | `accountName`, `endpoint`, `keys {p256dh, auth}` | unique `endpoint`. `accountName` |
 | `notificationsubscriptions` | Account and domain | `accountName`, `domainName`, `preferences [{notificationType, isSubscribed}]`, `createdAt` | unique `accountName + domainName`. `domainName` |
 | `migrations` | One-time change | `_id` like `switched-on:indoor_aqi`, `at` | |
 
@@ -1163,7 +1108,6 @@ just test notification-integration   # tests/*.rs against throwaway Kafka, Mongo
 - **`alerts.dlq` has no reader.** Parked records stay there until the topic's retention removes them.
 - **The cooldown check is not atomic.** Read, deliver, then set: two copies of one breach handled together both deliver.
 - **A long breach alerts every 5 minutes.** `telemetry` sends one record per breaching reading, and nothing marks the end of a breach.
-- **Preference writes are two steps.** A crash between `$pull` and `$push` loses that switch, which then reads as off.
 - **A forbidden domain on `/subscribe` still stores the device.** The answer is `403`, which can read as "nothing stored".
 - **The owner cache and its gates are never emptied.** Each building name ever looked up keeps an entry and a lock for the life of the process.
 - **The push contact address is fixed in code.** The VAPID `sub` claim is `mailto:admin@kubeet.dev`, with no setting to change it.

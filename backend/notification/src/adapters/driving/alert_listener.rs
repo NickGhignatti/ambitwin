@@ -13,9 +13,9 @@ use rdkafka::{ClientConfig, Offset, TopicPartitionList};
 
 use crate::adapters::metrics;
 use crate::domain::{ALERTS_DLQ_TOPIC, ALERTS_TOPIC};
-use crate::service::alerts::Alerts;
+use crate::service::alerts::{Alerts, BreachOutcome};
 
-pub const GROUP_ID: &str = "alerts";
+const GROUP_ID: &str = "alerts";
 
 const IN_FLIGHT: usize = 16;
 const RECONNECT_DELAY: Duration = Duration::from_secs(5);
@@ -31,13 +31,8 @@ enum Disposition {
     Park(&'static str),
 }
 
-/// Tracks which offsets are safe to commit while records complete out of order.
-///
-/// A committed offset is a watermark, not a set: committing offset 20 asserts
-/// everything below it is done. With concurrent handling, record 20 can finish
-/// while 12 is still running, so committing on completion would silently skip
-/// 12 if the process died. Only the contiguous run below the lowest in-flight
-/// offset is ever committable.
+/// Kafka commits a watermark, not a set: only the unbroken run of finished offsets
+/// below the lowest one still running may be committed (20 done, 12 running: commit < 12).
 #[derive(Default)]
 struct Watermarks {
     partitions: HashMap<i32, Partition>,
@@ -81,9 +76,9 @@ impl Watermarks {
     }
 }
 
-pub async fn listen(brokers: &str, alerts: Arc<Alerts>) -> anyhow::Result<()> {
+pub async fn listen(brokers: String, alerts: Arc<Alerts>) {
     loop {
-        match consume(brokers, alerts.clone()).await {
+        match consume(&brokers, alerts.clone()).await {
             Ok(()) => log::warn!("[Event] Alert stream ended, reconnecting"),
             Err(e) => log::error!("[Event] Alert consumer failed: {e}"),
         }
@@ -119,9 +114,7 @@ async fn consume(brokers: &str, alerts: Arc<Alerts>) -> anyhow::Result<()> {
         .set("bootstrap.servers", brokers)
         .set("group.id", GROUP_ID)
         .set("auto.offset.reset", "earliest")
-        // Offsets advance because this service says a record is done, not
-        // because a timer fired. Without this, a crash can leave the offset
-        // past a breach that was never delivered.
+        // commit by hand after handling, so a crash never skips an undelivered breach
         .set("enable.auto.commit", "false")
         .create()?;
     consumer.subscribe(&[ALERTS_TOPIC])?;
@@ -160,8 +153,7 @@ async fn consume(brokers: &str, alerts: Arc<Alerts>) -> anyhow::Result<()> {
                 if let Disposition::Park(reason) = handle(&alerts, message.payload()).await
                     && let Err(e) = park(&dead_letters, &message, reason).await
                 {
-                    // Leaving the offset uncommitted is the whole point: the
-                    // record is still on the topic and will be redelivered.
+                    // left uncommitted, so the record is redelivered
                     log::error!("[Event] Failed to park an alert in {ALERTS_DLQ_TOPIC}: {e}");
                     return;
                 }
@@ -224,10 +216,9 @@ async fn handle(alerts: &Alerts, payload: Option<&[u8]>) -> Disposition {
     let outcome = alerts.on_breach(raw).await;
     metrics::record_alert_consumed(outcome.label());
 
-    match outcome.label() {
-        // Malformed beyond parsing, or a dependency was down. Neither is
-        // fixed by reading the same record again in a moment.
-        label @ ("invalid" | "failed") => Disposition::Park(label),
+    match outcome {
+        // retrying in place will not fix a malformed record or a down dependency
+        BreachOutcome::Invalid | BreachOutcome::Failed => Disposition::Park(outcome.label()),
         _ => Disposition::Settled,
     }
 }

@@ -162,7 +162,7 @@ The building-registration handshake, the Wi-Fi observation tick, the estimated d
   room that receives it. `metric` and `icon` are optional and omitted when absent.
 - **`metric` is how the bell honours preferences.** Breaches go to the whole domain room, so the
   browser hides one whose metric the account switched off; push applies the same rule
-  server-side. Manual alerts carry no metric and always show.
+  server-side. A message without a metric always shows.
 - Also hosts the schema check for `fixtures/notification-preferences.json`, which has no type
   here: only notification parses it in Rust.
 

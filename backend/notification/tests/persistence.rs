@@ -1,25 +1,12 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
 
-use notification::adapters::driven::persistence::db;
 use notification::adapters::driven::persistence::preferences::MongoPreferences;
 use notification::adapters::driven::persistence::subscriptions::MongoSubscriptions;
 use notification::domain::{PreferenceUpdate, WebPushSubscription};
 use notification::service::ports::{PreferenceStore, SubscriptionStore};
 
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
 async fn stores() -> (MongoSubscriptions, MongoPreferences) {
-    let base =
-        std::env::var("MONGO_URI").unwrap_or_else(|_| "mongodb://localhost:27017".to_string());
-    let suffix = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let uri = format!(
-        "{}/notification_test_{}",
-        base.trim_end_matches('/'),
-        suffix
-    );
-    let database = db::connect(&uri).await.unwrap();
-    database.drop().await.unwrap();
-    let database = db::connect(&uri).await.unwrap();
+    let database = common::fresh_database("notification_test_").await;
     (
         MongoSubscriptions::new(&database),
         MongoPreferences::new(&database),
@@ -137,6 +124,39 @@ async fn distinct_types_coexist_on_one_account_and_domain() {
 }
 
 #[tokio::test]
+async fn concurrent_writes_for_the_same_type_store_it_once() {
+    let (_, preferences) = stores().await;
+    let updates: Vec<_> = (0..40)
+        .map(|i| update("ada", "eng", "temperature", i % 2 == 0))
+        .collect();
+
+    futures::future::try_join_all(updates.iter().map(|update| preferences.set(update)))
+        .await
+        .unwrap();
+
+    let stored = preferences.find_by_account("ada").await.unwrap();
+    assert_eq!(stored[0].preferences.len(), 1);
+}
+
+#[tokio::test]
+async fn reading_preferences_returns_only_that_accounts_records() {
+    let (_, preferences) = stores().await;
+
+    preferences
+        .set(&update("ada", "eng", "temperature", true))
+        .await
+        .unwrap();
+    preferences
+        .set(&update("bob", "eng", "temperature", true))
+        .await
+        .unwrap();
+
+    let stored = preferences.find_by_account("ada").await.unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].account_name, "ada");
+}
+
+#[tokio::test]
 async fn a_stored_record_carries_a_javascript_shaped_timestamp() {
     let (_, preferences) = stores().await;
     preferences
@@ -171,37 +191,16 @@ async fn only_subscribed_accounts_of_the_domain_are_returned() {
         .unwrap();
 
     let accounts = preferences
-        .accounts_subscribed_to("eng", Some("temperature"))
+        .accounts_subscribed_to("eng", "temperature")
         .await
         .unwrap();
 
     assert_eq!(accounts, vec!["ada".to_string()]);
 }
 
-#[tokio::test]
-async fn without_a_type_every_subscriber_of_the_domain_is_returned() {
-    let (_, preferences) = stores().await;
-    preferences
-        .set(&update("ada", "eng", "temperature", true))
-        .await
-        .unwrap();
-    preferences
-        .set(&update("grace", "eng", "occupancy", true))
-        .await
-        .unwrap();
-
-    let mut accounts = preferences
-        .accounts_subscribed_to("eng", None)
-        .await
-        .unwrap();
-    accounts.sort();
-
-    assert_eq!(accounts, vec!["ada".to_string(), "grace".to_string()]);
-}
-
 async fn subscribed(preferences: &MongoPreferences, kind: &str) -> Vec<String> {
     let mut accounts = preferences
-        .accounts_subscribed_to("eng", Some(kind))
+        .accounts_subscribed_to("eng", kind)
         .await
         .unwrap();
     accounts.sort();

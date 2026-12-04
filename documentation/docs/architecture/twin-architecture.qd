@@ -30,13 +30,12 @@ The source of truth for the shape of every building. Other services add live dat
 
 Thin: a request. Thick: Kafka. Dotted: Redis.
 
-It also calls three services directly:
+It also calls two services directly:
 
 | To | Sends | When |
 |---|---|---|
 | `telemetry` | Room limits | After an edit |
 | `dashboard` | Starting columns | After registration, best effort |
-| `notification` | "Upload failed" | When a registration fails |
 
 | Job | In plain words |
 |---|---|

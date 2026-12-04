@@ -121,7 +121,6 @@ mod tests {
         provisioning: Provisioning,
         store: Arc<FakeStore>,
         queue: Arc<FakeQueue>,
-        sync: Arc<FakeSync>,
     }
 
     /// An upload already accepted and waiting for telemetry's answer -- the only
@@ -129,11 +128,10 @@ mod tests {
     async fn pending(id: &str) -> Harness {
         let store = Arc::new(FakeStore::default());
         let queue = Arc::new(FakeQueue::default());
-        let sync = Arc::new(FakeSync::default());
         let provisioning = Provisioning::new(
             store.clone(),
             queue.clone(),
-            sync.clone(),
+            Arc::new(FakeSync::default()),
             Arc::new(FakeEvents::default()),
         );
         provisioning
@@ -145,7 +143,6 @@ mod tests {
             provisioning,
             store,
             queue,
-            sync,
         }
     }
 
@@ -167,14 +164,10 @@ mod tests {
             h.provisioning.status("b1").await.unwrap(),
             UploadStatus::Ready
         );
-        assert!(
-            h.sync.failure_notifications.lock().unwrap().is_empty(),
-            "a successful registration must not notify a failure"
-        );
     }
 
     #[tokio::test]
-    async fn a_failure_event_notifies_downstream_and_removes_the_orphaned_twin() {
+    async fn a_failure_event_removes_the_orphaned_twin() {
         let h = pending("b1").await;
         let event = RegistrationCompleted {
             building_id: "b1".to_string(),
@@ -187,10 +180,6 @@ mod tests {
         assert_eq!(
             h.provisioning.status("b1").await.unwrap(),
             UploadStatus::Failed
-        );
-        assert_eq!(
-            *h.sync.failure_notifications.lock().unwrap(),
-            vec![("b1".to_string(), "telemetry rejected it".to_string())]
         );
         assert!(
             h.store.get("b1").is_none(),

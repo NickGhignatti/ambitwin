@@ -17,9 +17,9 @@ pub fn iso8601(millis: i64) -> String {
         .expect("format is total over valid datetimes")
 }
 
-/// The one message both deliveries send, to one domain's room.
+/// The one message both deliveries send, to one domain's room; `id` must be unique per message.
 pub fn notification(
-    id_millis: i64,
+    id: String,
     at_millis: i64,
     severity: Severity,
     title: &str,
@@ -27,7 +27,7 @@ pub fn notification(
     domain_name: &str,
 ) -> Notification {
     Notification {
-        id: id_millis.to_string(),
+        id,
         r#type: severity,
         title: title.to_string(),
         message: message.to_string(),
@@ -78,7 +78,6 @@ pub fn breach_push_title(alert: &AlertEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
     fn alert(direction: BoundDirection) -> AlertEvent {
         AlertEvent {
@@ -189,23 +188,16 @@ mod tests {
 
     #[test]
     fn a_scoped_notification_carries_the_domain_name() {
-        let payload =
-            serde_json::to_value(notification(1, 1, Severity::Danger, "t", "hi", "d1")).unwrap();
-        assert_eq!(payload["domainName"], "d1");
-    }
-
-    #[test]
-    fn the_id_is_the_millisecond_clock_rendered_as_a_string() {
         let payload = serde_json::to_value(notification(
-            1_700_000_000_000,
-            0,
-            Severity::Info,
+            "n1".into(),
+            1,
+            Severity::Danger,
             "t",
             "hi",
             "d1",
         ))
         .unwrap();
-        assert_eq!(payload["id"], Value::String("1700000000000".into()));
+        assert_eq!(payload["domainName"], "d1");
     }
 
     #[test]
@@ -216,15 +208,29 @@ mod tests {
 
     #[test]
     fn the_notification_serialises_type_not_kind() {
-        let payload =
-            serde_json::to_value(notification(1, 1, Severity::Danger, "t", "hi", "d1")).unwrap();
+        let payload = serde_json::to_value(notification(
+            "n1".into(),
+            1,
+            Severity::Danger,
+            "t",
+            "hi",
+            "d1",
+        ))
+        .unwrap();
         assert_eq!(payload["type"], "danger");
     }
 
     #[test]
     fn a_built_notification_carries_no_icon() {
-        let payload =
-            serde_json::to_value(notification(1, 1, Severity::Info, "t", "hi", "d1")).unwrap();
+        let payload = serde_json::to_value(notification(
+            "n1".into(),
+            1,
+            Severity::Info,
+            "t",
+            "hi",
+            "d1",
+        ))
+        .unwrap();
         assert!(!payload.as_object().unwrap().contains_key("icon"));
     }
 }

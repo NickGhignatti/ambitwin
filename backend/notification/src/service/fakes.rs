@@ -20,7 +20,7 @@ pub struct InMemorySubscriptions {
 impl SubscriptionStore for InMemorySubscriptions {
     async fn upsert(&self, subscription: &WebPushSubscription) -> anyhow::Result<()> {
         let mut stored = self.subscriptions.lock().unwrap();
-        stored.retain(|s| s.endpoint != subscription.endpoint);
+        stored.retain(|stored_subscription| stored_subscription.endpoint != subscription.endpoint);
         stored.push(subscription.clone());
         Ok(())
     }
@@ -34,7 +34,7 @@ impl SubscriptionStore for InMemorySubscriptions {
             .lock()
             .unwrap()
             .iter()
-            .filter(|s| account_names.contains(&s.account_name))
+            .filter(|subscription| account_names.contains(&subscription.account_name))
             .cloned()
             .collect())
     }
@@ -43,7 +43,7 @@ impl SubscriptionStore for InMemorySubscriptions {
         self.subscriptions
             .lock()
             .unwrap()
-            .retain(|s| s.endpoint != endpoint);
+            .retain(|subscription| subscription.endpoint != endpoint);
         Ok(())
     }
 }
@@ -61,17 +61,16 @@ impl PreferenceStore for InMemoryPreferences {
             .lock()
             .unwrap()
             .iter()
-            .filter(|r| r.account_name == account_name)
+            .filter(|record| record.account_name == account_name)
             .cloned()
             .collect())
     }
 
     async fn set(&self, update: &PreferenceUpdate) -> anyhow::Result<()> {
         let mut records = self.records.lock().unwrap();
-        let record = match records
-            .iter_mut()
-            .find(|r| r.account_name == update.account_name && r.domain_name == update.domain_name)
-        {
+        let record = match records.iter_mut().find(|record| {
+            record.account_name == update.account_name && record.domain_name == update.domain_name
+        }) {
             Some(existing) => existing,
             None => {
                 records.push(AccountPreferences {
@@ -85,7 +84,7 @@ impl PreferenceStore for InMemoryPreferences {
         };
         record
             .preferences
-            .retain(|p| p.notification_type != update.notification_type);
+            .retain(|preference| preference.notification_type != update.notification_type);
         record.preferences.push(Preference {
             notification_type: update.notification_type.clone(),
             is_subscribed: update.enabled,
@@ -96,13 +95,13 @@ impl PreferenceStore for InMemoryPreferences {
     async fn accounts_subscribed_to(
         &self,
         domain_name: &str,
-        notification_type: Option<&str>,
+        notification_type: &str,
     ) -> anyhow::Result<Vec<String>> {
         let mut accounts: Vec<String> = Vec::new();
         for record in self.records.lock().unwrap().iter() {
             let matches = record.domain_name == domain_name
-                && record.preferences.iter().any(|p| {
-                    p.is_subscribed && notification_type.is_none_or(|t| p.notification_type == t)
+                && record.preferences.iter().any(|preference| {
+                    preference.is_subscribed && preference.notification_type == notification_type
                 });
             if matches && !accounts.contains(&record.account_name) {
                 accounts.push(record.account_name.clone());
@@ -134,7 +133,12 @@ pub struct InMemoryCooldown {
 #[async_trait]
 impl Cooldown for InMemoryCooldown {
     async fn is_active(&self, key: &str) -> anyhow::Result<bool> {
-        Ok(self.active.lock().unwrap().iter().any(|k| k == key))
+        Ok(self
+            .active
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|active_key| active_key == key))
     }
 
     async fn start(&self, key: &str, seconds: u64) -> anyhow::Result<()> {
@@ -146,10 +150,11 @@ impl Cooldown for InMemoryCooldown {
     }
 }
 
+#[derive(Default)]
 pub struct StubDirectory {
     pub domains: HashMap<String, Vec<String>>,
     pub fails: bool,
-    pub calls: Mutex<Vec<(String, String)>>,
+    pub calls: Mutex<Vec<String>>,
 }
 
 impl StubDirectory {
@@ -157,41 +162,28 @@ impl StubDirectory {
         StubDirectory {
             domains: HashMap::from([(
                 building.to_string(),
-                domains.iter().map(|d| d.to_string()).collect(),
+                domains.iter().map(|domain| domain.to_string()).collect(),
             )]),
-            fails: false,
-            calls: Mutex::new(Vec::new()),
+            ..Self::default()
         }
     }
 
     pub fn failing() -> Self {
         StubDirectory {
-            domains: HashMap::new(),
             fails: true,
-            calls: Mutex::new(Vec::new()),
+            ..Self::default()
         }
     }
 
     pub fn empty() -> Self {
-        StubDirectory {
-            domains: HashMap::new(),
-            fails: false,
-            calls: Mutex::new(Vec::new()),
-        }
+        Self::default()
     }
 }
 
 #[async_trait]
 impl DomainDirectory for StubDirectory {
-    async fn domains_for_building(
-        &self,
-        building_name: &str,
-        claims_header: &str,
-    ) -> anyhow::Result<Vec<String>> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((building_name.to_string(), claims_header.to_string()));
+    async fn domains_for_building(&self, building_name: &str) -> anyhow::Result<Vec<String>> {
+        self.calls.lock().unwrap().push(building_name.to_string());
         if self.fails {
             anyhow::bail!("Twin lookup failed for building {building_name}");
         }
@@ -209,14 +201,20 @@ pub struct RecordingSender {
 impl RecordingSender {
     pub fn with_gone(endpoints: &[&str]) -> Self {
         RecordingSender {
-            gone: endpoints.iter().map(|e| e.to_string()).collect(),
+            gone: endpoints
+                .iter()
+                .map(|endpoint| endpoint.to_string())
+                .collect(),
             ..Default::default()
         }
     }
 
     pub fn with_failing(endpoints: &[&str]) -> Self {
         RecordingSender {
-            failing: endpoints.iter().map(|e| e.to_string()).collect(),
+            failing: endpoints
+                .iter()
+                .map(|endpoint| endpoint.to_string())
+                .collect(),
             ..Default::default()
         }
     }

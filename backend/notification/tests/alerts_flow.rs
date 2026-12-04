@@ -1,5 +1,6 @@
+mod common;
+
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -8,7 +9,6 @@ use serde_json::Value;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use notification::adapters::driven::persistence::db;
 use notification::adapters::driven::persistence::preferences::MongoPreferences;
 use notification::adapters::driven::persistence::subscriptions::MongoSubscriptions;
 use notification::adapters::driven::push::WebPushSender;
@@ -23,12 +23,8 @@ use notification::service::ports::SystemClock;
 use notification::service::ports::{Cooldown, PreferenceStore, SubscriptionStore};
 use notification::service::push::Push;
 
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-/// Every listener joins the same consumer group on a one-partition topic, so
-/// two running at once means one of them is assigned nothing and the other
-/// handles both tests' records against the wrong Alerts instance. Tests that
-/// spawn a listener hold this for as long as theirs is alive.
+/// Listeners share one consumer group on a one-partition topic: run one at a time,
+/// or the other test's records reach the wrong `Alerts`.
 static KAFKA_LISTENER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn brokers() -> String {
@@ -56,22 +52,8 @@ fn redis_url() -> String {
     std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://localhost:6379".to_string())
 }
 
-async fn database() -> mongodb::Database {
-    let base =
-        std::env::var("MONGO_URI").unwrap_or_else(|_| "mongodb://localhost:27017".to_string());
-    let suffix = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let uri = format!(
-        "{}/notification_flow_{}",
-        base.trim_end_matches('/'),
-        suffix
-    );
-    let database = db::connect(&uri).await.unwrap();
-    database.drop().await.unwrap();
-    db::connect(&uri).await.unwrap()
-}
-
 async fn alerts(twin_url: String) -> (Arc<Alerts>, Arc<RedisBus>) {
-    let database = database().await;
+    let database = common::fresh_database("notification_flow_").await;
     let subscriptions = Arc::new(MongoSubscriptions::new(&database));
     let preferences = Arc::new(MongoPreferences::new(&database));
 
@@ -163,10 +145,7 @@ async fn a_breach_produced_while_nobody_listens_is_still_delivered_on_return() {
     let observer = next_notification().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    let listener = {
-        let alerts = alerts.clone();
-        tokio::spawn(async move { alert_listener::listen(&brokers(), alerts).await })
-    };
+    let listener = tokio::spawn(alert_listener::listen(brokers(), alerts.clone()));
 
     let notification = observer
         .await
@@ -214,13 +193,7 @@ async fn a_second_breach_inside_the_cooldown_publishes_nothing() {
 #[tokio::test]
 async fn a_cooldown_key_survives_a_round_trip_through_redis() {
     let (_, bus) = alerts("http://unused".to_string()).await;
-    let key = format!(
-        "temp_alert:fresh:{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
+    let key = unique("cooldown:");
 
     assert!(!bus.is_active(&key).await.unwrap());
     bus.start(&key, 300).await.unwrap();
@@ -238,9 +211,8 @@ async fn dlq_consumer() -> rdkafka::consumer::StreamConsumer {
     let consumer: rdkafka::consumer::StreamConsumer = rdkafka::ClientConfig::new()
         .set("bootstrap.servers", brokers())
         .set("group.id", unique("dlq-observer-"))
-        // A fresh group on a topic this test just created: earliest cannot pick
-        // up anything older than this run, and unlike `latest` it does not race
-        // the assignment that a `subscribe` has not completed yet.
+        // fresh group: `earliest` sees only this run's records and, unlike `latest`,
+        // does not race the pending `subscribe` assignment
         .set("auto.offset.reset", "earliest")
         .create()
         .unwrap();
@@ -293,10 +265,7 @@ async fn an_alert_that_can_never_be_handled_is_parked_rather_than_dropped() {
     );
     produce(poison.clone()).await;
 
-    let listener = {
-        let alerts = alerts.clone();
-        tokio::spawn(async move { alert_listener::listen(&brokers(), alerts).await })
-    };
+    let listener = tokio::spawn(alert_listener::listen(brokers(), alerts.clone()));
 
     let (payload, reason) = parked_for(&dlq, &building).await;
 

@@ -47,7 +47,7 @@ impl Push {
         &self,
         payload: &Notification,
         domain_name: &str,
-        notification_type: Option<&str>,
+        notification_type: &str,
     ) {
         match self
             .preferences
@@ -78,7 +78,14 @@ mod tests {
     use crate::service::fakes::{InMemoryPreferences, InMemorySubscriptions, RecordingSender};
 
     fn sample() -> Notification {
-        crate::domain::notification(0, 0, crate::domain::Severity::Info, "t", "m", "d1")
+        crate::domain::notification(
+            "n1".into(),
+            0,
+            crate::domain::Severity::Info,
+            "t",
+            "m",
+            "d1",
+        )
     }
 
     fn subscription(account: &str, endpoint: &str) -> WebPushSubscription {
@@ -95,14 +102,14 @@ mod tests {
     fn preferences(
         account: &str,
         domain: &str,
-        kind: &str,
+        notification_type: &str,
         subscribed: bool,
     ) -> AccountPreferences {
         AccountPreferences {
             account_name: account.to_string(),
             domain_name: domain.to_string(),
             preferences: vec![Preference {
-                notification_type: kind.to_string(),
+                notification_type: notification_type.to_string(),
                 is_subscribed: subscribed,
             }],
             created_at: "1970-01-01T00:00:00.000Z".to_string(),
@@ -245,37 +252,8 @@ mod tests {
         )
         .await;
 
-        fixture
-            .push
-            .to_domain(&sample(), "d1", Some(TEMPERATURE))
-            .await;
+        fixture.push.to_domain(&sample(), "d1", TEMPERATURE).await;
 
         assert_eq!(fixture.sender.endpoints(), vec!["https://push/ada"]);
-    }
-
-    #[tokio::test]
-    async fn an_unspecified_type_reaches_every_subscriber_of_the_domain() {
-        let fixture = fixture(
-            RecordingSender::default(),
-            vec![
-                preferences("ada", "d1", TEMPERATURE, true),
-                preferences("cy", "d1", "humidity", true),
-            ],
-        );
-        store(
-            &fixture,
-            &[
-                subscription("ada", "https://push/ada"),
-                subscription("cy", "https://push/cy"),
-            ],
-        )
-        .await;
-
-        fixture.push.to_domain(&sample(), "d1", None).await;
-
-        assert_eq!(
-            fixture.sender.endpoints(),
-            vec!["https://push/ada", "https://push/cy"]
-        );
     }
 }

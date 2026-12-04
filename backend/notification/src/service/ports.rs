@@ -19,7 +19,7 @@ pub trait PreferenceStore: Send + Sync {
     async fn accounts_subscribed_to(
         &self,
         domain_name: &str,
-        notification_type: Option<&str>,
+        notification_type: &str,
     ) -> anyhow::Result<Vec<String>>;
 }
 
@@ -49,11 +49,9 @@ pub trait Cooldown: Send + Sync {
 
 #[async_trait]
 pub trait DomainDirectory: Send + Sync {
-    async fn domains_for_building(
-        &self,
-        building_name: &str,
-        claims_header: &str,
-    ) -> anyhow::Result<Vec<String>>;
+    /// Every domain owning the building, asked as this service: answers are cached per
+    /// building, so a caller's narrower view must never fill the cache.
+    async fn domains_for_building(&self, building_name: &str) -> anyhow::Result<Vec<String>>;
 }
 
 pub trait Clock: Send + Sync {

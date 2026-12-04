@@ -1,7 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
-pub use claims_schema::{CLAIMS_HEADER, ClaimsPayload, Membership};
+pub use claims_schema::{CLAIMS_HEADER, ClaimsPayload};
 
 const SYSTEM_SUBJECT_PREFIX: &str = "system:";
 
@@ -29,20 +29,6 @@ impl GatewayClaims {
     pub fn is_global_admin(&self) -> bool {
         self.payload.has_role(ADMIN_ROLE)
     }
-
-    pub fn belongs_to(&self, domain: &str) -> bool {
-        self.payload.belongs_to(domain)
-    }
-
-    pub fn domains(&self) -> Vec<String> {
-        let mut domains: Vec<String> = Vec::new();
-        for domain in self.payload.domains() {
-            if !domain.is_empty() && !domains.iter().any(|seen| seen == domain) {
-                domains.push(domain.to_string());
-            }
-        }
-        domains
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -53,16 +39,17 @@ pub enum Audience {
 
 impl Audience {
     pub fn of(claims: &GatewayClaims) -> Self {
+        // `admin` comes only from the identity provider; tenancy never grants it (#485)
         if claims.is_system() || claims.is_global_admin() {
             return Audience::Unrestricted;
         }
-        Audience::Domains(claims.domains())
+        Audience::Domains(claims.payload.domains().map(str::to_owned).collect())
     }
 
     pub fn permits(&self, domain: &str) -> bool {
         match self {
             Audience::Unrestricted => true,
-            Audience::Domains(domains) => domains.iter().any(|d| d == domain),
+            Audience::Domains(domains) => domains.iter().any(|member_of| member_of == domain),
         }
     }
 }
@@ -89,7 +76,6 @@ mod tests {
             r#"{"sub":"3f2b","accountName":"ada","memberships":[{"domain":"unibo","role":"business_admin"}]}"#,
         );
 
-        assert!(!claims.belongs_to("eng.unibo"));
         assert!(!Audience::of(&claims).permits("eng.unibo"));
     }
 
@@ -124,7 +110,9 @@ mod tests {
         let admin = ladder["admin"].as_i64().unwrap();
 
         assert!(
-            ladder.values().all(|w| w.as_i64().unwrap() <= admin),
+            ladder
+                .values()
+                .all(|weight| weight.as_i64().unwrap() <= admin),
             "`is_global_admin` treats the admin role as the strongest; \
              that holds only while admin tops the ladder"
         );
@@ -170,79 +158,18 @@ mod tests {
     }
 
     #[test]
-    fn a_member_of_the_domain_is_recognised() {
-        let claims = claims(
-            r#"{"accountName":"ada","memberships":[{"domain":"eng","role":"business_admin"}]}"#,
-        );
-        assert!(claims.belongs_to("eng"));
-    }
-
-    #[test]
-    fn a_domain_the_account_is_not_a_member_of_is_rejected() {
-        let claims = claims(
-            r#"{"accountName":"ada","memberships":[{"domain":"eng","role":"business_admin"}]}"#,
-        );
-        assert!(!claims.belongs_to("ops"));
-    }
-
-    #[test]
-    fn an_account_with_no_memberships_belongs_nowhere() {
-        assert!(!claims(r#"{"accountName":"ada"}"#).belongs_to("eng"));
-        assert!(!claims(r#"{"accountName":"ada","memberships":[]}"#).belongs_to("eng"));
-    }
-
-    #[test]
-    fn an_empty_domain_never_matches() {
-        let claims = claims(r#"{"accountName":"ada","memberships":[{"domain":"","role":"x"}]}"#);
-        assert!(!claims.belongs_to(""));
-    }
-
-    #[test]
-    fn every_joined_domain_is_listed_once_without_the_blanks() {
-        let claims = claims(
-            r#"{"accountName":"ada","memberships":[
-                {"domain":"eng","role":"a"},
-                {"domain":"","role":"b"},
-                {"domain":"ops","role":"c"},
-                {"domain":"eng","role":"d"}
-            ]}"#,
-        );
-        assert_eq!(claims.domains(), vec!["eng".to_string(), "ops".to_string()]);
-    }
-
-    #[test]
     fn a_membership_missing_its_fields_is_ignored_rather_than_failing_the_request() {
         let claims = claims(
             r#"{"accountName":"ada","memberships":[{"role":"a"},{"domain":"eng","externalId":"x"}]}"#,
         );
-        assert!(claims.belongs_to("eng"));
-        assert_eq!(claims.domains(), vec!["eng".to_string()]);
+        assert!(Audience::of(&claims).permits("eng"));
     }
 
     #[test]
-    fn the_system_identity_belongs_to_no_domain() {
-        let decoded = STANDARD.decode(system_claims_header()).unwrap();
-        let payload: ClaimsPayload = serde_json::from_slice(&decoded).unwrap();
-        let claims = GatewayClaims {
-            payload,
-            raw: String::new(),
-        };
-        assert!(claims.domains().is_empty());
-    }
-
-    #[test]
-    fn system_header_matches_the_node_service_byte_for_byte() {
+    fn the_system_identity_is_pinned_byte_for_byte() {
         assert_eq!(
             system_claims_header(),
             "eyJzdWIiOiJzeXN0ZW06bm90aWZpY2F0aW9uLXNlcnZpY2UiLCJtZW1iZXJzaGlwcyI6W119"
         );
-    }
-
-    #[test]
-    fn system_header_decodes_to_an_empty_membership_array() {
-        let decoded = STANDARD.decode(system_claims_header()).unwrap();
-        let payload: Value = serde_json::from_slice(&decoded).unwrap();
-        assert_eq!(payload["sub"], "system:notification-service");
-        assert_eq!(payload["memberships"], Value::Array(vec![]));
     }
 }
