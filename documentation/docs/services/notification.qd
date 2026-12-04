@@ -892,7 +892,7 @@ A missing type becomes `temperature` here. `NOTIFICATION_TYPES` **is** `ALERTABL
 ```rust
 pub fn resolve_lenient(...)  // used by /subscribe
 let enabled = self.enabled != Some(false);
-// types given: only those. Otherwise: every alertable metric.
+// types given: only those. Else a single type: only that. Otherwise: every alertable metric.
 
 pub fn resolve_strict(...)   // used by POST /preferences
 // an entry in preferences[] without a type -> 400 "type is required"
@@ -900,7 +900,7 @@ pub fn resolve_strict(...)   // used by POST /preferences
 // single form: enabled is required, then type is required
 ```
 
-- **Lenient**: for `/subscribe`. No type means every alertable metric. No `enabled` means on. Only an explicit `false` turns it off.
+- **Lenient**: for `/subscribe`. `types`, else `type`, picks the metrics; no type at all means every alertable metric. An unknown metric is a `400`, never "all". No `enabled` means on. Only an explicit `false` turns it off.
 - **Strict**: for `POST /preferences`. A missing `type` or `enabled` is a `400`: the person must say exactly what to change.
 
 .mermaid

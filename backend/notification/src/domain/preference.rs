@@ -110,11 +110,20 @@ impl PreferenceRequest {
         )
     }
 
-    fn listed(&self) -> Option<&Vec<String>> {
-        self.types.as_ref().filter(|types| !types.is_empty())
+    /// The metrics the request names: `types` if given, else the single `type`.
+    fn named_types(&self) -> Option<Vec<&str>> {
+        if let Some(listed) = self.types.as_ref().filter(|types| !types.is_empty()) {
+            return Some(listed.iter().map(String::as_str).collect());
+        }
+
+        let single = self
+            .notification_type
+            .as_deref()
+            .filter(|named| !named.is_empty())?;
+        Some(vec![single])
     }
 
-    /// `/subscribe` rules: no list of types means every alertable metric; `enabled` is on unless sent `false`.
+    /// `/subscribe` rules: no type named means every alertable metric; `enabled` is on unless sent `false`.
     pub fn resolve_lenient(
         &self,
         account_name: &str,
@@ -124,10 +133,9 @@ impl PreferenceRequest {
             return updates;
         }
         let enabled = self.enabled != Some(false);
-        let types: Vec<&str> = match self.listed() {
-            Some(listed) => listed.iter().map(String::as_str).collect(),
-            None => NOTIFICATION_TYPES.to_vec(),
-        };
+        let types = self
+            .named_types()
+            .unwrap_or_else(|| NOTIFICATION_TYPES.to_vec());
         types
             .into_iter()
             .map(|notification_type| {
@@ -153,15 +161,9 @@ impl PreferenceRequest {
         let enabled = self
             .enabled
             .ok_or_else(|| parameter_is_required("enabled"))?;
-        let types: Vec<&str> = match self.listed() {
-            Some(listed) => listed.iter().map(String::as_str).collect(),
-            None => vec![
-                self.notification_type
-                    .as_deref()
-                    .filter(|named| !named.is_empty())
-                    .ok_or_else(|| parameter_is_required("type"))?,
-            ],
-        };
+        let types = self
+            .named_types()
+            .ok_or_else(|| parameter_is_required("type"))?;
         types
             .into_iter()
             .map(|notification_type| {
@@ -397,6 +399,24 @@ mod tests {
             request.resolve_lenient("ada", "d1"),
             Err(DomainError::Validation(m))
                 if m == "type must be one of: temperature, people_count, co2, indoor_aqi, humidity"
+        ));
+    }
+
+    #[test]
+    fn subscribe_with_a_single_type_switches_on_only_that_type() {
+        let request = request(serde_json::json!({ "type": "co2" }));
+        assert_eq!(
+            pairs(request.resolve_lenient("ada", "d1").unwrap()),
+            vec![("co2".to_string(), true)]
+        );
+    }
+
+    #[test]
+    fn subscribe_refuses_a_single_type_without_a_delivery_path() {
+        let request = request(serde_json::json!({ "type": "noise" }));
+        assert!(matches!(
+            request.resolve_lenient("ada", "d1"),
+            Err(DomainError::Validation(_))
         ));
     }
 

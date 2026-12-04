@@ -57,8 +57,8 @@ endpoint never stops the rest of the batch.
 a 400, not a new colour.
 
 **`POST /preferences` names its type; `/subscribe` may not.** A missing type is a 400 on
-update and every alertable metric switched on at subscribe. Either way the type must be in
-`NOTIFICATION_TYPES`, which *is* `ALERTABLE_METRICS` — one list, never a second copy here.
+update and every alertable metric switched on at subscribe; a named `type` or `types`
+switches only those. Either way the type must be in `NOTIFICATION_TYPES`, which *is* `ALERTABLE_METRICS` — one list, never a second copy here.
 On startup `switch_on_new_metrics_once` switches each newer metric on, once per metric, for
 accounts with temperature on; a stored choice always wins.
 
