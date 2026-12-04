@@ -95,15 +95,13 @@ impl PreferenceStore for InMemoryPreferences {
     async fn accounts_subscribed_to(
         &self,
         domain_name: &str,
-        notification_type: Option<&str>,
+        notification_type: &str,
     ) -> anyhow::Result<Vec<String>> {
         let mut accounts: Vec<String> = Vec::new();
         for record in self.records.lock().unwrap().iter() {
             let matches = record.domain_name == domain_name
                 && record.preferences.iter().any(|preference| {
-                    preference.is_subscribed
-                        && notification_type
-                            .is_none_or(|wanted| preference.notification_type == wanted)
+                    preference.is_subscribed && preference.notification_type == notification_type
                 });
             if matches && !accounts.contains(&record.account_name) {
                 accounts.push(record.account_name.clone());

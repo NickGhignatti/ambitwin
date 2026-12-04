@@ -39,9 +39,10 @@ are all suppressed. Kafka redelivery and a renamed consumer group
 **An alert with no domain is never published.** Zero domains: dropped, counted
 `unroutable`, cooldown armed. Failed twin lookup: `failed`, parked on the dead-letter topic, cooldown not armed.
 
-**Delivery is domain-scoped.** `Audience::permits` decides which domains a notification may
-reach; `Unrestricted` means every domain. A push with no type reaches every subscriber of
-the domain, a typed push only those subscribed to that type. A breach's bell message carries
+**Delivery is domain-scoped.** A breach goes to every domain owning the building, and its push
+only to accounts subscribed to its metric. A breach is the only thing delivered: no route sends
+a message. `Audience::permits` decides which domains a caller may set preferences in;
+`Unrestricted` means every domain. A breach's bell message carries
 `metric` and goes to the whole domain room; the browser hides it for accounts that switched
 that metric off. Push and bell apply one rule, here and in the frontend respectively.
 
@@ -53,8 +54,7 @@ endpoint never stops the rest of the batch.
 (`domain/identity.rs`), asserted byte-for-byte by test. Renaming it changes a trust boundary.
 
 **One message, two deliveries.** The Redis publish and the Web Push payload are the same
-`notification_schema::Notification`. `/trigger`'s `type` must be a `Severity`; anything else is
-a 400, not a new colour.
+`notification_schema::Notification`.
 
 **`POST /preferences` names its type; `/subscribe` may not.** A missing type is a 400 on
 update and every alertable metric switched on at subscribe; a named `type` or `types`

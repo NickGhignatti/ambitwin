@@ -47,7 +47,7 @@ impl Push {
         &self,
         payload: &Notification,
         domain_name: &str,
-        notification_type: Option<&str>,
+        notification_type: &str,
     ) {
         match self
             .preferences
@@ -252,37 +252,8 @@ mod tests {
         )
         .await;
 
-        fixture
-            .push
-            .to_domain(&sample(), "d1", Some(TEMPERATURE))
-            .await;
+        fixture.push.to_domain(&sample(), "d1", TEMPERATURE).await;
 
         assert_eq!(fixture.sender.endpoints(), vec!["https://push/ada"]);
-    }
-
-    #[tokio::test]
-    async fn an_unspecified_type_reaches_every_subscriber_of_the_domain() {
-        let fixture = fixture(
-            RecordingSender::default(),
-            vec![
-                preferences("ada", "d1", TEMPERATURE, true),
-                preferences("cy", "d1", "humidity", true),
-            ],
-        );
-        store(
-            &fixture,
-            &[
-                subscription("ada", "https://push/ada"),
-                subscription("cy", "https://push/cy"),
-            ],
-        )
-        .await;
-
-        fixture.push.to_domain(&sample(), "d1", None).await;
-
-        assert_eq!(
-            fixture.sender.endpoints(),
-            vec!["https://push/ada", "https://push/cy"]
-        );
     }
 }

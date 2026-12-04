@@ -42,7 +42,7 @@ Both get the **same** `Notification` value, serialised by the same code. So the 
 | Item | Value | Used by |
 |---|---|---|
 | `NOTIFICATIONS_CHANNEL` | `notifications` | `notification` publishes, `socket` subscribes |
-| `Severity` | `info`, `warning`, `danger` | Field `type`; `FromStr` parses the text of `POST /notification/trigger` |
+| `Severity` | `info`, `warning`, `danger` | Field `type`; a breach is always `danger` |
 | `Notification` | The message | `notification` builds, `socket` parses, browser reads |
 
 ---
@@ -133,26 +133,12 @@ Example: a 31.4 °C breach in Lab 2 of Innovation Hub, building owned by domain 
 .mermaid
     flowchart TD
         M["notification arrives"] --> Q{"metric present?"}
-        Q -- no --> Show["show: manual alert, nothing to check"]
+        Q -- no --> Show["show: nothing to check"]
         Q -- yes --> P{"preferences[domainName][metric] is true?"}
         P -- yes --> Show2["show"]
         P -- no --> Hide["hide"]
 
 Push makes the same choice on the server, in `accounts_subscribed_to`. So one rule, applied in two places.
-
----
-
-## A manual notification
-
-`POST /notification/trigger` builds the same shape, through `Alerts::trigger`:
-
-1. Empty `message`? Use `Manual Alert Triggered`.
-2. `type` given? Parse it with `Severity::from_str`. `alert` or any other word gives `400 type must be one of: info, warning, danger`. No `type`: `danger`.
-3. `buildingName` missing: `400`.
-4. Find the domains of the building, then keep only the ones the caller may reach.
-5. One notification per kept domain, title `Ambitwin Alert`, **no `metric`**. So the bell always shows it.
-
-**Example.** `{"message":"Fire drill at 15:00","type":"warning","buildingName":"Innovation Hub"}` from a member of `eng` gives one `warning` to room `domain:eng`.
 
 ---
 

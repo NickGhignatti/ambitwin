@@ -86,10 +86,9 @@ async fn main() {
         Arc::new(SystemClock),
     ));
 
-    tokio::spawn(alert_listener::listen(brokers, alerts.clone()));
+    tokio::spawn(alert_listener::listen(brokers, alerts));
 
     let state = AppState {
-        alerts,
         preferences,
         vapid_public_key,
         rate_limiter: RateLimiter::new(true),

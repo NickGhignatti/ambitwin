@@ -191,37 +191,16 @@ async fn only_subscribed_accounts_of_the_domain_are_returned() {
         .unwrap();
 
     let accounts = preferences
-        .accounts_subscribed_to("eng", Some("temperature"))
+        .accounts_subscribed_to("eng", "temperature")
         .await
         .unwrap();
 
     assert_eq!(accounts, vec!["ada".to_string()]);
 }
 
-#[tokio::test]
-async fn without_a_type_every_subscriber_of_the_domain_is_returned() {
-    let (_, preferences) = stores().await;
-    preferences
-        .set(&update("ada", "eng", "temperature", true))
-        .await
-        .unwrap();
-    preferences
-        .set(&update("grace", "eng", "occupancy", true))
-        .await
-        .unwrap();
-
-    let mut accounts = preferences
-        .accounts_subscribed_to("eng", None)
-        .await
-        .unwrap();
-    accounts.sort();
-
-    assert_eq!(accounts, vec!["ada".to_string(), "grace".to_string()]);
-}
-
 async fn subscribed(preferences: &MongoPreferences, kind: &str) -> Vec<String> {
     let mut accounts = preferences
-        .accounts_subscribed_to("eng", Some(kind))
+        .accounts_subscribed_to("eng", kind)
         .await
         .unwrap();
     accounts.sort();

@@ -4,7 +4,7 @@
     "id": "Unique per message: the send time in epoch milliseconds, a dash, then a counter, so messages sent in the same millisecond still differ.",
     "type": "Severity, a closed set: info | warning | danger. It is not the metric: that is the metric field.",
     "domainName": "Required and non-empty: only that domain's room receives the message. There is no broadcast: an alert notification cannot scope is dropped, never sent to every tenant.",
-    "metric": "Set on a breach: the alertable metric, the same key as a preference's notificationType. The bell shows the breach only if the account switched that metric on for this domain; push was already filtered the same way server-side. Absent on a manual alert, which always shows.",
+    "metric": "Set on a breach: the alertable metric, the same key as a preference's notificationType. The bell shows the breach only if the account switched that metric on for this domain; push was already filtered the same way server-side. A message without one always shows.",
     "icon": "Optional. The service worker shows an icon only when one is sent.",
     "timestamp": "ISO-8601 in UTC with milliseconds, not epoch milliseconds."
   },

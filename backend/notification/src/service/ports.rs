@@ -19,7 +19,7 @@ pub trait PreferenceStore: Send + Sync {
     async fn accounts_subscribed_to(
         &self,
         domain_name: &str,
-        notification_type: Option<&str>,
+        notification_type: &str,
     ) -> anyhow::Result<Vec<String>>;
 }
 

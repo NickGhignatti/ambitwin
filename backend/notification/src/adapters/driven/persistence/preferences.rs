@@ -144,20 +144,17 @@ impl PreferenceStore for MongoPreferences {
     async fn accounts_subscribed_to(
         &self,
         domain_name: &str,
-        notification_type: Option<&str>,
+        notification_type: &str,
     ) -> anyhow::Result<Vec<String>> {
-        let mut elem_match = doc! { "isSubscribed": true };
-        if let Some(notification_type) = notification_type {
-            elem_match.insert("notificationType", notification_type);
-        }
-
         let accounts = self
             .collection
             .distinct(
                 "accountName",
                 doc! {
                     "domainName": { "$eq": domain_name },
-                    "preferences": { "$elemMatch": elem_match },
+                    "preferences": {
+                        "$elemMatch": { "isSubscribed": true, "notificationType": notification_type }
+                    },
                 },
             )
             .await?;

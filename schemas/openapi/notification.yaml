@@ -3,7 +3,7 @@ info:
   title: Notification API
   version: 2.0.0
   description: |
-    `notification`: Web Push subscriptions, per-domain alert switches, and manual alerts.
+    `notification`: Web Push subscriptions and per-domain alert switches.
 
     - Threshold breaches do not come through here: telemetry sends them on Kafka, and this
       service delivers them by Web Push and to the in-app bell.
@@ -21,7 +21,6 @@ servers:
 tags:
   - name: Push
   - name: Preferences
-  - name: Alerts
   - name: Observability
 
 components:
@@ -232,47 +231,6 @@ paths:
         '200':
           description: Same body as `GET /preferences`.
         '401': { $ref: 'error.yaml#/components/responses/Unauthorized' }
-
-  /trigger:
-    post:
-      tags: [Alerts]
-      summary: Send a manual alert about a building
-      description: |
-        Sends one alert to every domain of the building that the caller belongs to, by Web Push
-        and to the in-app bell. A building with no domains sends nothing and still answers `200`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [buildingName]
-              properties:
-                buildingName: { type: string, example: Engineering Block }
-                message: { type: string, default: Manual Alert Triggered }
-                type:
-                  type: string
-                  enum: [info, warning, danger]
-                  default: danger
-                  description: Severity. It is not a metric.
-                notificationType:
-                  description: When set, push goes only to accounts with this metric switched on.
-                  allOf: [{ $ref: '#/components/schemas/Metric' }]
-      responses:
-        '200':
-          description: Sent.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, message]
-                properties:
-                  success: { type: boolean, const: true }
-                  message: { type: string, const: Notification sent }
-        '400': { $ref: 'error.yaml#/components/responses/BadRequest' }
-        '401': { $ref: 'error.yaml#/components/responses/Unauthorized' }
-        '403': { $ref: 'error.yaml#/components/responses/Forbidden' }
-        '500': { $ref: 'error.yaml#/components/responses/InternalServerError' }
 
   /health:
     get:

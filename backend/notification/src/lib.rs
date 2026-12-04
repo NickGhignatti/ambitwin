@@ -23,7 +23,6 @@ pub fn build_router(state: AppState) -> Router {
         .route("/subscribe", post(subscribe))
         .route("/preferences", get(get_preferences).post(update_preference))
         .route("/preferences/{account_name}", get(get_preferences))
-        .route("/trigger", post(trigger_alert))
         .layer(axum::middleware::from_fn_with_state(
             rate_limiter,
             adapters::ratelimit::rate_limit,

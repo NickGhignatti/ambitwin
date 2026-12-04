@@ -45,18 +45,6 @@ pub struct UpdatePreferenceRequest {
     pub preferences: PreferenceRequest,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct TriggerRequest {
-    pub message: Option<String>,
-    #[serde(rename = "type")]
-    pub severity: Option<String>,
-    #[serde(rename = "buildingName")]
-    pub building_name: Option<String>,
-    #[serde(rename = "notificationType")]
-    pub notification_type: Option<String>,
-}
-
 fn domain_of(domain_name: Option<String>, domain_id: Option<String>) -> Option<String> {
     domain_name.or(domain_id).filter(|name| !name.is_empty())
 }
@@ -136,27 +124,6 @@ pub async fn update_preference(
     Ok(Json(json!({ "success": true })))
 }
 
-pub async fn trigger_alert(
-    State(state): State<AppState>,
-    claims: GatewayClaims,
-    Json(body): Json<TriggerRequest>,
-) -> Result<impl IntoResponse, DomainError> {
-    state
-        .alerts
-        .trigger(
-            body.message.as_deref(),
-            body.severity.as_deref(),
-            body.building_name.as_deref(),
-            body.notification_type.as_deref(),
-            &Audience::of(&claims),
-        )
-        .await?;
-
-    Ok(Json(
-        json!({ "success": true, "message": "Notification sent" }),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,47 +138,27 @@ mod tests {
 
     use crate::adapters::ratelimit::RateLimiter;
     use crate::domain::CLAIMS_HEADER;
-    use crate::service::alerts::Alerts;
-    use crate::service::fakes::{
-        FrozenClock, InMemoryCooldown, InMemoryPreferences, InMemorySubscriptions, RecordingBus,
-        RecordingSender, StubDirectory,
-    };
+    use crate::service::fakes::{InMemoryPreferences, InMemorySubscriptions};
     use crate::service::preferences::Preferences;
-    use crate::service::push::Push;
     use crate::state::AppState;
 
     struct Harness {
         state: AppState,
-        bus: Arc<RecordingBus>,
         subscriptions: Arc<InMemorySubscriptions>,
         stored: Arc<InMemoryPreferences>,
     }
 
-    fn harness(directory: Arc<StubDirectory>) -> Harness {
+    fn harness() -> Harness {
         let subscriptions = Arc::new(InMemorySubscriptions::default());
         let stored = Arc::new(InMemoryPreferences::default());
-        let bus = Arc::new(RecordingBus::default());
-        let sender = Arc::new(RecordingSender::default());
-        let cooldown = Arc::new(InMemoryCooldown::default());
-
-        let push = Arc::new(Push::new(subscriptions.clone(), stored.clone(), sender));
         let preferences = Arc::new(Preferences::new(subscriptions.clone(), stored.clone()));
-        let alerts = Arc::new(Alerts::new(
-            bus.clone(),
-            cooldown,
-            directory,
-            push,
-            Arc::new(FrozenClock(1_700_000_000_000)),
-        ));
 
         Harness {
             state: AppState {
-                alerts,
                 preferences,
                 vapid_public_key: "BPublicKey".to_string(),
                 rate_limiter: RateLimiter::new(false),
             },
-            bus,
             subscriptions,
             stored,
         }
@@ -229,16 +176,12 @@ mod tests {
                 .collect()
         }
 
-        async fn accounts(&self, domain: &str, notification_type: Option<&str>) -> Vec<String> {
+        async fn accounts(&self, domain: &str, notification_type: &str) -> Vec<String> {
             use crate::service::ports::PreferenceStore;
             self.stored
                 .accounts_subscribed_to(domain, notification_type)
                 .await
                 .unwrap()
-        }
-
-        fn published(&self) -> Vec<crate::domain::Notification> {
-            self.bus.published.lock().unwrap().clone()
         }
     }
 
@@ -300,14 +243,14 @@ mod tests {
 
     #[tokio::test]
     async fn the_health_probe_needs_no_authentication() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let (status, _) = call(&harness.state, get("/health", None)).await;
         assert_eq!(status, StatusCode::OK);
     }
 
     #[tokio::test]
     async fn the_public_key_is_served_without_authentication() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let (status, body) = call(&harness.state, get("/public-key", None)).await;
 
         assert_eq!(status, StatusCode::OK);
@@ -316,12 +259,11 @@ mod tests {
 
     #[tokio::test]
     async fn every_other_route_rejects_a_request_without_claims() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         for request in [
             post("/subscribe", None, valid_subscription()),
             get("/preferences", None),
             post("/preferences", None, serde_json::json!({})),
-            post("/trigger", None, serde_json::json!({})),
         ] {
             let (status, _) = call(&harness.state, request).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -330,7 +272,7 @@ mod tests {
 
     #[tokio::test]
     async fn subscribing_stores_the_device_against_the_authenticated_account() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let (status, body) = call(
             &harness.state,
             post("/subscribe", Some("ada"), valid_subscription()),
@@ -347,7 +289,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_body_account_name_never_overrides_the_authenticated_one() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let mut body = valid_subscription();
         body["accountName"] = serde_json::json!("mallory");
 
@@ -359,7 +301,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_nested_subscription_object_is_accepted() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let body = serde_json::json!({ "subscription": valid_subscription() });
 
         let (status, _) = call(&harness.state, post("/subscribe", Some("ada"), body)).await;
@@ -370,7 +312,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_subscription_without_keys_is_a_validation_error() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let body = serde_json::json!({ "endpoint": "https://fcm.googleapis.com/fcm/send/1" });
 
         let (status, body) = call(&harness.state, post("/subscribe", Some("ada"), body)).await;
@@ -382,7 +324,7 @@ mod tests {
 
     #[tokio::test]
     async fn subscribing_with_a_domain_switches_on_every_alertable_metric() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let mut body = valid_subscription();
         body["domainName"] = serde_json::json!("eng");
 
@@ -390,7 +332,7 @@ mod tests {
 
         for metric in ["temperature", "co2", "people_count"] {
             assert_eq!(
-                harness.accounts("eng", Some(metric)).await,
+                harness.accounts("eng", metric).await,
                 vec!["ada".to_string()],
                 "{metric}"
             );
@@ -399,19 +341,19 @@ mod tests {
 
     #[tokio::test]
     async fn subscribing_without_a_domain_records_no_preference() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         call(
             &harness.state,
             post("/subscribe", Some("ada"), valid_subscription()),
         )
         .await;
 
-        assert!(harness.accounts("eng", None).await.is_empty());
+        assert!(harness.stored.records.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn reading_preferences_ignores_the_account_name_in_the_url() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let mut body = valid_subscription();
         body["domainName"] = serde_json::json!("eng");
         call(&harness.state, post("/subscribe", Some("ada"), body)).await;
@@ -424,7 +366,7 @@ mod tests {
 
     #[tokio::test]
     async fn updating_a_preference_without_a_domain_is_a_validation_error() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let (status, body) = call(
             &harness.state,
             post(
@@ -441,7 +383,7 @@ mod tests {
 
     #[tokio::test]
     async fn updating_a_preference_without_an_enabled_flag_is_a_validation_error() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let (status, body) = call(
             &harness.state,
             post(
@@ -458,7 +400,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_domain_id_is_accepted_in_place_of_a_domain_name() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let (status, _) = call(
             &harness.state,
             post(
@@ -471,67 +413,14 @@ mod tests {
 
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
-            harness.accounts("eng", Some("temperature")).await,
+            harness.accounts("eng", "temperature").await,
             vec!["ada".to_string()]
         );
     }
 
     #[tokio::test]
-    async fn triggering_an_alert_without_a_building_name_is_a_validation_error() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
-        let (status, body) = call(
-            &harness.state,
-            post("/trigger", Some("ada"), serde_json::json!({})),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(body["message"], "Missing required field: buildingName");
-    }
-
-    #[tokio::test]
-    async fn triggering_an_alert_publishes_to_every_domain_of_the_building() {
-        let directory = Arc::new(StubDirectory::returning("b1", &["eng", "ops"]));
-        let harness = harness(directory.clone());
-
-        let (status, body) = call(
-            &harness.state,
-            post(
-                "/trigger",
-                Some("ada"),
-                serde_json::json!({ "buildingName": "b1" }),
-            ),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["message"], "Notification sent");
-        let published = harness.published();
-        assert_eq!(published.len(), 2);
-        assert_eq!(published[0].message, "Manual Alert Triggered");
-        assert_eq!(published[0].r#type, crate::domain::Severity::Danger);
-    }
-
-    #[tokio::test]
-    async fn a_failing_building_lookup_on_trigger_is_a_server_error() {
-        let harness = harness(Arc::new(StubDirectory::failing()));
-        let (status, body) = call(
-            &harness.state,
-            post(
-                "/trigger",
-                Some("ada"),
-                serde_json::json!({ "buildingName": "b1" }),
-            ),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(body["type"], "Internal Server Error");
-    }
-
-    #[tokio::test]
     async fn subscribing_to_a_domain_the_caller_is_not_a_member_of_is_forbidden() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let mut body = valid_subscription();
         body["domainName"] = serde_json::json!("finance");
 
@@ -543,12 +432,12 @@ mod tests {
 
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(response["type"], "Forbidden Error");
-        assert!(harness.accounts("finance", None).await.is_empty());
+        assert!(harness.stored.records.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn a_forbidden_domain_still_leaves_the_device_registered() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let mut body = valid_subscription();
         body["domainName"] = serde_json::json!("finance");
 
@@ -563,7 +452,7 @@ mod tests {
 
     #[tokio::test]
     async fn updating_a_preference_for_a_foreign_domain_is_forbidden() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
 
         let (status, _) = call(
             &harness.state,
@@ -576,26 +465,7 @@ mod tests {
         .await;
 
         assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(harness.accounts("finance", None).await.is_empty());
-    }
-
-    #[tokio::test]
-    async fn triggering_for_a_building_in_no_shared_domain_is_forbidden() {
-        let directory = Arc::new(StubDirectory::returning("b1", &["finance"]));
-        let harness = harness(directory);
-
-        let (status, _) = call(
-            &harness.state,
-            post_with(
-                "/trigger",
-                Some(claims_header_for("ada", &["eng"])),
-                serde_json::json!({ "buildingName": "b1" }),
-            ),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(harness.published().is_empty());
+        assert!(harness.stored.records.lock().unwrap().is_empty());
     }
 
     fn admin_header(account: &str) -> String {
@@ -606,7 +476,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_global_admin_may_set_preferences_for_any_domain() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
 
         let (status, _) = call(
             &harness.state,
@@ -620,41 +490,9 @@ mod tests {
 
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
-            harness.accounts("finance", Some("temperature")).await,
+            harness.accounts("finance", "temperature").await,
             vec!["root".to_string()]
         );
-    }
-
-    #[tokio::test]
-    async fn digital_twins_provisioning_failure_alert_still_reaches_every_domain() {
-        let directory = Arc::new(StubDirectory::returning("b1", &["eng", "finance"]));
-        let harness = harness(directory);
-        let system = STANDARD.encode(
-            r#"{"sub":"system:digital-twin","accountName":"system:digital-twin","memberships":[]}"#,
-        );
-
-        let (status, _) = call(
-            &harness.state,
-            post_with(
-                "/trigger",
-                Some(system),
-                serde_json::json!({
-                    "buildingName": "b1",
-                    "message": "Provisioning failed for building b1: boom",
-                    "type": "danger",
-                }),
-            ),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::OK);
-        let published = harness.published();
-        assert_eq!(published.len(), 2);
-        assert_eq!(
-            published[0].message,
-            "Provisioning failed for building b1: boom"
-        );
-        assert_eq!(published[0].r#type, crate::domain::Severity::Danger);
     }
 
     const PREFERENCES_WIRE: &str =
@@ -668,7 +506,7 @@ mod tests {
     #[tokio::test]
     async fn every_preferences_request_the_fixture_accepts_is_applied() {
         for case in preference_cases("requests") {
-            let harness = harness(Arc::new(StubDirectory::empty()));
+            let harness = harness();
             let (status, body) = call(
                 &harness.state,
                 post("/preferences", Some("ada"), case["body"].clone()),
@@ -681,7 +519,7 @@ mod tests {
     #[tokio::test]
     async fn every_preferences_request_the_fixture_rejects_is_refused_with_its_reason() {
         for case in preference_cases("rejected") {
-            let harness = harness(Arc::new(StubDirectory::empty()));
+            let harness = harness();
             let (status, body) = call(
                 &harness.state,
                 post("/preferences", Some("ada"), case["body"].clone()),
@@ -694,7 +532,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_undecodable_claims_header_is_unauthorized() {
-        let harness = harness(Arc::new(StubDirectory::empty()));
+        let harness = harness();
         let request = Request::builder()
             .method("GET")
             .uri("/preferences")

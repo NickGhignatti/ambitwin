@@ -20,7 +20,7 @@ Every service's edge surface: HTTP as OpenAPI 3 (rendered by Swagger UI), the So
         `dashboard`: the metric catalog and each building's column preferences.
 
     .card title:{[Notification API](../api/index.html?spec=notification.yaml)} footer:{.tag {notification.yaml} variant:{good}}
-        `notification`: Web Push subscriptions, alert switches, manual alerts.
+        `notification`: Web Push subscriptions, alert switches.
 
     .card title:{[Chat API](../api/index.html?spec=chat.yaml)} footer:{.tag {chat.yaml} variant:{good}}
         `chat`: conversations, and answers streamed as Server-Sent Events.
