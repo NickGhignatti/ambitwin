@@ -32,11 +32,9 @@ mod tests {
     use super::*;
     use axum::extract::FromRequestParts;
     use axum::http::Request;
-    use base64::Engine;
-    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 
     fn header_value(payload: &str) -> String {
-        STANDARD.encode(payload)
+        claims_schema::encode_claims_header(payload)
     }
 
     async fn extract(header: Option<&str>) -> Result<GatewayClaims, DomainError> {
@@ -55,12 +53,6 @@ mod tests {
         assert_eq!(claims.payload.user_id(), Some("u1"));
         assert_eq!(claims.payload.memberships[0].domain, "eng");
         assert_eq!(claims.raw, token);
-    }
-
-    #[tokio::test]
-    async fn accepts_the_url_safe_alphabet_the_edge_may_emit() {
-        let token = URL_SAFE_NO_PAD.encode(r#"{"sub":"u1"}"#);
-        assert!(extract(Some(&token)).await.is_ok());
     }
 
     #[tokio::test]

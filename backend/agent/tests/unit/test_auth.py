@@ -22,7 +22,7 @@ EVAL_SECRET = "test-eval-secret-that-is-at-least-32-bytes-long"
 
 
 def _claims_header(payload: dict) -> str:
-    return base64.b64encode(json.dumps(payload).encode()).decode()
+    return base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=").decode()
 
 
 def _request(*, claims: str | None = None, bearer: str | None = None) -> Request:
@@ -67,6 +67,16 @@ async def test_normalizes_gateway_memberships_into_roles_and_domains():
 async def test_rejects_a_claims_header_that_isnt_valid_base64_json():
     with pytest.raises(HTTPException) as exc_info:
         await require_user(_request(claims="not-valid-base64-json"))
+    assert exc_info.value.status_code == 401
+
+
+async def test_rejects_a_padded_standard_base64_claims_header():
+    # encodes to '+' and '=' in standard base64, '-' in base64url
+    payload = json.dumps({"sub": "u1", "accountName": "a~~"}, separators=(",", ":"))
+    header = base64.b64encode(payload.encode()).decode()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await require_user(_request(claims=header))
     assert exc_info.value.status_code == 401
 
 

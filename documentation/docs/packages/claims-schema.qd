@@ -6,7 +6,7 @@
     |---|---|---|
     | Crate | A Rust library other Rust code builds against | `claims-schema` |
     | Claims header | `x-gateway-claims`: the checked token's claims, base64-encoded, added by the edge | `eyJzdWIiOiJ1MSJ9` |
-    | Base64 alphabet | The 64 characters base64 uses, and whether it pads with `=` | standard uses `+ /`, URL-safe uses `- _` |
+    | Base64url | The base64 variant safe in URLs: `- _` instead of `+ /`. Unpadded means no `=` at the end | `eyJzdWIiOiJ1MSJ9` |
     | Extractor | Axum code that builds a value from a request before the handler runs | `GatewayClaims` |
     | Lenient | Keeps what it can read instead of failing the whole thing | a bad membership is dropped |
     | Fixture | A JSON file of example messages every language must agree on | `schemas/fixtures/standard-claims.json` |
@@ -99,18 +99,18 @@ Header for `{"sub":"u1","accountName":"ada","memberships":[{"domain":"acme","rol
 
 ## Two reading choices
 
-### Four base64 alphabets
+### One encoding: unpadded base64url
 
-`decode_claims_header` tries four decoders in order and keeps the first that works:
+`encode_claims_header` writes it, `decode_claims_header` reads only it.
 
-| Order | Alphabet | Padding |
+- Istio copies the verified JWT's middle part as it is: base64url, no `=`. It has no switch to pad it.
+- So `claims-gateway` writes the same form for Caddy, and every caller that sends a header (notification, the simulators, the tests) uses it too.
+- Go (`RequireMeshClaims`) and Python (`agent/app/auth.py`) refuse any other form, like Rust.
+
+| Claims JSON | Header | Accepted |
 |---|---|---|
-| 1 | `STANDARD` (`+ /`) | required |
-| 2 | `URL_SAFE` (`- _`) | required |
-| 3 | `STANDARD_NO_PAD` | none |
-| 4 | `URL_SAFE_NO_PAD` | none |
-
-A Rust decoder accepts exactly one form. The edge may write any of them, so trying only one would refuse good headers.
+| `{"sub":"u1","accountName":"a~~"}` | `eyJzdWIiOiJ1MSIsImFjY291bnROYW1lIjoiYX5-In0` | yes |
+| same, standard base64 | `…YX5+In0=` | no: `+` and `=` |
 
 ### Bad memberships are dropped, not fatal
 
@@ -157,7 +157,7 @@ A blank string is treated as missing, so `"   "` can never act as an identity.
 
 | Test | Checks |
 |---|---|
-| `src/lib.rs` | All four alphabets decode; not-base64 and not-JSON fail; the full contract round trips; blank fields are `None`; missing or `null` memberships give an empty list; bad entries dropped; a non-list fails; roles scoped per domain; a membership with no role still grants the domain |
+| `src/lib.rs` | Only unpadded base64url decodes; not-base64 and not-JSON fail; the full contract round trips; blank fields are `None`; missing or `null` memberships give an empty list; bad entries dropped; a non-list fails; roles scoped per domain; a membership with no role still grants the domain |
 | `tests/conformance.rs` | `standard-claims.json` parses with `sub`, `accountName`, `sid`, role, `externalId`; written back it equals the fixture, so no field is silently lost; it matches `schemas/json/standard-claims.schema.json`; the schema refuses a role off the ladder (`emperor`) |
 | `tests/tenancy_domains_schema.rs` | Fixture-against-schema for `tenancy-domains.json`, a shape between `tenancy` and the frontend with no Rust type |
 | `tests/chat_conversation_schema.rs` | Same for `chat-conversation.json`, which only `chat` writes and the frontend reads |
@@ -178,5 +178,4 @@ The dependency is a path, `../../schemas/claims-schema`, so each consumer image 
 
 ## Gaps
 
-- **The other languages accept fewer alphabets.** Go's `RequireMeshClaims` takes standard base64 only, and Python's `agent/app/auth.py` uses `base64.b64decode`, also standard. A header these four alphabets accept in Rust can be refused in `tenancy` or `agent`.
 - **`role_in` takes the first match.** If one domain appears twice with two roles, Rust and Go's `RoleIn` give the first, while `tenancy`'s own `roleIn` gives the highest.

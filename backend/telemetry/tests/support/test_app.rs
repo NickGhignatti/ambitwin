@@ -1,8 +1,6 @@
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -110,7 +108,7 @@ pub fn claims_with(memberships: Vec<(&str, &str)>) -> String {
             "domain": domain, "role": role
         })).collect::<Vec<_>>(),
     });
-    STANDARD.encode(payload.to_string())
+    claims_schema::encode_claims_header(payload.to_string())
 }
 
 impl TestApp {

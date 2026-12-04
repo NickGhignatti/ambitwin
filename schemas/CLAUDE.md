@@ -72,8 +72,9 @@ that needs its own type.
   service's own extractor's decision.
 - **A malformed membership is dropped, not fatal** (`lenient_memberships`) — one bad entry
   cannot lock a user out of everything.
-- **All four base64 alphabets are accepted** (standard/url-safe × padded/unpadded), because
-  the header's producer is not always the same edge.
+- **One encoding: unpadded base64url** (`encode_claims_header` / `decode_claims_header`).
+  Istio forwards the JWT payload in that form and cannot pad it, so claims-gateway writes it for
+  Caddy too; Go and Python refuse anything else as well.
 - Also hosts the schema check for `fixtures/tenancy-domains.json` (tenancy ↔ frontend), which has
   no Rust type: tenancy's `wire_test.go` and the frontend's `src/utils/domains/domains.spec.ts` bind it.
 - Also hosts the schema check for `fixtures/chat-conversation.json` (chat ↔ frontend): chat is

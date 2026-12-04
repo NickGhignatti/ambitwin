@@ -131,8 +131,6 @@ mod tests {
 
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
-    use base64::Engine;
-    use base64::engine::general_purpose::STANDARD;
     use serde_json::Value;
     use tower::ServiceExt;
 
@@ -194,7 +192,7 @@ mod tests {
             .iter()
             .map(|domain| format!(r#"{{"domain":"{domain}","role":"business_admin"}}"#))
             .collect();
-        STANDARD.encode(format!(
+        claims_schema::encode_claims_header(format!(
             r#"{{"sub":"u1","accountName":"{account}","memberships":[{}]}}"#,
             memberships.join(",")
         ))
@@ -469,7 +467,7 @@ mod tests {
     }
 
     fn admin_header(account: &str) -> String {
-        STANDARD.encode(format!(
+        claims_schema::encode_claims_header(format!(
             r#"{{"sub":"3f2b","accountName":"{account}","memberships":[{{"domain":"eng","role":"admin"}}]}}"#
         ))
     }

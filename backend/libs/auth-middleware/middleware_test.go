@@ -234,7 +234,7 @@ func meshHeader(t *testing.T, payload any) string {
 	if err != nil {
 		t.Fatalf("marshaling claims: %v", err)
 	}
-	return base64.StdEncoding.EncodeToString(raw)
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func TestRequireMeshClaims_AcceptsAndForwardsInjectedClaims(t *testing.T) {
@@ -272,10 +272,11 @@ func TestRequireMeshClaims_Rejections(t *testing.T) {
 		{"no header at all", "", false},
 		{"empty header", "", true},
 		{"not base64", "!!!not-base64!!!", true},
-		{"base64 of something that is not JSON", base64.StdEncoding.EncodeToString([]byte("not json")), true},
-		{"valid JSON with no sub", base64.StdEncoding.EncodeToString([]byte(`{"accountName":"mario"}`)), true},
-		{"valid JSON with an empty sub", base64.StdEncoding.EncodeToString([]byte(`{"sub":""}`)), true},
-		{"JSON array instead of an object", base64.StdEncoding.EncodeToString([]byte(`[]`)), true},
+		{"base64 of something that is not JSON", base64.RawURLEncoding.EncodeToString([]byte("not json")), true},
+		{"valid JSON with no sub", base64.RawURLEncoding.EncodeToString([]byte(`{"accountName":"mario"}`)), true},
+		{"valid JSON with an empty sub", base64.RawURLEncoding.EncodeToString([]byte(`{"sub":""}`)), true},
+		{"JSON array instead of an object", base64.RawURLEncoding.EncodeToString([]byte(`[]`)), true},
+		{"padded standard base64", base64.StdEncoding.EncodeToString([]byte(`{"sub":"u1","accountName":"a~~"}`)), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

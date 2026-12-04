@@ -81,7 +81,8 @@ func RequireMeshClaims() func(http.Handler) http.Handler {
 				return
 			}
 
-			raw, err := base64.StdEncoding.DecodeString(header)
+			// unpadded base64url: the jwt payload form istio forwards as-is
+			raw, err := base64.RawURLEncoding.DecodeString(header)
 			if err != nil {
 				http.Error(w, "invalid token", http.StatusUnauthorized)
 				return

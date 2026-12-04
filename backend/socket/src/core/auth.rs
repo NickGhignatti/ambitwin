@@ -27,11 +27,9 @@ pub fn may_read_building(identity: &Identity, building_domains: &[String]) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::Engine;
-    use base64::engine::general_purpose::STANDARD;
 
     fn encoded(payload: &str) -> String {
-        STANDARD.encode(payload)
+        claims_schema::encode_claims_header(payload)
     }
 
     fn identity_from(payload: &str) -> Option<Identity> {

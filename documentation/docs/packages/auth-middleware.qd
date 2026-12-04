@@ -53,7 +53,7 @@ Dependencies: `golang-jwt/jwt/v5`, `MicahParks/keyfunc/v3`, and `auth-contracts`
         G->>G: decodeClaims(mapClaims) into StandardClaims
         G->>G: context.WithValue(ctx, contextKey, claims)
         G->>V: next.ServeHTTP
-        V->>V: FromContext, json.Marshal, base64 standard
+        V->>V: FromContext, json.Marshal, base64url unpadded
         V-->>C: 200, X-Gateway-Claims header
         C->>T: original request + x-gateway-claims
         Note over C,T: on 401 Caddy answers the browser, tenancy never sees it
@@ -127,7 +127,7 @@ The JWT library gives a loose map (`jwt.MapClaims`). `decodeClaims` copies it in
         participant H as tenancy handler
         E->>M: request + x-gateway-claims
         M->>M: header empty? 401 unauthenticated
-        M->>M: base64.StdEncoding.DecodeString
+        M->>M: base64.RawURLEncoding.DecodeString
         M->>M: json.Unmarshal into StandardClaims
         M->>M: Sub empty? 401 invalid token claims
         M->>M: context.WithValue(ctx, contextKey, claims)
@@ -149,7 +149,7 @@ The JWT library gives a loose map (`jwt.MapClaims`). `decodeClaims` copies it in
 | Header | Status | Body |
 |---|---|---|
 | Missing or empty | 401 | `unauthenticated` |
-| Not standard base64 | 401 | `invalid token` |
+| Not unpadded base64url (standard `+ /` or `=` padding too) | 401 | `invalid token` |
 | Base64 of something not a JSON object, like `not json` or `[]` | 401 | `invalid token claims` |
 | JSON with no `sub`, or `"sub":""` | 401 | `invalid token claims` |
 | JSON with `sub` and no memberships | pass | — |
@@ -196,5 +196,4 @@ mise exec -- go test ./...   # in backend/libs/auth-middleware
 
 ## Gaps
 
-- **Only one base64 alphabet.** `RequireMeshClaims` uses `StdEncoding`: `+` `/` and `=` padding. The Rust crate `claims-schema` accepts four alphabets, including URL-safe without padding, because "the edge may emit" them. If Istio writes URL-safe or unpadded base64, `tenancy` answers 401 where every Rust service passes. The local edge is safe: `verifyHandler` writes standard base64.
 - **A token without `exp` never expires.** `jwt/v5` checks `exp` only when present. Harmless while `claims-gateway` is the only signer and always sets it.

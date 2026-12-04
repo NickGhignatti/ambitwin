@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use claims_schema::CLAIMS_HEADER;
 use futures_util::FutureExt;
 use redis::AsyncCommands;
@@ -87,7 +85,7 @@ fn claims_header(domains: &[&str]) -> String {
         "memberships": memberships,
     });
 
-    STANDARD.encode(claims.to_string())
+    claims_schema::encode_claims_header(claims.to_string())
 }
 
 async fn connect(

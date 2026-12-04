@@ -1,9 +1,7 @@
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 
 fn claims_of(domain: &str, role: &str) -> String {
-    BASE64.encode(
+    claims_schema::encode_claims_header(
         json!({
             "sub": "u1",
             "accountName": "tester",
@@ -23,7 +21,9 @@ pub fn member_of(domain: &str) -> String {
 
 /// An internal caller: a `system:` subject with no memberships.
 pub fn system_token(sub: &str) -> String {
-    BASE64.encode(json!({ "sub": sub, "accountName": sub, "memberships": [] }).to_string())
+    claims_schema::encode_claims_header(
+        json!({ "sub": sub, "accountName": sub, "memberships": [] }).to_string(),
+    )
 }
 
 pub fn token() -> String {

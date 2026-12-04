@@ -17,7 +17,7 @@ _FIXTURE = Path(__file__).resolve().parents[4] / "schemas" / "fixtures" / "stand
 
 
 def _header() -> str:
-    return base64.b64encode(_FIXTURE.read_bytes()).decode()
+    return base64.urlsafe_b64encode(_FIXTURE.read_bytes()).rstrip(b"=").decode()
 
 
 def test_the_shared_fixture_decodes_into_the_claims_this_service_reads() -> None:

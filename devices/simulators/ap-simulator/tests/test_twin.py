@@ -59,7 +59,9 @@ def test_reads_rooms_and_placements_as_the_simulator_identity():
     for request, timeout in twin.requests:
         assert request.get_header("X-gateway-claims") == SYSTEM_CLAIMS
         assert 0 < timeout <= 2.5
-    assert json.loads(base64.b64decode(SYSTEM_CLAIMS))["sub"] == "system:ap-simulator"
+    assert "=" not in SYSTEM_CLAIMS
+    padded = SYSTEM_CLAIMS + "=" * (-len(SYSTEM_CLAIMS) % 4)
+    assert json.loads(base64.urlsafe_b64decode(padded))["sub"] == "system:ap-simulator"
 
 
 @pytest.mark.parametrize("refusal", [_http(403), {"not": "a list"}])

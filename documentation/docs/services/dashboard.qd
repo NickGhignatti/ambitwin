@@ -317,7 +317,7 @@ impl<S: Send + Sync> FromRequestParts<S> for GatewayClaims {
 This makes `GatewayClaims` an Axum **extractor**: put it in a handler's arguments, and Axum runs this code first. If it returns an error, the handler never runs and the caller gets that status.
 
 1. Read the header `x-gateway-claims` (`CLAIMS_HEADER`, from the shared `claims-schema` crate). Missing or not text: `401`.
-2. Decode base64 (standard or URL-safe) JSON into `ClaimsPayload`. Fails: `401`.
+2. Decode unpadded base64url JSON into `ClaimsPayload`. Fails: `401`.
 3. No `sub`: `401`.
 4. Otherwise the claims are stored in the struct: `payload` decoded, `raw` exactly as received.
 
@@ -1014,7 +1014,7 @@ just test dashboard-integration   # tests/*.rs against throwaway MongoDB and Red
 | `src/infra/authz.rs` | Every golden `Read` and `Edit` case of the shared Cedar fixture decides the same here. Staff of any one domain may edit. No domains: nobody |
 | `src/infra/twin.rs` | Asks with the caller's claims and an encoded building id. An error answer is an error, not an empty list |
 | `src/api/data.rs` (access) | Save: staff of another domain, or a customer: `403`, nothing stored. Read: any member `200`, an outsider `403`. `digital-twin` down: `503` for both |
-| `src/infra/claims.rs` | Valid claims. URL-safe base64. Missing, malformed, no `sub`: `401` |
+| `src/infra/claims.rs` | Valid claims. Missing, malformed, no `sub`: `401` |
 | `src/infra/discovery.rs` | Only `*_METRICS_URL` keys are read |
 | `tests/tunnel.rs` | Real Redis: a tick republished byte for byte. A building with no columns dropped. A non-tick does not stop the loop |
 | `tests/db.rs` | Real MongoDB: upsert then load. Upsert replaces. An empty collection is empty, not an error. Saving columns keeps the cards and the other way round. A document with only cards loads with no columns |

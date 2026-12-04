@@ -59,7 +59,7 @@ func verifyHandler(w http.ResponseWriter, _ *http.Request, claims authcontracts.
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("X-Gateway-Claims", base64.StdEncoding.EncodeToString(body))
+	w.Header().Set("X-Gateway-Claims", base64.RawURLEncoding.EncodeToString(body))
 	w.WriteHeader(http.StatusOK)
 }
 

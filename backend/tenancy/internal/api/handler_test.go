@@ -46,7 +46,7 @@ func signUser(t *testing.T, accountID string, memberships []map[string]string) s
 	if err != nil {
 		t.Fatalf("marshaling claims: %v", err)
 	}
-	return base64.StdEncoding.EncodeToString(raw)
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func signedInternalRequest(t *testing.T, method, path string, body []byte) *http.Request {
