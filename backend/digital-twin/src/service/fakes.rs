@@ -219,7 +219,6 @@ impl UploadQueue for FakeQueue {
 pub struct FakeSync {
     pub cloned: Mutex<Vec<String>>,
     pub seeded_preferences: Mutex<Vec<String>>,
-    pub failure_notifications: Mutex<Vec<(String, String)>>,
     pub refuse: bool,
 }
 
@@ -238,13 +237,6 @@ impl DownstreamSync for FakeSync {
             .lock()
             .unwrap()
             .push(building_id.to_string());
-    }
-
-    async fn notify_provisioning_failed(&self, building_id: &str, error: &str) {
-        self.failure_notifications
-            .lock()
-            .unwrap()
-            .push((building_id.to_string(), error.to_string()));
     }
 }
 

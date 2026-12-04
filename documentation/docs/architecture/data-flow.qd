@@ -48,7 +48,6 @@ Full details: [Trust & Service Mesh](service-mesh.qd).
 |---|---|---|---|---|
 | `digital-twin` | `telemetry` | `PUT /thresholds/buildings/{id}` | Claims | Keep the limit in step after an edit |
 | `digital-twin` | `dashboard` | `POST /preferences/init/{id}` | Claims | Starting columns, best effort |
-| `digital-twin` | `notification` | `POST /trigger` | System claims | Report a failed provisioning |
 | `notification` | `digital-twin` | `GET /domain/{id}` | Claims | Who owns this building |
 | `telemetry` | `digital-twin` | `GET /domain/{id}` | Claims | Who may read this building |
 | `socket` | `digital-twin` | `GET /domain/{id}` | Claims | May this client subscribe |

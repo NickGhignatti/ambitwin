@@ -48,7 +48,6 @@ pub async fn build(label: &str) -> TestApp {
     let outbound = OutboundConfig {
         telemetry_url: "http://127.0.0.1:1".to_string(),
         dashboard_url: "http://127.0.0.1:1".to_string(),
-        notification_url: "http://127.0.0.1:1".to_string(),
         sync_enabled: false,
         client: reqwest::Client::new(),
     };

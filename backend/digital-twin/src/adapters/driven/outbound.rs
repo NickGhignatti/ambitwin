@@ -1,6 +1,4 @@
 use async_trait::async_trait;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 use std::time::Duration;
 
@@ -20,7 +18,6 @@ pub fn client() -> reqwest::Client {
 pub struct OutboundConfig {
     pub telemetry_url: String,
     pub dashboard_url: String,
-    pub notification_url: String,
     pub sync_enabled: bool,
     pub client: reqwest::Client,
 }
@@ -80,31 +77,6 @@ impl DownstreamSync for OutboundConfig {
             log::error!("failed to init building preferences: {err}");
         }
     }
-
-    async fn notify_provisioning_failed(&self, building_id: &str, error: &str) {
-        if !self.sync_enabled {
-            return;
-        }
-        let url = format!("{}/trigger", self.notification_url);
-        let payload = json!({
-            "buildingName": building_id,
-            "message": format!("Provisioning failed for building {building_id}: {error}"),
-            "type": "danger",
-        });
-        if let Err(err) = self
-            .client
-            .post(&url)
-            .headers(auth_headers(&system_claims_header()))
-            .json(&payload)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-        {
-            log::error!(
-                "[notification] failed to notify provisioning failure for {building_id}: {err}"
-            );
-        }
-    }
 }
 
 fn auth_headers(claims: &str) -> reqwest::header::HeaderMap {
@@ -114,13 +86,6 @@ fn auth_headers(claims: &str) -> reqwest::header::HeaderMap {
         headers.insert("x-gateway-claims", value);
     }
     headers
-}
-
-// the failure alert is sent by the worker, with no end user to forward claims from
-fn system_claims_header() -> String {
-    STANDARD.encode(
-        r#"{"sub":"system:digital-twin","accountName":"system:digital-twin","memberships":[]}"#,
-    )
 }
 
 #[cfg(test)]
@@ -134,7 +99,6 @@ mod tests {
         OutboundConfig {
             telemetry_url: server.uri(),
             dashboard_url: server.uri(),
-            notification_url: server.uri(),
             sync_enabled: true,
             client: client(),
         }
@@ -178,7 +142,6 @@ mod tests {
         let cfg = OutboundConfig {
             telemetry_url: "http://127.0.0.1:1".to_string(),
             dashboard_url: "http://127.0.0.1:1".to_string(),
-            notification_url: "http://127.0.0.1:1".to_string(),
             sync_enabled: false,
             client: reqwest::Client::new(),
         };
@@ -186,7 +149,6 @@ mod tests {
             .await
             .unwrap();
         cfg.init_preferences("b1", "tok-123").await;
-        cfg.notify_provisioning_failed("b1", "boom").await;
     }
 
     #[tokio::test]
@@ -201,31 +163,5 @@ mod tests {
 
         let cfg = config(&server).await;
         cfg.init_preferences("b1", "tok-123").await;
-    }
-
-    #[tokio::test]
-    async fn notify_provisioning_failed_never_fails_the_caller_on_transport_error() {
-        let cfg = OutboundConfig {
-            telemetry_url: "http://127.0.0.1:1".to_string(),
-            dashboard_url: "http://127.0.0.1:1".to_string(),
-            notification_url: "http://127.0.0.1:1".to_string(),
-            sync_enabled: true,
-            client: reqwest::Client::new(),
-        };
-        cfg.notify_provisioning_failed("b1", "boom").await;
-    }
-
-    #[tokio::test]
-    async fn notify_provisioning_failed_posts_to_the_trigger_endpoint_as_a_system_caller() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/trigger"))
-            .respond_with(ResponseTemplate::new(200))
-            .mount(&server)
-            .await;
-
-        let cfg = config(&server).await;
-        cfg.notify_provisioning_failed("b1", "telemetry said no")
-            .await;
     }
 }

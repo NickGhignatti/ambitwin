@@ -58,7 +58,6 @@ async fn main() {
     let outbound = OutboundConfig {
         telemetry_url: env_or("TELEMETRY_URL", "http://localhost:3000"),
         dashboard_url: env_or("DASHBOARD_URL", "http://localhost:3001"),
-        notification_url: env_or("NOTIFICATION_URL", "http://localhost:3004"),
         sync_enabled: true,
         client: client(),
     };

@@ -55,7 +55,6 @@ Think of an architect's office that also keeps a live floor plan.
         D -- "building-registration-requested" --> T["telemetry"]
         T -- "building-registration-completed" --> D
         D -- "init columns" --> Da["dashboard"]
-        D -- "failed: /trigger" --> N["notification"]
         C["collector"] -- "wifi-observations" --> D
         D -- "twin:devices:id (dots)" --> R["Redis, then socket"]
         D -- "estimated-occupancy" --> T
@@ -89,7 +88,7 @@ Seven ports sit between the use cases and the outside:
 | `RegistrationEvents` | `publish_building_registration_request` | `KafkaEventProducer` |
 | `OccupancyEvents` | `publish_occupancy` | `KafkaEventProducer` |
 | `DevicesFeed` | `publish` | `RedisDevicesFeed` |
-| `DownstreamSync` | `clone_thresholds`, `init_preferences`, `notify_provisioning_failed` | `OutboundConfig` |
+| `DownstreamSync` | `clone_thresholds`, `init_preferences` | `OutboundConfig` |
 
 Ports return `anyhow::Result`. A use case turns that into `DomainError::Internal`, which the HTTP layer answers as `500`.
 
@@ -118,13 +117,12 @@ let buildings = db::connect(&mongo_uri, "ambitwin")
 let outbound = OutboundConfig {
     telemetry_url: env_or("TELEMETRY_URL", "http://localhost:3000"),
     dashboard_url: env_or("DASHBOARD_URL", "http://localhost:3001"),
-    notification_url: env_or("NOTIFICATION_URL", "http://localhost:3004"),
     sync_enabled: true,
     client: client(),
 };
 ```
 
-2. The addresses of the three services it calls (`env_or` reads a variable, or falls back to its default). The calls are always on here; only the integration tests build an `OutboundConfig` with `sync_enabled: false`. One HTTP client for all of them, with a 5 s timeout.
+2. The addresses of the two services it calls (`env_or` reads a variable, or falls back to its default). The calls are always on here; only the integration tests build an `OutboundConfig` with `sync_enabled: false`. One HTTP client for all of them, with a 5 s timeout.
 
 ```rust
 let events = Arc::new(
@@ -164,7 +162,6 @@ A failure in steps 1 to 4, or a port it cannot bind, stops the process with a no
 | `REDIS_URL` | `redis://localhost:6379` | Dots on `twin:devices:{id}` |
 | `TELEMETRY_URL` | `http://localhost:3000` | Room limits after an edit |
 | `DASHBOARD_URL` | `http://localhost:3001` | Starting columns |
-| `NOTIFICATION_URL` | `http://localhost:3004` | The "provisioning failed" alert |
 | `PORT` | `3000` | HTTP |
 
 ---
@@ -508,17 +505,11 @@ impl DownstreamSync for OutboundConfig {
 
     async fn init_preferences(&self, building_id: &str, claims: &str) {
         // POST {dashboard}/preferences/init/{id}; a transport error or non-2xx is only logged
-    }
-
-    async fn notify_provisioning_failed(&self, building_id: &str, error: &str) {
-        // POST {notification}/trigger with the system identity; a transport error or non-2xx is only logged
-    }
-}
+    }}
 ```
 
-- The threshold sync **fails** on a non-2xx answer (it returns an `Err`). The other two are best effort: an error is only logged. Both also log a non-2xx answer.
+- The threshold sync **fails** on a non-2xx answer (it returns an `Err`). The preferences init is best effort: an error, a non-2xx answer included, is only logged.
 - The `id` goes through `urlencoding::encode`, so it cannot break the path.
-- The failure alert has no end user to forward claims from, so it presents a made-up system header: base64 of `{"sub":"system:digital-twin","accountName":"system:digital-twin","memberships":[]}`.
 
 ### Telemetry's answer
 
@@ -579,11 +570,10 @@ pub async fn resolve(&self, id: &str, error: Option<&str>) -> Result<Option<Dura
     }
 }
 
-// a failed upload leaves no twin behind; notify first, since notification
-// reads the building's domains back from here
+// a failed upload leaves no twin behind
 async fn fail(&self, id: &str, error: &str) -> Result<Option<Duration>, DomainError> {
     let Some(elapsed) = self.queue.mark_failed(id, error).await? else {
-        // Already failed means a retry: notify went out, only the delete may be outstanding.
+        // Already failed means a retry: only the delete may be outstanding.
         if self.queue.status(id).await? == Some(UploadStatus::Failed) {
             self.buildings.delete(id).await?;
         } else {
@@ -591,15 +581,14 @@ async fn fail(&self, id: &str, error: &str) -> Result<Option<Duration>, DomainEr
         }
         return Ok(None);
     };
-    self.downstream.notify_provisioning_failed(id, error).await;
     self.buildings.delete(id).await?;
     Ok(Some(elapsed))
 }
 ```
 
 - **Ready**: mark the job `ready` (only if it is still `pending`).
-- **Failed**: mark it `failed`, **send the alert first**, then delete the building. The order matters: `notification` finds the building's domains by calling back `GET /domain/{building}`. After the delete, that call would find nothing, and the alert would reach nobody.
-- **A repeat of `failed`**: `mark_failed` changes nothing (`None`). If the job is already `failed`, the delete may have failed last time, so only the delete runs again. No second alert.
+- **Failed**: mark it `failed`, then delete the building. Nobody else is told: only the uploader cares, and the browser that uploaded is already polling the status (below).
+- **A repeat of `failed`**: `mark_failed` changes nothing (`None`). If the job is already `failed`, the delete may have failed last time, so only the delete runs again.
 - **A `failed` for a job that is `ready`**: logged, nothing deleted. So a `resync` that `telemetry` rejects can never delete a live twin.
 
 .mermaid
@@ -609,7 +598,6 @@ async fn fail(&self, id: &str, error: &str) -> Result<Option<Duration>, DomainEr
         participant C as handle_payload
         participant P as Provisioning
         participant Q as MongoUploadQueue
-        participant N as notification
         participant S as MongoBuildings
         K->>C: RegistrationCompleted
         C->>C: failure()
@@ -618,7 +606,6 @@ async fn fail(&self, id: &str, error: &str) -> Result<Option<Duration>, DomainEr
             P->>Q: mark_ready: only if still pending
         else failed
             P->>Q: mark_failed: only if still pending
-            P->>N: POST /trigger, as system:digital-twin
             P->>S: delete(id)
         end
         C->>K: commit offset
@@ -1254,11 +1241,10 @@ Both limits keep the Wi-Fi consumer from stalling: the next tick comes 10 s late
 |---|---|
 | MongoDB on a request | `500`, cause logged |
 | MongoDB in the worker | The loop logs, sleeps 50 ms, tries again |
-| Kafka publish in `provision` | `fail`: job `failed`, alert, twin deleted |
+| Kafka publish in `provision` | `fail`: job `failed`, twin deleted |
 | `telemetry` silent | The job is republished every 30 s |
 | Store error while resolving | The answer is read again after 5 s |
 | `dashboard` init | Logged only |
-| `notification` alert | Logged only |
 | `telemetry` on `PATCH` | `500`, building already saved |
 | Redis or Kafka on a Wi-Fi tick | Dropped after 2 s, counted |
 | A consumer's stream breaks | Reconnect after 5 s |

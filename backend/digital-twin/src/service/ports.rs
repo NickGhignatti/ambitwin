@@ -47,8 +47,6 @@ pub trait DownstreamSync: Send + Sync {
     async fn clone_thresholds(&self, building: &Building, claims: &str) -> anyhow::Result<()>;
 
     async fn init_preferences(&self, building_id: &str, claims: &str);
-
-    async fn notify_provisioning_failed(&self, building_id: &str, error: &str);
 }
 
 #[async_trait]

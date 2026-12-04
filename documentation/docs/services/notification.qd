@@ -1042,7 +1042,6 @@ if permitted.is_empty() && !domains.is_empty() {
 - `type` is a severity: `info`, `warning` or `danger`. Anything else is `400 type must be one of: info, warning, danger`.
 - `notificationType` is optional. Absent, push reaches every subscriber of the domain with any switch on.
 - A lookup failure is `500`.
-- `digital-twin` calls `/trigger` as `system:digital-twin` when a registration fails. That caller is unrestricted, so the alert reaches every domain of the building.
 
 The breach path takes no caller. It looks up owners with the system identity, whose memberships are empty, and does not filter by audience. The audience filter lives in `trigger` and the handlers only. Moving it into the shared `deliver` would silence every breach.
 

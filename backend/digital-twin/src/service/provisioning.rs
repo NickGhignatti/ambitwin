@@ -104,11 +104,10 @@ impl Provisioning {
         }
     }
 
-    // a failed upload leaves no twin behind; notify first, since notification
-    // reads the building's domains back from here
+    // a failed upload leaves no twin behind
     async fn fail(&self, id: &str, error: &str) -> Result<Option<Duration>, DomainError> {
         let Some(elapsed) = self.queue.mark_failed(id, error).await? else {
-            // Already failed means a retry: notify went out, only the delete may be outstanding.
+            // Already failed means a retry: only the delete may be outstanding.
             if self.queue.status(id).await? == Some(UploadStatus::Failed) {
                 self.buildings.delete(id).await?;
             } else {
@@ -116,7 +115,6 @@ impl Provisioning {
             }
             return Ok(None);
         };
-        self.downstream.notify_provisioning_failed(id, error).await;
         self.buildings.delete(id).await?;
         Ok(Some(elapsed))
     }
@@ -301,10 +299,6 @@ mod tests {
             h.store.get("b1").is_none(),
             "a building telemetry rejects must not linger in the store"
         );
-        assert_eq!(
-            h.sync.failure_notifications.lock().unwrap()[0],
-            ("b1".to_string(), "telemetry said no".to_string())
-        );
     }
 
     #[tokio::test]
@@ -379,7 +373,6 @@ mod tests {
             h.store.get("b1").is_none(),
             "the twin written before the refused publish must not survive the failure"
         );
-        assert_eq!(h.sync.failure_notifications.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -478,7 +471,6 @@ mod tests {
             h.store.get("b1").is_some(),
             "a resync rejected downstream must not delete a building that was already live"
         );
-        assert!(h.sync.failure_notifications.lock().unwrap().is_empty());
         assert_eq!(
             h.provisioning.status("b1").await.unwrap(),
             UploadStatus::Ready
@@ -486,7 +478,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_retried_failure_finishes_the_delete_without_notifying_twice() {
+    async fn a_retried_failure_finishes_the_delete() {
         let h = harness();
         h.provisioning
             .accept(building("b1"), &eng_editor())
@@ -511,7 +503,6 @@ mod tests {
             h.store.get("b1").is_none(),
             "a failed upload must not leave its twin behind once the retry lands"
         );
-        assert_eq!(h.sync.failure_notifications.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
