@@ -214,13 +214,7 @@ func TestRequireAuthentication_AcceptsTokenFromCookie(t *testing.T) {
 	}
 }
 
-// --- RequireMeshClaims ---
-//
-// The mesh path is what every service except claims-gateway actually runs: the
-// edge verifies the JWT once and injects x-gateway-claims, and this middleware
-// decodes that header and trusts it without any signature check. It had no tests
-// of its own, which for the repo's downstream trust boundary is the wrong place
-// to be taking the edge's word for it.
+// --- RequireMeshClaims: trusts the edge-checked header, with no signature of its own ---
 
 func meshHandler() (http.Handler, *bool, *authcontracts.StandardClaims) {
 	called := false
@@ -266,9 +260,7 @@ func TestRequireMeshClaims_AcceptsAndForwardsInjectedClaims(t *testing.T) {
 	}
 }
 
-// Each rejection is a separate reason and they must not be collapsed: an absent
-// header is an unauthenticated caller, whereas a present-but-unusable one means
-// something upstream is injecting garbage.
+// absent header = no caller; unusable header = something upstream injects garbage
 func TestRequireMeshClaims_Rejections(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -304,9 +296,7 @@ func TestRequireMeshClaims_Rejections(t *testing.T) {
 	}
 }
 
-// A membership-less account is a real state (freshly signed up, no domain yet):
-// it must authenticate, not 401, and arrive with no memberships rather than a nil
-// dereference downstream.
+// a fresh account has no domain yet: it must pass, with empty memberships
 func TestRequireMeshClaims_AcceptsAnAccountWithNoMemberships(t *testing.T) {
 	handler, called, seen := meshHandler()
 
@@ -367,10 +357,7 @@ func TestMalformedMembershipIsRefusedOnBothPaths(t *testing.T) {
 	}
 }
 
-// The two paths are documented as delivering an identical contract, so they must
-// also reject identically. RequireMeshClaims refuses an empty sub; a signed token
-// without one is just as unusable — every downstream authorization decision keys
-// off Sub, and an empty one is an anonymous caller wearing a valid signature.
+// every authz decision keys on sub: an empty one is a nameless caller with a valid signature
 func TestRequireAuthentication_RejectsTokenWithNoSub(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	kf := testKeyfunc(t, &key.PublicKey)
