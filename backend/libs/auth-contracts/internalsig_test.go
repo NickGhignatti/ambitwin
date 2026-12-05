@@ -1,110 +1,93 @@
 package authcontracts
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
-type signatureFixture struct {
-	Secret string `json:"secret"`
-	Cases  []struct {
-		Name      string `json:"name"`
-		Body      string `json:"body"`
-		Signature string `json:"signature"`
-	} `json:"cases"`
-}
+const testSecret = "test-secret"
 
-func fixture(t *testing.T) signatureFixture {
-	t.Helper()
-	raw, err := os.ReadFile("../../../schemas/fixtures/internal-signature.json")
-	if err != nil {
-		t.Fatalf("reading fixture: %v", err)
-	}
-	var parsed signatureFixture
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		t.Fatalf("fixture is not valid json: %v", err)
-	}
-	if len(parsed.Cases) == 0 {
-		t.Fatal("fixture carries no case")
-	}
-	return parsed
-}
-
-// The golden vectors every language's implementation of this convention asserts:
-// Rust in telemetry, Python in the acceptance suite's signer.
-func TestSign_MatchesTheSharedGoldenVectors(t *testing.T) {
-	f := fixture(t)
-	for _, c := range f.Cases {
-		if got := Sign([]byte(f.Secret), []byte(c.Body)); got != c.Signature {
-			t.Fatalf("%s: got %q, want %q", c.Name, got, c.Signature)
-		}
-		if !Verify([]byte(f.Secret), []byte(c.Body), c.Signature) {
-			t.Fatalf("%s: the fixture's own signature must verify", c.Name)
-		}
+// Pins the signed text, so every signer and verifier reads one format.
+func TestSign_CoversMethodTargetTimestampAndBody(t *testing.T) {
+	got := sign([]byte(testSecret), http.MethodPost, "/internal/domains", "1796400000", []byte(`{"name":"unibo"}`))
+	if want := "838bb8f6ad44e6383044201ab32bcc04c64ad24baff0cd28f82587ad5f404f52"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 
-func TestVerify_RejectsATamperedBodyAndAWrongSecret(t *testing.T) {
-	f := fixture(t)
-	c := f.Cases[1]
-
-	if Verify([]byte(f.Secret), []byte(c.Body+" "), c.Signature) {
-		t.Fatal("a body changed by one byte must not verify")
-	}
-	if Verify([]byte("a-different-secret-of-sufficient-length"), []byte(c.Body), c.Signature) {
-		t.Fatal("another service's secret must not verify")
-	}
-	if Verify([]byte(f.Secret), []byte(c.Body), "") {
-		t.Fatal("an empty signature must not verify")
-	}
-}
-
-func signedRequest(t *testing.T, secret, body, signature string) *httptest.ResponseRecorder {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/internal/domains", strings.NewReader(body))
-	if signature != "" {
-		req.Header.Set(SignatureHeader, signature)
-	}
+func serveSigned(req *http.Request) (*httptest.ResponseRecorder, string) {
+	var seen string
 	rec := httptest.NewRecorder()
-
-	handler := RequireSignature([]byte(secret))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Fatalf("handler could not read the body: %v", err)
-		}
-		if string(seen) != body {
-			t.Fatalf("handler saw %q, want the original body %q", seen, body)
-		}
+	RequireSignature([]byte(testSecret))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seen = string(body)
 		w.WriteHeader(http.StatusNoContent)
-	}))
-	handler.ServeHTTP(rec, req)
-	return rec
+	})).ServeHTTP(rec, req)
+	return rec, seen
 }
 
-func TestRequireSignature_PassesAValidCallAndLeavesTheBodyReadable(t *testing.T) {
-	f := fixture(t)
-	c := f.Cases[1]
+func TestRequireSignature_PassesASignedCallAndLeavesTheBodyReadable(t *testing.T) {
+	body := `{"name":"unibo"}`
+	req := httptest.NewRequest(http.MethodPost, "/internal/domains?dryRun=1", strings.NewReader(body))
+	SignRequest(req, []byte(testSecret), []byte(body))
 
-	if code := signedRequest(t, f.Secret, c.Body, c.Signature).Code; code != http.StatusNoContent {
-		t.Fatalf("got %d, want %d", code, http.StatusNoContent)
+	rec, seen := serveSigned(req)
+	if rec.Code != http.StatusNoContent || seen != body {
+		t.Fatalf("got %d and body %q, want 204 and %q", rec.Code, seen, body)
 	}
 }
 
-func TestRequireSignature_ForbidsAMissingOrWrongSignature(t *testing.T) {
-	f := fixture(t)
-	c := f.Cases[1]
+// A captured signature must work for its own request only, and only for a minute.
+func TestRequireSignature_RefusesASignatureMadeForAnotherCall(t *testing.T) {
+	signedBody := `{"status":"failed"}`
+	signed := httptest.NewRequest(http.MethodPost, "/internal/organizations/org-a/status", nil)
+	SignRequest(signed, []byte(testSecret), []byte(signedBody))
+	stamp := func(offset time.Duration) string { return strconv.FormatInt(time.Now().Add(offset).Unix(), 10) }
 
-	if code := signedRequest(t, f.Secret, c.Body, "").Code; code != http.StatusForbidden {
-		t.Fatalf("missing signature: got %d, want %d", code, http.StatusForbidden)
+	cases := []struct {
+		name, method, target, body, timestamp, secret string
+	}{
+		{"another path", http.MethodPost, "/internal/organizations/org-b/status", signedBody, "", testSecret},
+		{"another query", http.MethodPost, "/internal/organizations/org-a/status?x=1", signedBody, "", testSecret},
+		{"another method", http.MethodPut, "/internal/organizations/org-a/status", signedBody, "", testSecret},
+		{"another body", http.MethodPost, "/internal/organizations/org-a/status", `{"status":"ready"}`, "", testSecret},
+		{"no timestamp", http.MethodPost, "/internal/organizations/org-a/status", signedBody, "none", testSecret},
+		{"61 s old", http.MethodPost, "/internal/organizations/org-a/status", signedBody, stamp(-61 * time.Second), testSecret},
+		{"61 s ahead", http.MethodPost, "/internal/organizations/org-a/status", signedBody, stamp(61 * time.Second), testSecret},
+		{"another secret", http.MethodPost, "/internal/organizations/org-a/status", signedBody, "", "another-secret"},
 	}
-	if code := signedRequest(t, f.Secret, c.Body, f.Cases[0].Signature).Code; code != http.StatusForbidden {
-		t.Fatalf("signature of another body: got %d, want %d", code, http.StatusForbidden)
+	for _, testCase := range cases {
+		req := httptest.NewRequest(testCase.method, testCase.target, strings.NewReader(testCase.body))
+		req.Header.Set(SignatureHeader, signed.Header.Get(SignatureHeader))
+		req.Header.Set(SignatureTimestampHeader, signed.Header.Get(SignatureTimestampHeader))
+		switch testCase.timestamp {
+		case "":
+		case "none":
+			req.Header.Del(SignatureTimestampHeader)
+		default:
+			// signed correctly, only stale: the clock check alone must refuse it
+			req.Header.Set(SignatureTimestampHeader, testCase.timestamp)
+			req.Header.Set(SignatureHeader, sign([]byte(testSecret), testCase.method, testCase.target, testCase.timestamp, []byte(testCase.body)))
+		}
+		if testCase.secret != testSecret {
+			SignRequest(req, []byte(testCase.secret), []byte(testCase.body))
+		}
+		if rec, _ := serveSigned(req); rec.Code != http.StatusForbidden {
+			t.Errorf("%s: got %d, want 403", testCase.name, rec.Code)
+		}
+	}
+}
+
+func TestRequireSignature_MissingSignatureIs403BeforeReadingTheBody(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/internal/thing", errorReader{})
+	if rec, _ := serveSigned(req); rec.Code != http.StatusForbidden {
+		t.Fatalf("got %d, want 403", rec.Code)
 	}
 }
 
@@ -114,17 +97,8 @@ func TestRequireSignature_BodyOverOneMebibyteIs413(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/internal/thing", oversized)
 	req.Header.Set(SignatureHeader, "forged")
 
-	called := false
-	rec := httptest.NewRecorder()
-	RequireSignature([]byte("secret"))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		called = true
-	})).ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("got %d, want 413", rec.Code)
-	}
-	if called {
-		t.Fatal("next handler ran on an oversized body")
+	if rec, seen := serveSigned(req); rec.Code != http.StatusRequestEntityTooLarge || seen != "" {
+		t.Fatalf("got %d, want 413 and the handler never run", rec.Code)
 	}
 }
 
@@ -134,22 +108,12 @@ type errorReader struct{}
 func (errorReader) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
 
 // A body that cannot be read is the caller's problem (400), not a rejected
-// identity (403). Collapsing it into the signature failure would tell an in-mesh
-// service its shared secret is wrong when the transport simply broke.
+// identity (403): the shared secret is fine, the transport broke.
 func TestRequireSignature_UnreadableBodyIs400NotForbidden(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/internal/thing", errorReader{})
 	req.Header.Set(SignatureHeader, "does-not-matter-we-never-get-there")
 
-	called := false
-	rec := httptest.NewRecorder()
-	RequireSignature([]byte("secret"))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		called = true
-	})).ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
+	if rec, _ := serveSigned(req); rec.Code != http.StatusBadRequest {
 		t.Fatalf("got %d, want 400", rec.Code)
-	}
-	if called {
-		t.Fatal("next handler ran on a body that could not be read")
 	}
 }

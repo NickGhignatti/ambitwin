@@ -25,8 +25,8 @@ func TestSend_SignsTheBodyAndMarksOnlyABodyAsJSON(t *testing.T) {
 	for _, testCase := range cases {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			received, _ := io.ReadAll(r.Body)
-			if !authcontracts.Verify(secret, received, r.Header.Get(authcontracts.SignatureHeader)) {
-				t.Errorf("%s: signature does not match the body", testCase.method)
+			if !authcontracts.VerifyRequest(r, secret, received) {
+				t.Errorf("%s: signature does not match the request", testCase.method)
 			}
 			if got := r.Header.Get("Content-Type"); got != testCase.wantContentType {
 				t.Errorf("%s: got Content-Type %q, want %q", testCase.method, got, testCase.wantContentType)

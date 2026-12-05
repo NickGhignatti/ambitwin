@@ -2,9 +2,6 @@ package registryclient_test
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
 	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/reconciler"
 	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/registryclient"
 )
@@ -21,11 +19,8 @@ const secret = "test-secret"
 
 func verifySignature(t *testing.T, r *http.Request, body []byte) {
 	t.Helper()
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	want := hex.EncodeToString(mac.Sum(nil))
-	if got := r.Header.Get("X-Signature"); got != want {
-		t.Fatalf("bad signature: got %q, want %q", got, want)
+	if !authcontracts.VerifyRequest(r, []byte(secret), body) {
+		t.Fatal("bad signature")
 	}
 }
 

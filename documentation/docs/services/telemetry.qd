@@ -430,7 +430,7 @@ pub async fn verify_signature(State(keys): State<DeviceKeys>, request: Request, 
         M -- yes --> Ok
 
 - The signature is over the **exact bytes** sent. A body formatted again by a proxy fails.
-- The same golden vectors (`schemas/fixtures/internal-signature.json`) are checked by the Go services, so the scheme cannot drift on one side.
+- The golden vectors in `schemas/fixtures/internal-signature.json` pin it here and in `ap-collector`, the device side. The Go services sign their own calls a different way (method, path, time and body).
 
 ### The collector's GET
 

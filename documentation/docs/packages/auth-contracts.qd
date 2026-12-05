@@ -123,69 +123,69 @@ One file, five readers, no copy. Changing a weight changes every language at the
 
 ## 3. Internal signatures
 
-Some calls carry no person: `provisioner` setting up a new organization acts for nobody, so there is no claims header to forward. These calls prove who sent them with an HMAC over the body.
+Some calls carry no person: `provisioner` setting up a new organization acts for nobody, so there is no claims header to forward. These calls prove who sent them with an HMAC (a code made from a shared secret) over the whole request: method, path, time and body.
 
 ### The rule
 
-- Header: `X-Signature`.
-- Value: lowercase hex of HMAC-SHA256, key = shared secret (`INTERNAL_SIGNING_SECRET`), message = the **exact** request body bytes.
-- An empty body is signed too: a `GET` signs zero bytes.
-- `Verify` compares with `hmac.Equal`, which takes the same time whatever the input, so timing leaks nothing.
+- `SignRequest(request, secret, body)` sets two headers:
+  - `X-Signature-Timestamp`: the current time, in Unix seconds.
+  - `X-Signature`: lowercase hex of HMAC-SHA256, key = shared secret (`INTERNAL_SIGNING_SECRET`), message = `method\npath?query\ntimestamp\n` then the **exact** body bytes (none for a `GET`).
+- `RequireSignature` rebuilds the same text from the request it received and compares with `hmac.Equal`, which takes the same time whatever the input, so timing leaks nothing.
+- A timestamp more than 60 seconds from the receiver's clock is refused, ahead or behind.
+
+Why all four parts: a signature over the body alone would fit any route with the same body (every `GET` has an empty one), forever. With method, path, query and time inside, a captured signature works for its own call only, and only for a minute.
 
 ### Who signs, who checks
 
-| Caller | Function | Route on the receiver | Body |
-|---|---|---|---|
-| `provisioner` `registryclient` | `Sign(secret, nil)` | `GET /internal/organizations/pending` on `registry` | empty |
-| `provisioner` `registryclient` | `Sign(secret, raw)` | `POST /internal/organizations/{id}/status` on `registry` | JSON |
-| `provisioner` `tenancyclient` | `Sign(secret, body)` | `POST /internal/domains` on `tenancy` | JSON |
-| `claims-gateway` `tenancyclient` | `Sign(secret, nil)` | `GET /internal/memberships?accountId=…` on `tenancy` | empty |
-| `claims-gateway` `tenancyclient` | `Sign(secret, body)` | `POST /internal/provision` on `tenancy` | JSON |
+| Caller | Route on the receiver | Body |
+|---|---|---|
+| `provisioner` `registryclient` | `GET /internal/organizations/pending` on `registry` | empty |
+| `provisioner` `registryclient` | `POST /internal/organizations/{id}/status` on `registry` | JSON |
+| `provisioner` `tenancyclient` | `POST /internal/domains` on `tenancy` | JSON |
+| `claims-gateway` `tenancyclient` | `GET /internal/memberships?accountId=…` on `tenancy` | empty |
+| `claims-gateway` `tenancyclient` | `POST /internal/provision` on `tenancy` | JSON |
 
-`registry` also has `POST /internal/organizations/{id}/suspend` behind the same check.
+Every caller signs with `SignRequest`; `provisioner`'s two clients share it through `signedhttp`. `registry` also has `POST /internal/organizations/{id}/suspend` behind the same check.
 
 ### A signed call end to end
 
 .mermaid
     sequenceDiagram
         autonumber
-        participant P as provisioner<br/>tenancyclient
+        participant P as provisioner<br/>registryclient
         participant AC as auth-contracts
-        participant M as tenancy<br/>RequireSignature
-        participant H as tenancy<br/>internalCreateDomain
-        P->>P: json.Marshal(domain request) gives body
-        P->>AC: Sign(secret, body)
-        AC-->>P: hex HMAC-SHA256
-        P->>M: POST /internal/domains, X-Signature, body
-        M->>M: header empty? 403 "missing signature"
+        participant M as registry<br/>RequireSignature
+        participant H as registry<br/>setStatus
+        P->>P: json body, request for POST /internal/organizations/{id}/status
+        P->>AC: SignRequest(request, secret, body)
+        AC-->>P: X-Signature-Timestamp, X-Signature set
+        P->>M: POST, both headers, body
+        M->>M: X-Signature empty? 403 "missing signature"
         M->>M: io.ReadAll, at most 1 MiB. bigger? 413. fails? 400 "cannot read body"
         M->>M: put body back: r.Body = NopCloser(bytes)
-        M->>AC: Verify(secret, body, signature)
-        AC->>AC: Sign(secret, body) again, hmac.Equal
-        alt match
+        M->>AC: VerifyRequest(request, secret, body)
+        AC->>AC: timestamp within 60 s? same HMAC over method, path, timestamp, body?
+        alt both yes
             AC-->>M: true
             M->>H: next.ServeHTTP
             H->>H: reads the same body again
-        else no match
+        else
             AC-->>M: false
             M-->>P: 403 "invalid signature"
         end
 
 ### Data at each step
 
-Example from the shared fixture `schemas/fixtures/internal-signature.json`: secret `an-internal-secret-that-is-at-least-32-bytes`.
+Real numbers, computed with `openssl dgst -sha256 -hmac`. Secret `an-internal-secret-that-is-at-least-32-bytes`, time `1796400000` (made up).
 
 | Step | Data |
 |---|---|
-| 1 | Body `{"buildingId":"bldg-1","status":"ready"}` (40 bytes) |
-| 3 | Signature `bd3ae57b5d5672d04b5c376ddd2b2fe60a348a9c5d151d631d6fd38241772418` |
-| 4 | Header `X-Signature: bd3ae57b…2418`, same 40 bytes as body |
-| 6 | Those 40 bytes in memory |
-| 7 | A new reader over the same 40 bytes, so the handler can read them |
-| 9 | Recomputed signature, equal to step 3 |
-| 11 | Handler sees the original body |
+| 1 | `POST /internal/organizations/org-a/status`, body `{"status":"failed"}` |
+| 2 | Signed text: `POST` ⏎ `/internal/organizations/org-a/status` ⏎ `1796400000` ⏎ `{"status":"failed"}` |
+| 3 | `X-Signature-Timestamp: 1796400000`, `X-Signature: 4f63eb921ab4e9ac83c44910920eb29e1a3eadae41b7af7783ac5d3b43252e8c` |
+| 9 | Received 30 s later: fresh. Same text rebuilt, same signature: allowed |
 
-A body with one extra space gives a different signature, so step 9 fails with `403`.
+The same body sent to `org-b` signs to `47d18898…ce07`, so a copied `4f63eb92…` header gets `403` there. Sent again 61 s later, it gets `403` too.
 
 ### Why each check gives its status
 
@@ -194,19 +194,12 @@ A body with one extra space gives a different signature, so step 9 fails with `4
 | No `X-Signature` | 403 | Not a known service |
 | Body over 1 MiB | 413 | It is read before the signature is checked, so without a cap any caller could fill the memory |
 | Body cannot be read | 400 | The connection broke. Saying 403 would tell the caller its secret is wrong when it is not |
-| Wrong signature | 403 | Wrong secret, or the body changed on the way |
+| Wrong signature, other method, path, query or body | 403 | Wrong secret, or a signature made for another call |
+| Timestamp missing, or more than 60 s off | 403 | A replay, or a clock out of sync |
 
-### Same rule outside Go
+### Not the device signature
 
-`telemetry` checks device batches with its own Rust code (`adapters/ingest_auth.rs`) and its own key. Both sides check the same golden vectors in `schemas/fixtures/internal-signature.json`:
-
-| Case | Body | Signature starts |
-|---|---|---|
-| empty body | *(nothing)* | `52a0b3ef` |
-| json body | `{"buildingId":"bldg-1","status":"ready"}` | `bd3ae57b` |
-| unicode | `{"name":"Aula Magna — Cesena"}` | `2ec44f60` |
-
-Change the algorithm on one side and the other side's test fails.
+`telemetry` checks device batches with its own Rust code (`adapters/ingest_auth.rs`), its own key per building, and a **body-only** HMAC pinned by `schemas/fixtures/internal-signature.json`. That scheme is for devices on the internet; this one is for services inside the network. They share the header name `X-Signature` and nothing else.
 
 ---
 
@@ -217,7 +210,7 @@ Change the algorithm on one side and the other side's test fails.
 | `roles_test.go` | Higher and equal pass; lower denied; unknown caller role denied; unknown required role denied; weights are 100, 80, 60, 10 |
 | `claims_test.go` | `RoleIn` finds the role and misses a foreign domain; `CanIn` is scoped to one domain; `Tenants` order |
 | `conformance_test.go` | `schemas/fixtures/standard-claims.json` parses into `StandardClaims`, has `sub`, `accountName`, `sid`, at least one membership, and every role is on the ladder |
-| `internalsig_test.go` | Every golden vector signs and verifies; a one-byte change, another secret, an empty signature all fail; the handler still reads the body; missing or wrong signature is 403; an unreadable body is 400 and a body over 1 MiB is 413, and in both the handler never runs |
+| `internalsig_test.go` | The signed text is pinned to one known signature; a signed call passes and the handler still reads the body; another path, query, method, body or secret, a missing timestamp, or one 61 s off is 403; a missing signature is 403 before the body is read; an unreadable body is 400 and a body over 1 MiB is 413, and in both the handler never runs |
 
 The same claims fixture is checked by Rust (`schemas/claims-schema/tests/conformance.rs`) and Python (`agent/tests/unit/test_claims_conformance.py`).
 
@@ -229,6 +222,5 @@ mise exec -- go test ./...   # in backend/libs/auth-contracts
 
 ## Gaps
 
-- **The signature covers the body only.** Method, path and time are not signed. Every empty-body `GET` with one secret has the same signature, so a captured one works on any `GET /internal/*` route behind that secret, forever.
 - **Go does not check the secret's length.** `telemetry` refuses a key under 32 bytes; the Go services accept any non-empty `INTERNAL_SIGNING_SECRET`.
 - **`RoleIn`, `CanIn`, `Tenants` have no caller.** `RoleIn` keeps the first match, while `tenancy`'s own `roleIn` keeps the highest. Two answers to one question.

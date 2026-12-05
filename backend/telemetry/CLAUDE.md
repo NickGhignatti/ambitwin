@@ -69,8 +69,8 @@ Each alert carries the building and room names from the registration projection
 **Ingest auth is device-facing and separate from the gateway JWT**
 (`adapters/ingest_auth.rs`): `x-signature`, lowercase-hex SHA-256 HMAC over the body, secret
 ≥32 bytes, constant-time compare, body capped at 1 MiB. Signatures are pinned to
-`schemas/fixtures/internal-signature.json`, the same golden vectors the Go services assert —
-changing the scheme breaks both sides at once, by design.
+`schemas/fixtures/internal-signature.json`, the same golden vectors ap-collector asserts —
+changing the scheme breaks both sides at once, by design. The Go services' internal signature is a different scheme.
 
 **A Wi-Fi tick is checked, counted, then republished as received.** `POST /telemetry/observations`
 parses `twin_schema::WifiObservations`, refuses unknown fields and anything `problems()` names

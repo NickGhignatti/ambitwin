@@ -2,10 +2,7 @@ package api_test
 
 import (
 	"bytes"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -17,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
 	"github.com/NickGhignatti/ambitwin/server/tenancy/internal/api"
 	"github.com/NickGhignatti/ambitwin/server/tenancy/internal/service"
 	"github.com/NickGhignatti/ambitwin/server/tenancy/internal/storefake"
@@ -51,12 +49,8 @@ func signUser(t *testing.T, accountID string, memberships []map[string]string) s
 
 func signedInternalRequest(t *testing.T, method, path string, body []byte) *http.Request {
 	t.Helper()
-	mac := hmac.New(sha256.New, []byte(internalSecret))
-	mac.Write(body)
-	sig := hex.EncodeToString(mac.Sum(nil))
-
 	req := httptest.NewRequest(method, path, bytes.NewReader(body))
-	req.Header.Set("X-Signature", sig)
+	authcontracts.SignRequest(req, []byte(internalSecret), body)
 	req.Header.Set("Content-Type", "application/json")
 	return req
 }

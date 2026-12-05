@@ -30,7 +30,7 @@ func (c *Client) MembershipsFor(ctx context.Context, accountID string) ([]authco
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, nil))
+	authcontracts.SignRequest(req, c.secret, nil)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -61,7 +61,7 @@ func (c *Client) Provision(ctx context.Context, in service.ProvisionRequest) err
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, body))
+	authcontracts.SignRequest(req, c.secret, body)
 
 	resp, err := c.http.Do(req)
 	if err != nil {

@@ -14,7 +14,7 @@
     | Join policy | Who may join a domain on their own | `invite-only`, `open-via-idp` |
     | Invite code | A one-use code that adds its holder to a domain with a set role | 32 hex characters, valid 7 days |
     | Claims header | The signed-in caller's identity, put on the request by the edge | `x-gateway-claims` |
-    | HMAC signature | A code made from a shared secret and the request body. It proves the caller is another service | `X-Signature` |
+    | HMAC signature | A code made from a shared secret and the request: method, path, time and body. It proves the caller is another service | `X-Signature` |
     | Cedar | The language access rules are written in | `CanManageDomain` |
     | Upsert | "Insert, or update if it is already there" in one statement | `on conflict … do update` |
     | Cascade | When a parent row is deleted, the rows that depend on it go too | Delete a domain: its memberships go |
@@ -1166,8 +1166,8 @@ The most frequent call in the service: `claims-gateway` makes it at every sign-i
         participant H as internalMemberships
         participant S as service.MembershipsFor
         participant DB as PostgreSQL
-        G->>R: GET /internal/memberships?accountId=a1b2…<br/>X-Signature over empty body
-        R->>R: Verify(secret, "", signature)
+        G->>R: GET /internal/memberships?accountId=a1b2…<br/>X-Signature over GET, path with accountId, time
+        R->>R: VerifyRequest: within 60 s, HMAC matches
         R->>H: next
         H->>H: accountId present and a UUID?
         H->>S: MembershipsFor(a1b2…)
@@ -1178,7 +1178,7 @@ The most frequent call in the service: `claims-gateway` makes it at every sign-i
 
 | Step | Data |
 |---|---|
-| 1 | `accountId=a1b2c3d4-0000-4000-8000-000000000001`, header `52a0b3ef…` (fixture secret, empty body) |
+| 1 | `accountId=a1b2c3d4-0000-4000-8000-000000000001`, `X-Signature-Timestamp: 1796400000`, `X-Signature: e5b2f2ba…` (secret `an-internal-secret-that-is-at-least-32-bytes`, made-up time). Another `accountId` needs another signature |
 | 4 | Not a UUID, like `ada`: `400 accountId must be a UUID`, before any query |
 | 7 | Row: (`a1b2…`, domain `9e…`, name `northfield`, `business_admin`, external `""`, `local`) |
 | 8 | `Membership{Domain:"northfield", Role:"business_admin"}` |
@@ -1247,7 +1247,6 @@ The service tests use `storefake`, so the rules run with no database. The integr
 
 - **Deleted accounts keep their memberships.** Keycloak owns accounts and nothing tells `tenancy` when one is deleted.- **A domain from `provisioner` has no manager.** Nobody can invite or make invite codes until someone joins with `business_admin` or higher.
 - **`GET /domains/{domain}/subdomains` checks no membership.** Any signed-in person can list any domain's children.
-- **The HMAC signature on `GET /internal/memberships` does not cover `accountId`.** The body is empty, so the signature is the same for every account.
 - **Removing or leaving as a non-member answers `204`.** `DeleteMembership` deletes zero rows without complaint.
 - **`memberCount` of `0` is not sent.** `omitempty` hides it.
 - **`sso_config` is never used.**

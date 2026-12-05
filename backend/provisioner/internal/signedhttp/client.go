@@ -32,6 +32,6 @@ func (c *Client) Send(ctx context.Context, method, path string, body []byte) (*h
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	request.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, body))
+	authcontracts.SignRequest(request, c.secret, body)
 	return c.httpClient.Do(request)
 }

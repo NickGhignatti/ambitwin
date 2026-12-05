@@ -6,34 +6,60 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"time"
 )
 
-const SignatureHeader = "X-Signature"
+const (
+	SignatureHeader          = "X-Signature"
+	SignatureTimestampHeader = "X-Signature-Timestamp"
 
-// maxSignedBodyBytes caps what RequireSignature reads before it can check the signature.
-const maxSignedBodyBytes = 1 << 20
+	// maxSignedBodyBytes caps what RequireSignature reads before it can check the signature.
+	maxSignedBodyBytes = 1 << 20
+	// maxSignatureAge bounds replay of a captured call; both sides keep NTP time.
+	maxSignatureAge = 60 * time.Second
+)
 
-// Sign is the internal service-to-service convention: lowercase hex of
-// HMAC-SHA256 over the exact request body, empty body included.
-func Sign(secret, body []byte) string {
+// SignRequest signs an internal service-to-service call. It sets SignatureTimestampHeader to
+// the current Unix second and SignatureHeader to the lowercase hex HMAC-SHA256, made with
+// secret, over "method\npath?query\ntimestamp\n" followed by body (nil for none). Binding
+// method, path, query and time means a captured signature works for no other call, and
+// for its own call only within maxSignatureAge.
+func SignRequest(request *http.Request, secret, body []byte) {
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	request.Header.Set(SignatureTimestampHeader, timestamp)
+	request.Header.Set(SignatureHeader, sign(secret, request.Method, request.URL.RequestURI(), timestamp, body))
+}
+
+// VerifyRequest reports whether request carries a signature SignRequest made with secret
+// over this method, path, query and body, no more than maxSignatureAge away from now.
+func VerifyRequest(request *http.Request, secret, body []byte) bool {
+	timestamp := request.Header.Get(SignatureTimestampHeader)
+	expected := sign(secret, request.Method, request.URL.RequestURI(), timestamp, body)
+	return isFresh(timestamp) && hmac.Equal([]byte(request.Header.Get(SignatureHeader)), []byte(expected))
+}
+
+func sign(secret []byte, method, target, timestamp string, body []byte) string {
 	mac := hmac.New(sha256.New, secret)
+	fmt.Fprintf(mac, "%s\n%s\n%s\n", method, target, timestamp)
 	mac.Write(body)
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func Verify(secret, body []byte, signature string) bool {
-	return hmac.Equal([]byte(signature), []byte(Sign(secret, body)))
+func isFresh(timestamp string) bool {
+	unixSeconds, err := strconv.ParseInt(timestamp, 10, 64)
+	return err == nil && time.Since(time.Unix(unixSeconds, 0)).Abs() <= maxSignatureAge
 }
 
-// RequireSignature gates routes that only another in-mesh service may call.
+// RequireSignature gates routes that only another in-network service may call; see SignRequest.
 // The body is read once, up to 1 MiB (413 past it), and put back, so handlers still see it.
 func RequireSignature(secret []byte) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			signature := r.Header.Get(SignatureHeader)
-			if signature == "" {
+			if r.Header.Get(SignatureHeader) == "" {
 				http.Error(w, "missing signature", http.StatusForbidden)
 				return
 			}
@@ -50,7 +76,7 @@ func RequireSignature(secret []byte) func(http.Handler) http.Handler {
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
 
-			if !Verify(secret, body, signature) {
+			if !VerifyRequest(r, secret, body) {
 				http.Error(w, "invalid signature", http.StatusForbidden)
 				return
 			}

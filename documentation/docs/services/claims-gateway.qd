@@ -16,7 +16,7 @@
     | Cookie | A value the browser sends back on every request to the site | `authentication_token` |
     | Edge | The first stop for every browser request: Caddy locally, Istio in the cluster | Caddy `forward_auth` |
     | Claims header | The claims, as base64 JSON, that the edge adds for the services behind it | `x-gateway-claims` |
-    | HMAC signature | A code made from a shared secret and the body. It proves a service-to-service call | `X-Signature` |
+    | HMAC signature | A code made from a shared secret and the request: method, path, time and body. It proves a service-to-service call | `X-Signature` |
     | Provision | Make a membership the first time someone signs in | Ada joins `northfield` |
     | Session id | An id (`sid`) made at sign-in and kept while the session is refreshed | `5e0f…` |
 
@@ -335,7 +335,7 @@ func (c *Client) MembershipsFor(ctx context.Context, accountID string) ([]authco
 	membershipsURL := c.baseURL + "/internal/memberships?" + url.Values{"accountId": {accountID}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, membershipsURL, nil)
 	// …
-	req.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, nil))
+	authcontracts.SignRequest(req, c.secret, nil)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -708,7 +708,7 @@ What the data looks like at each step. Example: Ada, already a `business_admin` 
 | 1 | `{"idToken":"eyJhbGciOiJSUzI1NiIs…"}`. Missing or empty: `400 idToken is required` |
 | 5 | Keycloak's signature checked with keys from its JWKS. `iss` must equal `OIDC_ISSUER`, `aud` must hold `OIDC_CLIENT_ID` |
 | 6 | `IDTokenClaims{Sub:"a1b2…", PreferredUsername:"ada@northfield.org", Name:"Ada Lovelace", Organization:"", Roles:[]}` |
-| 8 | `X-Signature` over an empty body |
+| 8 | `X-Signature-Timestamp` and `X-Signature` over `GET`, the path with `accountId`, the time, and an empty body |
 | 9 | `[{"domain":"northfield","role":"business_admin"}]` |
 | 10 | Skipped: Ada already has a membership |
 | 11 | `sub a1b2…`, `accountName "Ada Lovelace"`, `sid` a new UUID, `exp` = now + 900 s |
