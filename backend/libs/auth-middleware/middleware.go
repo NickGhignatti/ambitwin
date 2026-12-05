@@ -49,6 +49,7 @@ func RequireAuthentication(jwks keyfunc.Keyfunc, issuer string) func(http.Handle
 			token, err := jwt.Parse(raw, jwks.Keyfunc,
 				jwt.WithValidMethods([]string{"RS256"}), // token with a different alg
 				jwt.WithIssuer(issuer),                  // token with a different signer
+				jwt.WithExpirationRequired(),            // token that never expires
 			)
 			if err != nil || !token.Valid {
 				http.Error(w, "invalid token", http.StatusUnauthorized)

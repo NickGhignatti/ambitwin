@@ -111,22 +111,28 @@ func TestRequireAuthentication_RejectsMissingToken(t *testing.T) {
 	}
 }
 
-func TestRequireAuthentication_RejectsExpiredToken(t *testing.T) {
+// a token with no exp would never expire, so it is refused like an expired one
+func TestRequireAuthentication_RejectsExpiredOrUnexpiringToken(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	kf := testKeyfunc(t, &key.PublicKey)
 	handler, _ := newHandler(kf)
 
-	claims := validClaims()
-	claims["exp"] = time.Now().Add(-time.Hour).Unix()
-	tok := signRS256(t, key, claims)
+	for name, setExpiry := range map[string]func(jwt.MapClaims){
+		"expired": func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Hour).Unix() },
+		"no exp":  func(c jwt.MapClaims) { delete(c, "exp") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			claims := validClaims()
+			setExpiry(claims)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Bearer "+signRS256(t, key, claims))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got status %d, want 401", rec.Code)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("got status %d, want 401", rec.Code)
+			}
+		})
 	}
 }
 

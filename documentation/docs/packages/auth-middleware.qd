@@ -69,7 +69,7 @@ In the cluster, Istio's `RequestAuthentication` does steps 2 to 9 itself, with t
    - `jwks.Keyfunc`: picks the public key named by the token's `kid`;
    - `WithValidMethods(["RS256"])`: any other `alg`, like `none` or `HS256`, fails;
    - `WithIssuer(issuer)`: a token from another signer fails;
-   - the library also refuses a token whose `exp` is in the past.
+   - `WithExpirationRequired()`: a token with no `exp` fails, since it would never expire; one whose `exp` is past fails too.
    Any failure: `401 invalid token`.
 3. **Read the claims** from the token's middle segment with `claimsFromPayload` (below). Failure: `401 invalid token claims`.
 4. **Store** the claims in the request context under a private key type, and call the next handler.
@@ -81,20 +81,21 @@ In the cluster, Istio's `RequestAuthentication` does steps 2 to 9 itself, with t
         H -- no --> CK{"cookie authentication_token?"}
         CK -- yes --> TK2["token = cookie value"]
         CK -- no --> U1["401 unauthenticated"]
-        TK --> P{"RS256, known kid, right issuer, not expired?"}
+        TK --> P{"RS256, known kid, right issuer, exp present and not past?"}
         TK2 --> P
         P -- no --> U2["401 invalid token"]
         P -- yes --> D{"claimsFromPayload ok?"}
         D -- no --> U3["401 invalid token claims"]
         D -- yes --> N["claims in context, next handler"]
 
-### Why the two pins matter
+### Why the pins matter
 
 | Pin | Attack it stops | Test |
 |---|---|---|
 | Only `RS256` | A token with `alg: none` and no signature, or an `HS256` token signed with the public key as secret | `TestRequireAuthentication_RejectsAlgNoneConfusion` |
 | Issuer | A real RS256 token from some other system | `TestRequireAuthentication_RejectsWrongIssuer` |
 | Key from JWKS | A token with the right `kid` but signed by another private key | `TestRequireAuthentication_RejectsWrongSigningKey` |
+| `exp` required | A token signed without `exp`, which would never expire | `TestRequireAuthentication_RejectsExpiredOrUnexpiringToken` |
 
 ### `claimsFromPayload`
 
@@ -175,7 +176,7 @@ claims, ok := authmiddleware.FromContext(r.Context())
 |---|---|
 | `AcceptsValidToken`, `AcceptsTokenFromCookie` | Bearer and cookie both work; claims reach the handler |
 | `RejectsMissingToken` | No token: 401 |
-| `RejectsExpiredToken` | Past `exp`: 401 |
+| `RejectsExpiredOrUnexpiringToken` | Past `exp`, or no `exp`: 401 |
 | `RejectsWrongIssuer`, `RejectsWrongSigningKey`, `RejectsAlgNoneConfusion` | The three pins above |
 | `RejectsTokenWithNoSub` | `claimsFromPayload` step 3 |
 | `TokenWithNoMembershipsClaimIsValid` | Step 4 |
@@ -190,8 +191,3 @@ claims, ok := authmiddleware.FromContext(r.Context())
 mise exec -- go test ./...   # in backend/libs/auth-middleware
 ```
 
----
-
-## Gaps
-
-- **A token without `exp` never expires.** `jwt/v5` checks `exp` only when present. Harmless while `claims-gateway` is the only signer and always sets it.
