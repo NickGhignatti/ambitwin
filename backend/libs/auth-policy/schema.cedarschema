@@ -16,8 +16,6 @@ entity Account = {
   domainsAsBusinessStaff: Set<String>,
   // Domains where the caller's role weight is >= "business_admin".
   domainsAsBusinessAdmin: Set<String>,
-  // Domains where the caller's role weight is >= "admin".
-  domainsAsAdmin: Set<String>,
   maxRoleWeight: Long,
 };
 

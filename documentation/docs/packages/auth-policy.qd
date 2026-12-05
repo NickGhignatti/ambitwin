@@ -72,8 +72,7 @@ Go `accountEntity` in `authz.go`; Rust `account_entity` is the same.
    3. Add the domain to `domainsAsStandardCustomer`.
    4. Weight ≥ 60: also to `domainsAsBusinessStaff`.
    5. Weight ≥ 80: also to `domainsAsBusinessAdmin`.
-   6. Weight ≥ 100: also to `domainsAsAdmin`.
-3. Build `Account::"caller"` with the four sets and `maxRoleWeight`.
+3. Build `Account::"caller"` with the three sets and `maxRoleWeight`. There is no `admin` set: no rule reads one, and the global admin gates compare `maxRoleWeight`.
 4. Build `Resource::"<domain>"` with attribute `domain`.
 
 .mermaid
@@ -86,12 +85,9 @@ Go `accountEntity` in `authz.go`; Rust `account_entity` is the same.
         B -- yes --> B2["add to domainsAsBusinessStaff"]
         B2 --> C{"weight >= 80?"}
         C -- yes --> C2["add to domainsAsBusinessAdmin"]
-        C2 --> D{"weight >= 100?"}
-        D -- yes --> D2["add to domainsAsAdmin"]
         B -- no --> X["done"]
         C -- no --> X
-        D -- no --> X
-        D2 --> X
+        C2 --> X
 
 ### Example
 
@@ -102,7 +98,6 @@ Memberships `acme: business_admin`, `unibo: standard_customer`, `lab: some_futur
 | `domainsAsStandardCustomer` | `acme`, `unibo` (`lab` skipped) |
 | `domainsAsBusinessStaff` | `acme` |
 | `domainsAsBusinessAdmin` | `acme` |
-| `domainsAsAdmin` | — |
 | `maxRoleWeight` | 80 |
 
 | Question | Answer | Why |
@@ -201,6 +196,5 @@ just test agent
 
 ## Gaps
 
-- **`agent` expands roles differently in production.** `app/cedar_authz.py` puts **every** domain from the claims into `domainsAsStandardCustomer`, whatever its role, and leaves the other three sets empty. So in `agent` a membership with an unknown role, or no role, still allows `Read`, which the conformance case "an unrecognized role … is ignored" says must deny. The Python conformance test does not catch it: it builds entities with its own correct copy, not with `app/cedar_authz.py`.
+- **`agent` expands roles differently in production.** `app/cedar_authz.py` puts **every** domain from the claims into `domainsAsStandardCustomer`, whatever its role, and leaves the other two sets empty. So in `agent` a membership with an unknown role, or no role, still allows `Read`, which the conformance case "an unrecognized role … is ignored" says must deny. The Python conformance test does not catch it: it builds entities with its own correct copy, not with `app/cedar_authz.py`.
 - **`maxRoleWeight` mixes domains.** It is the best role in **any** domain, so a `business_admin` of one small domain passes a `ModelOverride` set to `business_admin` platform-wide. Written into the rules on purpose (global gates), but worth knowing.
-- **`domainsAsAdmin` is built and never read.** No rule uses it.

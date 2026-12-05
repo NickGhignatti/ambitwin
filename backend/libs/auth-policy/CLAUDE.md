@@ -22,7 +22,7 @@ no error anywhere. Every rule here uses `.contains()`.
 **Role weights are expanded before Cedar is called, never inside it.** Cedar cannot compare
 role tiers, so each service turns a membership list into flat per-tier sets —
 `domainsAsStandardCustomer` (any role), `domainsAsBusinessStaff` (≥60),
-`domainsAsBusinessAdmin` (≥80), `domainsAsAdmin` (≥100) — plus `maxRoleWeight`. Cedar only
+`domainsAsBusinessAdmin` (≥80) — plus `maxRoleWeight`. A set no rule reads is not built. Cedar only
 does containment and comparison. The thresholds stay in `policy.cedar`, not in each service.
 
 **An unrecognised role is ignored, never a wildcard grant.** It expands into no tier.

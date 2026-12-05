@@ -9,12 +9,11 @@ import (
 // Pre-expands raw memberships into the flat per-tier domain
 // sets and max role weight policy.cedar reads.
 func accountEntity(memberships []authcontracts.Membership) cedar.Entity {
-	var standardCustomer, businessStaff, businessAdmin, admin []cedar.Value
+	var standardCustomer, businessStaff, businessAdmin []cedar.Value
 	maxWeight := 0
 
 	businessStaffWeight := authcontracts.RoleWeights["business_staff"]
 	businessAdminWeight := authcontracts.RoleWeights["business_admin"]
-	adminWeight := authcontracts.RoleWeights["admin"]
 
 	for _, m := range memberships {
 		weight, ok := authcontracts.RoleWeights[m.Role]
@@ -32,9 +31,6 @@ func accountEntity(memberships []authcontracts.Membership) cedar.Entity {
 		if weight >= businessAdminWeight {
 			businessAdmin = append(businessAdmin, domain)
 		}
-		if weight >= adminWeight {
-			admin = append(admin, domain)
-		}
 	}
 
 	return cedar.Entity{
@@ -43,7 +39,6 @@ func accountEntity(memberships []authcontracts.Membership) cedar.Entity {
 			"domainsAsStandardCustomer": cedar.NewSet(standardCustomer...),
 			"domainsAsBusinessStaff":    cedar.NewSet(businessStaff...),
 			"domainsAsBusinessAdmin":    cedar.NewSet(businessAdmin...),
-			"domainsAsAdmin":            cedar.NewSet(admin...),
 			"maxRoleWeight":             cedar.Long(maxWeight),
 		}),
 	}

@@ -128,14 +128,13 @@ fn set_expr(values: HashSet<String>) -> RestrictedExpression {
     RestrictedExpression::new_set(values.into_iter().map(RestrictedExpression::new_string))
 }
 
-// the schema requires every attribute, so all four role sets are built even though Edit reads one
+// the schema requires every attribute, so all three role sets are built even though Edit reads one
 fn account_entity(uid: EntityUid, claims: &ClaimsPayload) -> Entity {
     let weight_of = |role: &str| *ROLE_WEIGHTS.get(role).unwrap_or(&i64::MAX);
     let tiers = [
         ("domainsAsStandardCustomer", 0),
         ("domainsAsBusinessStaff", weight_of("business_staff")),
         ("domainsAsBusinessAdmin", weight_of("business_admin")),
-        ("domainsAsAdmin", weight_of("admin")),
     ];
     let mut domains_by_tier: Vec<HashSet<String>> = vec![HashSet::new(); tiers.len()];
     let mut max_weight: i64 = 0;
