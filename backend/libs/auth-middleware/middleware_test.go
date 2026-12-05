@@ -336,35 +336,28 @@ func TestRequireAuthentication_TokenWithNoMembershipsClaimIsValid(t *testing.T) 
 	}
 }
 
-// One malformed entry must not discard the rest: dropping a caller's valid
-// memberships silently downgrades what they are allowed to do.
-func TestRequireAuthentication_SkipsMalformedMembershipEntries(t *testing.T) {
+// Both paths read one payload alike, so a malformed membership is refused on each:
+// a half-read token would grant less, or more, than the gateway signed.
+func TestMalformedMembershipIsRefusedOnBothPaths(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
-	kf := testKeyfunc(t, &key.PublicKey)
-
-	var seen authcontracts.StandardClaims
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen, _ = authmiddleware.FromContext(r.Context())
-		w.WriteHeader(http.StatusOK)
-	})
-	handler := authmiddleware.RequireAuthentication(kf, issuer)(next)
-
+	handler, called := newHandler(testKeyfunc(t, &key.PublicKey))
 	claims := validClaims()
-	claims["memberships"] = []any{
-		"a bare string, not an object",
-		map[string]any{"domain": "unibo", "role": "business_admin"},
-		42,
-	}
+	claims["memberships"] = []any{"a bare string, not an object", map[string]any{"domain": "unibo", "role": "business_admin"}}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Bearer "+signRS256(t, key, claims))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("got status %d, want 200", rec.Code)
+	if rec.Code != http.StatusUnauthorized || *called {
+		t.Fatalf("jwt path: got status %d called=%v, want 401", rec.Code, *called)
 	}
-	if len(seen.Memberships) != 1 || seen.Memberships[0].Domain != "unibo" {
-		t.Fatalf("got %+v, want only the one well-formed membership kept", seen.Memberships)
+
+	mesh, meshCalled, _ := meshHandler()
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(authmiddleware.GatewayClaimsHeader, meshHeader(t, claims))
+	rec = httptest.NewRecorder()
+	mesh.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized || *meshCalled {
+		t.Fatalf("mesh path: got status %d called=%v, want 401", rec.Code, *meshCalled)
 	}
 }
 
