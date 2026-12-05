@@ -19,7 +19,7 @@ Go module at `backend/libs/auth-contracts`. It holds three things every Go servi
 |---|---|---|
 | `claims.go` | `StandardClaims`, `Membership` | The shape of the caller, same in every service |
 | `roles.go` + `roles.json` | `RoleWeights`, `Can()` | One ranking of roles, read by every language |
-| `internalsig.go` | `Sign`, `Verify`, `RequireSignature` | One way for a service to prove "this call is from another Ambitwin service" |
+| `internalsig.go` | `SignRequest`, `VerifyRequest`, `RequireSignature`, `SigningSecret` | One way for a service to prove "this call is from another Ambitwin service" |
 
 Standard library only: no outside dependency. `registry` and `provisioner` need the signature code but never check a token, so this module must not pull in JWT libraries.
 
@@ -34,10 +34,9 @@ Standard library only: no outside dependency. `registry` and `provisioner` need 
 | `RoleWeights` | `claims-gateway` `exchange.go`, `tenancy` service and handler, `auth-policy` `accountEntity` | Pick the strongest role; compare roles |
 | `Can()` | `tenancy` `service/tenancy.go` | "Is this role at least `business_admin`?" |
 | `roles.json`, read as a file | `digital-twin` `service/authz.rs`, `telemetry` `kernel/authz.rs`, `notification` `domain/identity.rs` (`include_str!`); `agent` `app/roles.py` (at start-up) | Same ladder outside Go |
-| `Sign` | `provisioner` (both clients), `claims-gateway` `tenancyclient` | Sign an internal call |
+| `SignRequest` | `provisioner` (`signedhttp`), `claims-gateway` `tenancyclient` | Sign an internal call |
+| `SigningSecret` | the config of all four Go services | Refuse a key under 32 bytes |
 | `RequireSignature` | `registry` and `tenancy` `/internal/*` routes | Check an internal call |
-
-`RoleIn`, `CanIn` and `Tenants` on `StandardClaims` have no caller outside this module's tests. `tenancy` has its own `roleIn` in `internal/api/handler.go`, which keeps the **highest** role when one domain appears twice.
 
 ---
 
@@ -61,13 +60,7 @@ Standard library only: no outside dependency. `registry` and `provisioner` need 
 
 The type has no field for a tier or an identity provider. A direct sign-up and a federated one reach every service in this same shape.
 
-### Helper methods
-
-| Method | Gives | Example, with `acme: business_admin`, `unibo: standard_customer` |
-|---|---|---|
-| `RoleIn(domain)` | Role in that domain, and whether one exists. First match wins | `RoleIn("acme")` = `business_admin, true` |
-| `CanIn(domain, required)` | `RoleIn`, then `Can` | `CanIn("unibo", "business_admin")` = `false` |
-| `Tenants()` | Every domain, in membership order | `["acme", "unibo"]` |
+The type carries data only. Access decisions go through Cedar (`auth-policy`); comparing two roles goes through `Can`.
 
 ---
 
@@ -209,7 +202,6 @@ The same body sent to `org-b` signs to `47d18898â€¦ce07`, so a copied `4f63eb92â
 | Test | Checks |
 |---|---|
 | `roles_test.go` | Higher and equal pass; lower denied; unknown caller role denied; unknown required role denied; weights are 100, 80, 60, 10 |
-| `claims_test.go` | `RoleIn` finds the role and misses a foreign domain; `CanIn` is scoped to one domain; `Tenants` order |
 | `conformance_test.go` | `schemas/fixtures/standard-claims.json` parses into `StandardClaims`, has `sub`, `accountName`, `sid`, at least one membership, and every role is on the ladder |
 | `internalsig_test.go` | A key under 32 bytes, empty included, is refused; the signed text is pinned to one known signature; a signed call passes and the handler still reads the body; another path, query, method, body or secret, a missing timestamp, or one 61 s off is 403; a missing signature is 403 before the body is read; an unreadable body is 400 and a body over 1 MiB is 413, and in both the handler never runs |
 
@@ -219,8 +211,3 @@ The same claims fixture is checked by Rust (`schemas/claims-schema/tests/conform
 mise exec -- go test ./...   # in backend/libs/auth-contracts
 ```
 
----
-
-## Gaps
-
-- **`RoleIn`, `CanIn`, `Tenants` have no caller.** `RoleIn` keeps the first match, while `tenancy`'s own `roleIn` keeps the highest. Two answers to one question.

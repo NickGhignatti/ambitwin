@@ -178,4 +178,4 @@ The dependency is a path, `../../schemas/claims-schema`, so each consumer image 
 
 ## Gaps
 
-- **`role_in` takes the first match.** If one domain appears twice with two roles, Rust and Go's `RoleIn` give the first, while `tenancy`'s own `roleIn` gives the highest.
+- **`role_in` takes the first match.** If one domain appears twice with two roles, Rust's `role_in` gives the first, while `tenancy`'s own `roleIn` gives the highest.
