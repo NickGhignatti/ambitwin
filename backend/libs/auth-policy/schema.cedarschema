@@ -1,5 +1,4 @@
-// cedar cannot weigh roles, so each service flattens memberships into these tier sets first;
-// the thresholds stay in policy.cedar
+// cedar cannot weigh roles: services flatten memberships into these sets first
 entity Account = {
   // any role: membership
   domainsAsStandardCustomer: Set<String>,

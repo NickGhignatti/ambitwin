@@ -6,8 +6,7 @@ import (
 	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
 )
 
-// Pre-expands raw memberships into the flat per-tier domain
-// sets and max role weight policy.cedar reads.
+// cedar cannot weigh roles: flatten memberships into tier sets first
 func accountEntity(memberships []authcontracts.Membership) cedar.Entity {
 	var standardCustomer, businessStaff, businessAdmin []cedar.Value
 	maxWeight := 0
@@ -69,8 +68,7 @@ func authorize(memberships []authcontracts.Membership, action, domain string, co
 	return decision == cedar.Allow
 }
 
-// CanManageDomain reports whether memberships hold business_admin or higher in domain,
-// as decided by the ManageDomain rule in policy.cedar.
+// CanManageDomain reports whether memberships hold business_admin or higher in domain.
 func CanManageDomain(memberships []authcontracts.Membership, domain string) bool {
 	return authorize(memberships, "ManageDomain", domain, nil)
 }

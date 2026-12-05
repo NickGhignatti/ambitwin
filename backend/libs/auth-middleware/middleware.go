@@ -35,8 +35,7 @@ func extractToken(r *http.Request) string {
 	return ""
 }
 
-// RequireAuthentication verifies the gateway JWT against its JWKS and pins the
-// algorithm and issuer, rejecting alg-none/HS256 forgeries before trusting any claim.
+// RequireAuthentication verifies the gateway JWT: RS256 only, pinned issuer, exp required.
 func RequireAuthentication(jwks keyfunc.Keyfunc, issuer string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,8 +70,7 @@ func RequireAuthentication(jwks keyfunc.Keyfunc, issuer string) func(http.Handle
 
 const GatewayClaimsHeader = "x-gateway-claims"
 
-// RequireMeshClaims trusts the mesh-verified claims header instead of verifying a
-// JWT itself. Claims-gateway's own routes (e.g. /me) still use RequireAuthentication.
+// RequireMeshClaims trusts the x-gateway-claims header the edge wrote after checking the token.
 func RequireMeshClaims() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,9 +92,7 @@ func RequireMeshClaims() func(http.Handler) http.Handler {
 	}
 }
 
-// claimsFromPayload reads a JWT payload, unpadded base64url, the form both paths carry:
-// the token's middle segment, or the header istio fills with it unchanged. It refuses
-// anything that does not parse whole, and an empty sub, since every authz decision keys on it.
+// claimsFromPayload decodes the unpadded base64url JWT payload both paths carry; an empty sub is refused.
 func claimsFromPayload(payload string) (authcontracts.StandardClaims, error) {
 	var claims authcontracts.StandardClaims
 	raw, err := base64.RawURLEncoding.DecodeString(payload)

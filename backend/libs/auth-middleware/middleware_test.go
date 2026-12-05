@@ -161,8 +161,6 @@ func TestRequireAuthentication_RejectsWrongSigningKey(t *testing.T) {
 	kf := testKeyfunc(t, &trusted.PublicKey)
 	handler, _ := newHandler(kf)
 
-	// Token is well-formed and even carries the trusted key's kid, but is
-	// signed by a different private key — signature verification must fail.
 	tok := signRS256(t, attacker, validClaims())
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -180,8 +178,6 @@ func TestRequireAuthentication_RejectsAlgNoneConfusion(t *testing.T) {
 	kf := testKeyfunc(t, &key.PublicKey)
 	handler, _ := newHandler(kf)
 
-	// Classic alg-confusion: unsigned token claiming alg "none" — must be rejected
-	// regardless, since the middleware only accepts RS256.
 	tok := jwt.NewWithClaims(jwt.SigningMethodNone, validClaims())
 	signed, err := tok.SignedString(jwt.UnsafeAllowNoneSignatureType)
 	if err != nil {
@@ -332,8 +328,7 @@ func TestRequireAuthentication_TokenWithNoMembershipsClaimIsValid(t *testing.T) 
 	}
 }
 
-// Both paths read one payload alike, so a malformed membership is refused on each:
-// a half-read token would grant less, or more, than the gateway signed.
+// a half-read token grants other than what the gateway signed
 func TestMalformedMembershipIsRefusedOnBothPaths(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	handler, called := newHandler(testKeyfunc(t, &key.PublicKey))

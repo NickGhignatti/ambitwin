@@ -25,9 +25,7 @@ const (
 	minSigningSecretBytes = 32
 )
 
-// SigningSecret turns the raw INTERNAL_SIGNING_SECRET into the key SignRequest and
-// RequireSignature take. It refuses a key under 32 bytes, empty included, so a service
-// with a guessable key fails at start instead of running unprotected.
+// SigningSecret refuses a key under 32 bytes: a short HMAC key is guessed from one captured call.
 func SigningSecret(raw string) ([]byte, error) {
 	if len(raw) < minSigningSecretBytes {
 		return nil, fmt.Errorf("INTERNAL_SIGNING_SECRET must be at least %d bytes, got %d", minSigningSecretBytes, len(raw))
@@ -35,19 +33,14 @@ func SigningSecret(raw string) ([]byte, error) {
 	return []byte(raw), nil
 }
 
-// SignRequest signs an internal service-to-service call. It sets SignatureTimestampHeader to
-// the current Unix second and SignatureHeader to the lowercase hex HMAC-SHA256, made with
-// secret, over "method\npath?query\ntimestamp\n" followed by body (nil for none). Binding
-// method, path, query and time means a captured signature works for no other call, and
-// for its own call only within maxSignatureAge.
+// SignRequest signs method, path?query, unix time and body, so a captured signature replays nowhere else and expires in 60 s.
 func SignRequest(request *http.Request, secret, body []byte) {
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	request.Header.Set(SignatureTimestampHeader, timestamp)
 	request.Header.Set(SignatureHeader, sign(secret, request.Method, request.URL.RequestURI(), timestamp, body))
 }
 
-// VerifyRequest reports whether request carries a signature SignRequest made with secret
-// over this method, path, query and body, no more than maxSignatureAge away from now.
+// VerifyRequest reports whether request carries a fresh SignRequest signature made with secret.
 func VerifyRequest(request *http.Request, secret, body []byte) bool {
 	timestamp := request.Header.Get(SignatureTimestampHeader)
 	expected := sign(secret, request.Method, request.URL.RequestURI(), timestamp, body)
@@ -66,8 +59,7 @@ func isFresh(timestamp string) bool {
 	return err == nil && time.Since(time.Unix(unixSeconds, 0)).Abs() <= maxSignatureAge
 }
 
-// RequireSignature gates routes that only another in-network service may call; see SignRequest.
-// The body is read once, up to 1 MiB (413 past it), and put back, so handlers still see it.
+// RequireSignature gates internal routes; it reads at most 1 MiB and puts the body back.
 func RequireSignature(secret []byte) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1,5 +1,4 @@
-// Embedding of shared Cedar authorization bundle (schema.cedarschema + policy.cedar), evaluated
-// locally in every service that needs tenant/role decisions.
+// Package authpolicy embeds the shared Cedar bundle and decides access in-process.
 package authpolicy
 
 import (

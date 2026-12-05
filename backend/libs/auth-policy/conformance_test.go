@@ -24,8 +24,6 @@ type conformanceFile struct {
 	Cases []conformanceCase `json:"cases"`
 }
 
-// TestConformance runs the golden fixture shared with every other language binding through
-// the real cedar-go engine, so one policy bundle decides alike everywhere.
 func TestConformance(t *testing.T) {
 	raw, err := os.ReadFile("fixtures/conformance.json")
 	if err != nil {

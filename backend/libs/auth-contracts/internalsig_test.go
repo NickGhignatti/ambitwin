@@ -120,8 +120,7 @@ type errorReader struct{}
 
 func (errorReader) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
 
-// A body that cannot be read is the caller's problem (400), not a rejected
-// identity (403): the shared secret is fine, the transport broke.
+// unreadable body is a transport fault (400), not a bad identity (403)
 func TestRequireSignature_UnreadableBodyIs400NotForbidden(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/internal/thing", errorReader{})
 	req.Header.Set(SignatureHeader, "does-not-matter-we-never-get-there")
