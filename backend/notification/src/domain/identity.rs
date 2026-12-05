@@ -1,6 +1,3 @@
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-
 pub use claims_schema::{CLAIMS_HEADER, ClaimsPayload};
 
 const SYSTEM_SUBJECT_PREFIX: &str = "system:";
@@ -55,7 +52,7 @@ impl Audience {
 }
 
 pub fn system_claims_header() -> String {
-    STANDARD.encode(r#"{"sub":"system:notification-service","memberships":[]}"#)
+    claims_schema::encode_claims_header(r#"{"sub":"system:notification-service","memberships":[]}"#)
 }
 
 #[cfg(test)]
@@ -130,7 +127,7 @@ mod tests {
 
     #[test]
     fn our_own_system_identity_is_unrestricted_too() {
-        let decoded = STANDARD.decode(system_claims_header()).unwrap();
+        let decoded = claims_schema::decode_claims_header(&system_claims_header()).unwrap();
         let claims = GatewayClaims {
             payload: serde_json::from_slice(&decoded).unwrap(),
             raw: String::new(),

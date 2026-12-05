@@ -35,8 +35,6 @@ impl<S: Send + Sync> FromRequestParts<S> for GatewayClaims {
 mod tests {
     use super::*;
     use axum::http::Request;
-    use base64::Engine;
-    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 
     async fn extract(header: Option<&str>) -> Result<GatewayClaims, DomainError> {
         let mut builder = Request::builder();
@@ -48,7 +46,7 @@ mod tests {
     }
 
     fn encoded(payload: &str) -> String {
-        STANDARD.encode(payload)
+        claims_schema::encode_claims_header(payload)
     }
 
     #[tokio::test]
@@ -78,12 +76,6 @@ mod tests {
                 Err(DomainError::Unauthorized(m)) if m == "Invalid authentication token"
             ));
         }
-    }
-
-    #[tokio::test]
-    async fn a_url_safe_unpadded_header_is_still_accepted() {
-        let header = URL_SAFE_NO_PAD.encode(r#"{"sub":"3f2b"}"#);
-        assert_eq!(extract(Some(&header)).await.unwrap().user_id, "3f2b");
     }
 
     #[tokio::test]

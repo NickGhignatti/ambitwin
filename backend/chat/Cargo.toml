@@ -22,7 +22,6 @@ tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "s
 prometheus = { version = "0.14", default-features = false }
 
 [dev-dependencies]
-base64 = "0.23"
 tower = { version = "0.5", features = ["util"] }
 wiremock = "0.6"
 

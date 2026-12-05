@@ -18,11 +18,15 @@ logger = logging.getLogger(__name__)
 TIMEOUT_S = 2.0
 """Both reads must fit inside telemetry's 5 s wait on /control/start."""
 
-SYSTEM_CLAIMS = base64.b64encode(
-    json.dumps(
-        {"sub": "system:ap-simulator", "accountName": "system:ap-simulator", "memberships": []}
-    ).encode()
-).decode()
+SYSTEM_CLAIMS = (
+    base64.urlsafe_b64encode(
+        json.dumps(
+            {"sub": "system:ap-simulator", "accountName": "system:ap-simulator", "memberships": []}
+        ).encode()
+    )
+    .rstrip(b"=")
+    .decode()
+)
 
 _BUILDING_ID = re.compile(r"[A-Za-z0-9_-]+")
 """Twin mints UUIDs; anything else could steer the request elsewhere on twin."""

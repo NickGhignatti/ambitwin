@@ -12,7 +12,7 @@
     | Tier | How an organization is hosted | `pooled`, `dedicated`, `on-prem` |
     | Identity mode | Who checks the passwords of the organization's people | `platform` (Ambitwin does), `byo-idp` (the organization's own provider does) |
     | Join policy | Who may join a domain without being invited | `invite-only`, `open-via-idp` |
-    | HMAC signature | A short code made from a shared secret and the request body. Only a holder of the secret can make a matching one | `X-Signature: 52a0b3…` |
+    | HMAC signature | A short code made from a shared secret and the request: method, path, time and body. Only a holder of the secret can make a matching one | `X-Signature: 52a0b3…` |
     | Port | A Go `interface` the core logic talks to, so tests can swap the real thing for a fake | `RegistryClient`, `TenancyClient` |
     | Context | A Go value that carries a deadline. When it runs out, every call using it stops | `context.WithTimeout(ctx, 15s)` |
 
@@ -117,17 +117,17 @@ func Load() (Config, error) {
 	if tenancyURL == "" {
 		return Config{}, fmt.Errorf("TENANCY_URL is required")
 	}
-	secret := os.Getenv("INTERNAL_SIGNING_SECRET")
-	if secret == "" {
-		return Config{}, fmt.Errorf("INTERNAL_SIGNING_SECRET is required")
+	secret, err := authcontracts.SigningSecret(os.Getenv("INTERNAL_SIGNING_SECRET"))
+	if err != nil {
+		return Config{}, err
 	}
 ```
 
-Read each variable. If one is empty, stop at once with an error that names it. There is no default on purpose: a default URL or a default secret would let the service start and then fail in a confusing way later.
+Read each variable. If one is empty, stop at once with an error that names it. The secret goes through `authcontracts.SigningSecret`, which also refuses a key under 32 bytes: a short HMAC key can be guessed from one captured call. There is no default on purpose: a default URL or a default secret would let the service start and then fail in a confusing way later.
 
 ```go
 	return Config{
-		RegistryURL: registryURL, TenancyURL: tenancyURL, InternalSecret: []byte(secret),
+		RegistryURL: registryURL, TenancyURL: tenancyURL, InternalSecret: secret,
 		ReconcileInterval: 15 * time.Second,
 	}, nil
 }
@@ -135,7 +135,7 @@ Read each variable. If one is empty, stop at once with an error that names it. T
 
 Everything is fine, so build the result. The 15 seconds is fixed in code, not read from the environment.
 
-**Example.** Start the service with `REGISTRY_URL=http://registry:3000` and `TENANCY_URL=http://tenancy:3000` but forget the secret. The process prints `config: INTERNAL_SIGNING_SECRET is required` and exits. Better to crash at start than to sign every call with an empty key.
+**Example.** Start the service with `REGISTRY_URL=http://registry:3000` and `TENANCY_URL=http://tenancy:3000` but forget the secret. The process prints `config: INTERNAL_SIGNING_SECRET must be at least 32 bytes, got 0` and exits. Set it to `abc` and it says `got 3`. Better to crash at start than to sign every call with a guessable key.
 
 ---
 
@@ -315,14 +315,14 @@ func (c *Client) Send(ctx context.Context, method, path string, body []byte) (*h
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	request.Header.Set(authcontracts.SignatureHeader, authcontracts.Sign(c.secret, body))
+	authcontracts.SignRequest(request, c.secret, body)
 	return c.httpClient.Do(request)
 }
 ```
 
 - `NewRequestWithContext` ties the call to the tick's deadline: if the tick runs out of time, this call stops too.
 - A body is always JSON here, so only a request with a body gets `Content-Type`.
-- The signature covers **the exact bytes sent**. `registry` and `tenancy` check it against the bytes they receive. Sign one string and send another, even with the same meaning, and the check fails. With no body (a `GET`), `Sign` runs over empty bytes.
+- The signature covers the method, the path with its query, the time, and **the exact bytes sent**. `registry` and `tenancy` check it against the request they receive. Sign one string and send another, even with the same meaning, and the check fails. With no body (a `GET`), the body part is empty.
 - The answer goes back as it is. Which status counts as success is each client's call, so `Send` does not judge it.
 
 ---
@@ -470,6 +470,7 @@ Make the JSON body, send a signed `POST` to `/internal/domains`, and look at the
 ```text
 POST http://tenancy:3000/internal/domains
 Content-Type: application/json
+X-Signature-Timestamp: <Unix seconds>
 X-Signature: <64 hex characters>
 
 {"displayName":"Northfield Library","joinPolicy":"invite-only","name":"northfield"}
@@ -504,28 +505,35 @@ Neither of these routes has a user. There is no login. Instead, the caller prove
 The code lives in `backend/libs/auth-contracts/internalsig.go`:
 
 ```go
-func Sign(secret, body []byte) string {
+func SignRequest(request *http.Request, secret, body []byte) {
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	request.Header.Set(SignatureTimestampHeader, timestamp)
+	request.Header.Set(SignatureHeader, sign(secret, request.Method, request.URL.RequestURI(), timestamp, body))
+}
+
+func sign(secret []byte, method, target, timestamp string, body []byte) string {
 	mac := hmac.New(sha256.New, secret)
+	fmt.Fprintf(mac, "%s\n%s\n%s\n", method, target, timestamp)
 	mac.Write(body)
 	return hex.EncodeToString(mac.Sum(nil))
 }
 ```
 
-- Mix the secret and the body through HMAC-SHA256.
-- Write the 32 result bytes as 64 lowercase hex characters.
+- Take the time now, in Unix seconds, and send it in `X-Signature-Timestamp`.
+- Mix the secret with the method, the path with its query, that time and the body, through HMAC-SHA256.
+- Write the 32 result bytes as 64 lowercase hex characters in `X-Signature`.
 
 The receiving side is a middleware, `RequireSignature`:
 
 ```go
-signature := r.Header.Get(SignatureHeader)
-if signature == "" {
+if r.Header.Get(SignatureHeader) == "" {
 	http.Error(w, "missing signature", http.StatusForbidden)
 	return
 }
-body, err := io.ReadAll(r.Body)
-// …
+body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSignedBodyBytes))
+// … 413 when too big, 400 when unreadable
 r.Body = io.NopCloser(bytes.NewReader(body))
-if !Verify(secret, body, signature) {
+if !VerifyRequest(r, secret, body) {
 	http.Error(w, "invalid signature", http.StatusForbidden)
 	return
 }
@@ -533,19 +541,21 @@ next.ServeHTTP(w, r)
 ```
 
 1. No header at all: `403 missing signature`.
-2. Read the whole body, then put it back so the real handler can read it again.
-3. Compute the signature again and compare. No match: `403 invalid signature`.
+2. Read the body (at most 1 MiB), then put it back so the real handler can read it again.
+3. `VerifyRequest`: the timestamp must be within 60 seconds of now, and the signature rebuilt from this request must match. Otherwise `403 invalid signature`.
 4. Match: let the request through.
 
-`Verify` uses `hmac.Equal`, which takes the same time whatever the input. A normal `==` would stop at the first wrong character, and the answer time would leak how much of a guess was right.
+The comparison uses `hmac.Equal`, which takes the same time whatever the input. A normal `==` would stop at the first wrong character, and the answer time would leak how much of a guess was right.
 
-**Worked example with real numbers.** The test secret in `schemas/fixtures/internal-signature.json` gives:
+**Worked example with real numbers** (computed with `openssl dgst -sha256 -hmac`; the time is made up). Secret `an-internal-secret-that-is-at-least-32-bytes`, time `1796400000`:
 
-| Body | Signature |
+| Request | Signature |
 |---|---|
-| empty (like the `Pending` call) | `52a0b3efd233aae8d54e811f3e10623f119e3978fd9411c10174b8e5307607b7` |
+| `GET /internal/organizations/pending`, no body | `e17615ddf2dc4faf7528266398e84572d80f46df5744c93a8f20f71bb63f3179` |
+| `POST /internal/organizations/org-a/status`, `{"status":"failed"}` | `4f63eb92…2e8c` |
+| same body to `org-b` | `47d18898…ce07` |
 
-Change one letter of a body and its signature changes completely. That is why both sides must use the very same bytes.
+Change one letter of the path, the body or the time and the signature changes completely. That is why both sides must use the very same bytes.
 
 One secret serves every hop: `INTERNAL_SIGNING_SECRET` must be identical in `provisioner`, `registry`, `tenancy` and `claims-gateway`. A mismatch shows up as `403 invalid signature` in the receiver's answer.
 
@@ -653,14 +663,14 @@ Everything above, put together. Example: `northfield` signed up as tier `pooled`
         participant Tn as tenancy
         M->>Rc: ReconcileOnce(ctx with 15 s deadline)
         Rc->>RC: Pending(ctx)
-        RC->>RC: Sign(secret, empty body)
+        RC->>RC: SignRequest(GET pending, empty body)
         RC->>Rg: GET /internal/organizations/pending<br/>X-Signature
         Rg-->>RC: 200 [{id, name, displayName, tier, identityMode, issuer}]
         RC-->>Rc: []Organization
         loop each organization
             Rc->>Rc: reconcileOne(org)
             Rc->>TC: CreateDomain(name, displayName, joinPolicy)
-            TC->>TC: json body, Sign(secret, body)
+            TC->>TC: json body, SignRequest
             TC->>Tn: POST /internal/domains<br/>X-Signature
             Tn-->>TC: 201, or 409 when the name is taken
             TC-->>Rc: nil
@@ -673,11 +683,11 @@ What the data looks like at each step:
 
 | Step | Data |
 |---|---|
-| 3 | `Sign` over an empty body. With the test secret it gives `52a0b3efd233aae8d54e811f3e10623f119e3978fd9411c10174b8e5307607b7` |
+| 3 | `SignRequest` over `GET`, `/internal/organizations/pending`, the time and an empty body. At made-up time `1796400000` with secret `an-internal-secret-that-is-at-least-32-bytes` it gives `e17615ddf2dc4faf7528266398e84572d80f46df5744c93a8f20f71bb63f3179` |
 | 5 | `[{"id":"6f1c…","name":"northfield","displayName":"Northfield Library","tier":"pooled","identityMode":"platform","issuer":""}]` |
 | 6 | `Organization{ID:"6f1c…", Name:"northfield", DisplayName:"Northfield Library", Tier:"pooled", IdentityMode:"platform"}` |
 | 8 | `CreateDomain("northfield", "Northfield Library", "invite-only")` |
-| 9 | Body `{"displayName":"Northfield Library","joinPolicy":"invite-only","name":"northfield"}`, signed over these exact bytes |
+| 9 | Body `{"displayName":"Northfield Library","joinPolicy":"invite-only","name":"northfield"}`, signed with `POST`, the path and the time over these exact bytes |
 | 11 | `201` with the domain |
 | 14 | Body `{"status":"ready"}`, signed |
 | 15 | `204`. `northfield` leaves the pending list |
@@ -718,7 +728,7 @@ The loop is built so that doing the same thing twice is harmless. Here is each f
 |---|---|---|
 | `REGISTRY_URL` | required | Base URL of `registry`, like `http://registry:3000` |
 | `TENANCY_URL` | required | Base URL of `tenancy` |
-| `INTERNAL_SIGNING_SECRET` | required | HMAC secret used by both clients |
+| `INTERNAL_SIGNING_SECRET` | required, at least 32 bytes | HMAC secret used by both clients |
 
 Fixed in code: tick every 15 seconds, HTTP timeout 5 seconds per call.
 

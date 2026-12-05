@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-// TestFixtureConforms is the drift detector: every consumer asserts against the same fixture
-// file, so a shape change that breaks a consumer fails here first, not in a production cookie.
+// every language asserts this fixture, so a shape change fails here first
 func TestFixtureConforms(t *testing.T) {
 	raw, err := os.ReadFile("../../../schemas/fixtures/standard-claims.json")
 	if err != nil {

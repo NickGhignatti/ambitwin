@@ -3,9 +3,6 @@ package api_test
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
 	"github.com/NickGhignatti/ambitwin/server/registry/internal/api"
 	"github.com/NickGhignatti/ambitwin/server/registry/internal/service"
 	"github.com/NickGhignatti/ambitwin/server/registry/internal/storefake"
@@ -28,12 +26,6 @@ func newTestServer(t *testing.T) (http.Handler, *storefake.Fake) {
 	r := chi.NewRouter()
 	api.Mount(r, svc, []byte(internalSecret))
 	return r, fake
-}
-
-func sign(body []byte) string {
-	mac := hmac.New(sha256.New, []byte(internalSecret))
-	mac.Write(body)
-	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func TestSignup_CreatesOrgAndReturns201(t *testing.T) {
@@ -101,7 +93,7 @@ func TestInternalPending_ListsProvisioningOrgs(t *testing.T) {
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/organizations", bytes.NewReader(body)))
 
 	req := httptest.NewRequest(http.MethodGet, "/internal/organizations/pending", nil)
-	req.Header.Set("X-Signature", sign(nil))
+	authcontracts.SignRequest(req, []byte(internalSecret), nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
@@ -148,7 +140,7 @@ func createOrg(t *testing.T, r http.Handler, name string) string {
 func postSigned(t *testing.T, r http.Handler, path string, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
-	req.Header.Set("X-Signature", sign(body))
+	authcontracts.SignRequest(req, []byte(internalSecret), body)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	return rec
@@ -205,7 +197,7 @@ func TestInternalPending_StoreFailureIs500(t *testing.T) {
 	fake.PendingErr = errors.New("connection refused")
 
 	req := httptest.NewRequest(http.MethodGet, "/internal/organizations/pending", nil)
-	req.Header.Set("X-Signature", sign(nil))
+	authcontracts.SignRequest(req, []byte(internalSecret), nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 

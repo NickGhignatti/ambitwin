@@ -24,7 +24,7 @@ _FIXTURE = json.loads((_AUTH_POLICY_DIR / "fixtures" / "conformance.json").read_
 
 
 def _account_entity(memberships: list[dict]) -> dict:
-    standard_customer, business_staff, business_admin, admin = [], [], [], []
+    standard_customer, business_staff, business_admin = [], [], []
     max_weight = 0
     for m in memberships:
         weight = _ROLE_WEIGHTS.get(m["role"])
@@ -36,8 +36,6 @@ def _account_entity(memberships: list[dict]) -> dict:
             business_staff.append(m["domain"])
         if weight >= _ROLE_WEIGHTS["business_admin"]:
             business_admin.append(m["domain"])
-        if weight >= _ROLE_WEIGHTS["admin"]:
-            admin.append(m["domain"])
 
     return {
         "uid": {"type": "Account", "id": "caller"},
@@ -45,7 +43,6 @@ def _account_entity(memberships: list[dict]) -> dict:
             "domainsAsStandardCustomer": standard_customer,
             "domainsAsBusinessStaff": business_staff,
             "domainsAsBusinessAdmin": business_admin,
-            "domainsAsAdmin": admin,
             "maxRoleWeight": max_weight,
         },
         "parents": [],

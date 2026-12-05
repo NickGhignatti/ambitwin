@@ -24,7 +24,6 @@ def _account_entity(user: AuthUser) -> dict:
             "domainsAsStandardCustomer": list(user.domains),
             "domainsAsBusinessStaff": [],
             "domainsAsBusinessAdmin": [],
-            "domainsAsAdmin": [],
             "maxRoleWeight": max_weight,
         },
         "parents": [],

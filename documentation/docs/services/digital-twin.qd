@@ -860,7 +860,7 @@ for m in &claims.payload.memberships {
 }
 ```
 
-For each membership, the domain is put in **every set the role's weight reaches**: `domainsAsStandardCustomer`, `domainsAsBusinessStaff`, `domainsAsBusinessAdmin`, `domainsAsAdmin`. A `business_admin` in `eng` is in the first three sets. A role the ladder does not know is **skipped**, never treated as a wildcard.
+For each membership, the domain is put in **every set the role's weight reaches**: `domainsAsStandardCustomer`, `domainsAsBusinessStaff`, `domainsAsBusinessAdmin`. A `business_admin` in `eng` is in all three; a `business_staff` in the first two. A role the ladder does not know is **skipped**, never treated as a wildcard.
 
 The resource is the domain being asked about. Cedar then decides `Allow` or not:
 

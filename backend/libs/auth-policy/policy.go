@@ -1,5 +1,4 @@
-// Embedding of shared Cedar authorization bundle (schema.cedarschema + policy.cedar), evaluated
-// locally in every service that needs tenant/role decisions.
+// Package authpolicy embeds the shared Cedar bundle and decides access in-process.
 package authpolicy
 
 import (
@@ -9,15 +8,15 @@ import (
 )
 
 //go:embed schema.cedarschema
-var SchemaText string
+var schemaText string
 
 //go:embed policy.cedar
-var PolicyText string
+var policyText string
 
 var policySet = mustParsePolicySet()
 
 func mustParsePolicySet() *cedar.PolicySet {
-	ps, err := cedar.NewPolicySetFromBytes("policy.cedar", []byte(PolicyText))
+	ps, err := cedar.NewPolicySetFromBytes("policy.cedar", []byte(policyText))
 	if err != nil {
 		panic("authpolicy: policy.cedar failed to parse: " + err.Error())
 	}

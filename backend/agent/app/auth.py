@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 from dataclasses import dataclass, field
 
 import jwt
@@ -39,11 +40,16 @@ def _claims_from_payload(payload: dict) -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(roles)), list(dict.fromkeys(domains))
 
 
+_BASE64URL = re.compile(r"[A-Za-z0-9_-]*")
+
+
 def _decode_claims_header(header: str) -> dict:
-    # The edge (Istio RequestAuthentication, or Caddy forward_auth in dev) verifies
-    # the gateway JWT once and injects this payload — agent trusts it here.
+    # the edge verified the gateway jwt; this is its payload as unpadded base64url
+    # (b64decode alone would also take '+', '/' and padding)
     try:
-        return json.loads(base64.b64decode(header))
+        if not _BASE64URL.fullmatch(header):
+            raise ValueError("claims header is not unpadded base64url")
+        return json.loads(base64.urlsafe_b64decode(header + "=" * (-len(header) % 4)))
     except (ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid token") from exc
 

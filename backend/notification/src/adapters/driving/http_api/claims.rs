@@ -36,8 +36,6 @@ impl<S: Send + Sync> FromRequestParts<S> for GatewayClaims {
 mod tests {
     use super::*;
     use axum::http::Request;
-    use base64::Engine;
-    use base64::engine::general_purpose::STANDARD;
 
     async fn extract(header: Option<&str>) -> Result<GatewayClaims, DomainError> {
         let mut builder = Request::builder();
@@ -49,7 +47,7 @@ mod tests {
     }
 
     fn encoded(payload: &str) -> String {
-        STANDARD.encode(payload)
+        claims_schema::encode_claims_header(payload)
     }
 
     #[tokio::test]

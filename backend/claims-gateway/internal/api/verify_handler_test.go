@@ -34,7 +34,7 @@ func TestVerifyHandler_EmitsTheClaimsHeaderTheEdgeCopies(t *testing.T) {
 	if header == "" {
 		t.Fatal("no X-Gateway-Claims header — the edge would forward an unidentified request")
 	}
-	raw, err := base64.StdEncoding.DecodeString(header)
+	raw, err := base64.RawURLEncoding.DecodeString(header)
 	if err != nil {
 		t.Fatalf("header is not base64: %v", err)
 	}

@@ -694,7 +694,7 @@ impl<S: Send + Sync> FromRequestParts<S> for GatewayClaims {
 An Axum extractor, run before any handler that lists `claims: GatewayClaims`:
 
 1. No header, or empty: `401 Missing authentication token`.
-2. Not base64 JSON (any of the four base64 alphabets is accepted): `401 Invalid authentication token`.
+2. Not unpadded base64url JSON: `401 Invalid authentication token`.
 3. No `sub`, or blank: `401 Authentication token is missing an account id`.
 4. Otherwise `user_id = sub`. The **raw** header is kept too, to forward to `agent`.
 
@@ -960,7 +960,7 @@ just test chat-integration   # tests/*.rs against a throwaway Mongo and a mock a
 | `domain/conversation.rs` | Bare string ids. snake_case citations. `section_path` null. Trim then measure. The cap at 98 and 99. The history window. The title only on the first exchange, cut at 120. The `chat-conversation.json` fixture round-trips and its rejected cases fail |
 | `service/conversations.rs` | Tokens then a stored message. `answer` wins, else the tokens. An aborted or unterminated stream stores nothing. An unreachable agent fails before the stream. History and header are forwarded. The cap is `409` before the agent. Empty content fails before any load. Someone else's conversation is `404` |
 | `adapters/driven/agent.rs` | Every `agent-stream.json` stream decodes as meant. Tolerated frames are survived. A frame split over two reads. A character split over two reads. Several frames in one read. Keep-alive skipped. A bad frame is an error. An early end gives no `done` |
-| `http_api/claims.rs`, `exceptions.rs` | The four `401` cases. URL-safe base64. Each error's status and name. Internal causes are never shown |
+| `http_api/claims.rs`, `exceptions.rs` | The four `401` cases. Each error's status and name. Internal causes are never shown |
 | `tests/api.rs` | The same flows over HTTP with a real Mongo: ids, titles, ordering by `updatedAt`, `404` for strangers and bad ids, a streamed answer stored, a cleaned answer stored, nothing stored on a broken stream |
 | `tests/architecture_fitness.rs` | Layer imports. `ObjectId` confined. No blanket camelCase. The claims header name |
 

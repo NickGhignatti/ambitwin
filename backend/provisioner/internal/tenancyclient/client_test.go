@@ -2,9 +2,6 @@ package tenancyclient_test
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
 	"github.com/NickGhignatti/ambitwin/server/provisioner/internal/tenancyclient"
 )
 
@@ -23,11 +21,8 @@ func TestCreateDomain_SignsBodyAndSucceedsOn201(t *testing.T) {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
 		body, _ := io.ReadAll(r.Body)
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write(body)
-		want := hex.EncodeToString(mac.Sum(nil))
-		if got := r.Header.Get("X-Signature"); got != want {
-			t.Fatalf("bad signature: got %q, want %q", got, want)
+		if !authcontracts.VerifyRequest(r, []byte(secret), body) {
+			t.Fatal("bad signature")
 		}
 		var payload map[string]string
 		_ = json.Unmarshal(body, &payload)

@@ -137,10 +137,11 @@ leave it in the service.
 Go `backend/libs/auth-contracts`, Python `agent/app/auth.py`. The crate parses, it does not
 police: requiring a field is each service's own extractor's call.
 
-**Internal HMAC** (`X-Signature`, control-plane hops with no end user): one Go implementation
-in `auth-contracts` — provisioner and claims-gateway sign, registry and tenancy verify.
-Telemetry's device-facing ingest verifier is separate Rust (`adapters/ingest_auth.rs`, own key);
-both sides assert `schemas/fixtures/internal-signature.json`.
+**Internal HMAC** (`X-Signature` + `X-Signature-Timestamp`, control-plane hops with no end user): one Go
+implementation in `auth-contracts` — provisioner and claims-gateway `SignRequest`, registry and tenancy
+`RequireSignature`. Signs method, path+query, time (±60 s) and body, so a captured call replays nowhere.
+Telemetry's device ingest is a separate body-only scheme (`adapters/ingest_auth.rs`, key per building),
+pinned with ap-collector by `schemas/fixtures/internal-signature.json`.
 
 **Building registration**: twin publishes `building-registration-requested`, telemetry answers
 `building-registration-completed`. Payloads *and* topic names come from `schemas/twin-schema`.
@@ -171,7 +172,7 @@ real port/adapter split only on the outbound side.
 `/telemetry`, `/notification`, `/chat` (SSE, needs `flush_interval -1`), `/dashboard`,
 `/socket.io`, `/agent` (ungated), `/` → frontend. `/telemetry/ingest`, `/telemetry/collector` and
 `/telemetry/observations` are ungated at the edge and HMAC-verified in-service — exact paths, so a sub-path would 401.
-`registry` and `provisioner` have no external route.
+`registry` and `provisioner` have no external route; both edges refuse `/tenancy/internal*` with 403, before auth.
 
 ## Golden rules
 

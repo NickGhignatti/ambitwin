@@ -102,15 +102,14 @@ mod tests {
     use axum::extract::FromRequestParts;
     use axum::http::Request;
     use axum::response::IntoResponse;
-    use base64::Engine;
-    use base64::engine::general_purpose::STANDARD;
 
     use crate::infra::claims::CLAIMS_HEADER;
     use crate::models::MetricContract;
     use telemetry_schema::LimitContract;
 
     async fn authenticated_claims() -> GatewayClaims {
-        let token = STANDARD.encode(r#"{"sub":"u1","memberships":[{"domain":"eng"}]}"#);
+        let token =
+            claims_schema::encode_claims_header(r#"{"sub":"u1","memberships":[{"domain":"eng"}]}"#);
         let (mut parts, _) = Request::builder()
             .header(CLAIMS_HEADER, token)
             .body(())

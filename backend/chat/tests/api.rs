@@ -4,8 +4,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use mongodb::Database;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -42,7 +40,7 @@ struct TestApp {
 }
 
 fn claims(user_id: &str) -> String {
-    STANDARD.encode(format!(
+    claims_schema::encode_claims_header(format!(
         r#"{{"sub":"{user_id}","accountName":"ada","memberships":[]}}"#
     ))
 }

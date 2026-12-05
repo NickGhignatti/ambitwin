@@ -185,7 +185,7 @@ A pair of files is one entry because two separate entries may not define the sam
             G-->>C: 401
             C-->>B: 401, the service is never called
         else valid
-            G->>G: verifyHandler: json.Marshal(claims), base64
+            G->>G: verifyHandler: json.Marshal(claims), base64url
             G-->>C: 200, X-Gateway-Claims
             C->>C: copy_headers X-Gateway-Claims, strip /twin
             C->>T: GET /buildings, x-gateway-claims
@@ -198,7 +198,7 @@ A pair of files is one entry because two separate entries may not define the sam
 | 1 | `Cookie: authentication_token=eyJhbGciOiJSUzI1NiIs…` |
 | 3 | `extractToken` reads `Authorization: Bearer …` first, then the cookie |
 | 4 | Signature checked against `claims-gateway`'s own public key; only `RS256` accepted |
-| 8 | `{"sub":"ada","memberships":[…],"exp":…}` as standard base64 |
+| 8 | `{"sub":"ada","memberships":[…]}` as unpadded base64url |
 | 10 | Path `/twin/buildings` becomes `/buildings` |
 
 Why the edge checks once: the services behind it never verify a signature; they read the header. The cluster does the same with Istio, so a service runs unchanged in both places: [Kubernetes & Istio](kubernetes.qd).

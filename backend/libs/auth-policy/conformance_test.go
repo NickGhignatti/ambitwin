@@ -1,12 +1,14 @@
-package authpolicy_test
+package authpolicy
 
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
+	"github.com/cedar-policy/cedar-go"
+
 	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
-	authpolicy "github.com/NickGhignatti/ambitwin/server/auth-policy"
 )
 
 type conformanceCase struct {
@@ -22,8 +24,6 @@ type conformanceFile struct {
 	Cases []conformanceCase `json:"cases"`
 }
 
-// TestConformance runs the golden fixture shared with every other language binding through
-// the real cedar-go engine, guaranteeing identical outcomes across one shared policy bundle.
 func TestConformance(t *testing.T) {
 	raw, err := os.ReadFile("fixtures/conformance.json")
 	if err != nil {
@@ -39,21 +39,15 @@ func TestConformance(t *testing.T) {
 
 	for _, tc := range f.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			var got bool
-			switch tc.Action {
-			case "Read":
-				got = authpolicy.CanRead(tc.Memberships, tc.Domain)
-			case "Edit":
-				got = authpolicy.CanEdit(tc.Memberships, tc.Domain)
-			case "ManageDomain":
-				got = authpolicy.CanManageDomain(tc.Memberships, tc.Domain)
-			case "ModelOverride":
-				got = authpolicy.CanOverrideModelWeight(tc.Memberships, tc.Context["requiredWeight"])
-			case "IngestDocuments":
-				got = authpolicy.CanIngestDocuments(tc.Memberships)
-			default:
+			// read from the schema, so a typo in the fixture fails instead of silently denying
+			if !strings.Contains(schemaText, "action "+tc.Action+" ") {
 				t.Fatalf("unknown action %q in fixture", tc.Action)
 			}
+			context := cedar.RecordMap{}
+			for name, value := range tc.Context {
+				context[cedar.String(name)] = cedar.Long(value)
+			}
+			got := authorize(tc.Memberships, tc.Action, tc.Domain, context)
 
 			want := tc.Expected == "allow"
 			if got != want {

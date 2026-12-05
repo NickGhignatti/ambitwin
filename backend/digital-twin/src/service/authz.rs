@@ -42,12 +42,10 @@ fn account_entity(uid: EntityUid, claims: &GatewayClaims) -> Entity {
     let mut standard_customer = HashSet::new();
     let mut business_staff = HashSet::new();
     let mut business_admin = HashSet::new();
-    let mut admin = HashSet::new();
     let mut max_weight: i64 = 0;
 
     let staff_weight = *ROLE_WEIGHTS.get("business_staff").unwrap_or(&i64::MAX);
     let business_admin_weight = *ROLE_WEIGHTS.get("business_admin").unwrap_or(&i64::MAX);
-    let admin_weight = *ROLE_WEIGHTS.get("admin").unwrap_or(&i64::MAX);
 
     for m in &claims.payload.memberships {
         let Some(role) = &m.role else { continue };
@@ -64,9 +62,6 @@ fn account_entity(uid: EntityUid, claims: &GatewayClaims) -> Entity {
         if weight >= business_admin_weight {
             business_admin.insert(m.domain.clone());
         }
-        if weight >= admin_weight {
-            admin.insert(m.domain.clone());
-        }
     }
 
     let attrs = HashMap::from([
@@ -82,7 +77,6 @@ fn account_entity(uid: EntityUid, claims: &GatewayClaims) -> Entity {
             "domainsAsBusinessAdmin".to_string(),
             set_expr(business_admin),
         ),
-        ("domainsAsAdmin".to_string(), set_expr(admin)),
         (
             "maxRoleWeight".to_string(),
             RestrictedExpression::new_long(max_weight),

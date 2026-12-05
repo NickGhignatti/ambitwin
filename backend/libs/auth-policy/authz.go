@@ -6,15 +6,13 @@ import (
 	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
 )
 
-// Pre-expands raw memberships into the flat per-tier domain
-// sets and max role weight policy.cedar reads.
+// cedar cannot weigh roles: flatten memberships into tier sets first
 func accountEntity(memberships []authcontracts.Membership) cedar.Entity {
-	var standardCustomer, businessStaff, businessAdmin, admin []cedar.Value
+	var standardCustomer, businessStaff, businessAdmin []cedar.Value
 	maxWeight := 0
 
 	businessStaffWeight := authcontracts.RoleWeights["business_staff"]
 	businessAdminWeight := authcontracts.RoleWeights["business_admin"]
-	adminWeight := authcontracts.RoleWeights["admin"]
 
 	for _, m := range memberships {
 		weight, ok := authcontracts.RoleWeights[m.Role]
@@ -32,9 +30,6 @@ func accountEntity(memberships []authcontracts.Membership) cedar.Entity {
 		if weight >= businessAdminWeight {
 			businessAdmin = append(businessAdmin, domain)
 		}
-		if weight >= adminWeight {
-			admin = append(admin, domain)
-		}
 	}
 
 	return cedar.Entity{
@@ -43,7 +38,6 @@ func accountEntity(memberships []authcontracts.Membership) cedar.Entity {
 			"domainsAsStandardCustomer": cedar.NewSet(standardCustomer...),
 			"domainsAsBusinessStaff":    cedar.NewSet(businessStaff...),
 			"domainsAsBusinessAdmin":    cedar.NewSet(businessAdmin...),
-			"domainsAsAdmin":            cedar.NewSet(admin...),
 			"maxRoleWeight":             cedar.Long(maxWeight),
 		}),
 	}
@@ -74,28 +68,7 @@ func authorize(memberships []authcontracts.Membership, action, domain string, co
 	return decision == cedar.Allow
 }
 
-func CanRead(memberships []authcontracts.Membership, domain string) bool {
-	return authorize(memberships, "Read", domain, nil)
-}
-
-func CanEdit(memberships []authcontracts.Membership, domain string) bool {
-	return authorize(memberships, "Edit", domain, nil)
-}
-
+// CanManageDomain reports whether memberships hold business_admin or higher in domain.
 func CanManageDomain(memberships []authcontracts.Membership, domain string) bool {
 	return authorize(memberships, "ManageDomain", domain, nil)
-}
-
-// CanOverrideModelWeight is a GLOBAL role-weight gate; no Go service needs it yet, but it's
-// exposed so the golden conformance suite verifies it decides identically in every language.
-func CanOverrideModelWeight(memberships []authcontracts.Membership, requiredWeight int64) bool {
-	return authorize(memberships, "ModelOverride", "", cedar.RecordMap{
-		"requiredWeight": cedar.Long(requiredWeight),
-	})
-}
-
-// CanIngestDocuments is a GLOBAL, admin-only gate for agent's POST /ingest, exposed
-// for the same conformance-suite reason as CanOverrideModelWeight above.
-func CanIngestDocuments(memberships []authcontracts.Membership) bool {
-	return authorize(memberships, "IngestDocuments", "", nil)
 }

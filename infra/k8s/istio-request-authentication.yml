@@ -84,3 +84,20 @@ spec:
               - /tenancy/*
               - /dashboard
               - /dashboard/*
+---
+# tenancy's /internal/* trusts only an HMAC signature; outside callers never reach it.
+# Mirrored by the `handle /tenancy/internal*` block in infra/Caddyfile.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: deny-internal-routes
+  namespace: ambitwin
+spec:
+  selector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: ambitwin-gateway
+  action: DENY
+  rules:
+    - to:
+        - operation:
+            paths: ["/tenancy/internal", "/tenancy/internal/*"]

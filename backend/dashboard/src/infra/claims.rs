@@ -34,8 +34,6 @@ impl<S: Send + Sync> FromRequestParts<S> for GatewayClaims {
 mod tests {
     use super::*;
     use axum::http::Request;
-    use base64::Engine;
-    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 
     async fn extract(header: Option<&str>) -> Result<GatewayClaims, StatusCode> {
         let mut builder = Request::builder();
@@ -48,15 +46,10 @@ mod tests {
 
     #[tokio::test]
     async fn extracts_valid_claims() {
-        let token = STANDARD.encode(r#"{"sub":"u1","memberships":[{"domain":"eng"}]}"#);
+        let token =
+            claims_schema::encode_claims_header(r#"{"sub":"u1","memberships":[{"domain":"eng"}]}"#);
         let claims = extract(Some(&token)).await.unwrap();
         assert_eq!(claims.payload.user_id(), Some("u1"));
-    }
-
-    #[tokio::test]
-    async fn accepts_the_url_safe_alphabet_the_edge_may_emit() {
-        let token = URL_SAFE_NO_PAD.encode(r#"{"sub":"u1"}"#);
-        assert!(extract(Some(&token)).await.is_ok());
     }
 
     #[tokio::test]
@@ -74,7 +67,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_claims_without_a_subject() {
-        let token = STANDARD.encode(r#"{"accountName":"ada"}"#);
+        let token = claims_schema::encode_claims_header(r#"{"accountName":"ada"}"#);
         assert_eq!(
             extract(Some(&token)).await.unwrap_err(),
             StatusCode::UNAUTHORIZED

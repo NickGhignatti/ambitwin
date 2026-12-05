@@ -1851,7 +1851,6 @@ name = "socket"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
  "claims-schema",
  "env_logger",
  "futures-util",

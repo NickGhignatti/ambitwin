@@ -62,9 +62,8 @@ async fn a_malformed_claims_header_is_unauthorized() {
 
 #[tokio::test]
 async fn claims_without_a_subject_are_unauthorized() {
-    use base64::Engine;
     let app = test_app(fresh_db("auth_nosub").await, vec!["eng"]).await;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(r#"{"memberships":[]}"#);
+    let encoded = claims_schema::encode_claims_header(r#"{"memberships":[]}"#);
     let (status, _) = app
         .get("/temperature/latest?building=b1&roomId=r1", Some(&encoded))
         .await;

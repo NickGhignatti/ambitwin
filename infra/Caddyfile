@@ -33,6 +33,12 @@
         reverse_proxy claims-gateway:3000
     }
 
+    # ── Tenancy internal routes: in-network callers only, refused before auth ───
+    # Mirrored by deny-internal-routes in infra/k8s/istio-request-authentication.yml.
+    handle /tenancy/internal* {
+        respond 403
+    }
+
     # ── Tenancy Service (domains, subdomains, invite codes) ─────────────────────
     handle_path /tenancy/* {
         import require_gateway_auth

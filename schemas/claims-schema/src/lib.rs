@@ -1,5 +1,5 @@
 use base64::Engine;
-use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -45,10 +45,15 @@ where
         .collect())
 }
 
+/// Encodes claims JSON as the `x-gateway-claims` header: unpadded base64url, the form
+/// Istio forwards a verified JWT payload in, so every edge and internal caller sends one form.
+pub fn encode_claims_header(claims_json: impl AsRef<[u8]>) -> String {
+    URL_SAFE_NO_PAD.encode(claims_json)
+}
+
+/// Decodes an `x-gateway-claims` header; `None` for anything but unpadded base64url.
 pub fn decode_claims_header(header: &str) -> Option<Vec<u8>> {
-    [STANDARD, URL_SAFE, STANDARD_NO_PAD, URL_SAFE_NO_PAD]
-        .iter()
-        .find_map(|engine| engine.decode(header).ok())
+    URL_SAFE_NO_PAD.decode(header).ok()
 }
 
 fn present(value: Option<&str>) -> Option<&str> {
@@ -105,7 +110,7 @@ mod tests {
     use super::*;
 
     fn encoded(payload: &str) -> String {
-        STANDARD.encode(payload)
+        encode_claims_header(payload)
     }
 
     fn payload(json: &str) -> ClaimsPayload {
@@ -113,15 +118,18 @@ mod tests {
     }
 
     #[test]
-    fn every_base64_alphabet_the_edge_may_emit_is_accepted() {
-        let json = r#"{"sub":"u1","accountName":"ada"}"#;
-        for engine in [STANDARD, URL_SAFE, STANDARD_NO_PAD, URL_SAFE_NO_PAD] {
-            let header = engine.encode(json);
-            assert_eq!(
-                ClaimsPayload::decode(&header).and_then(|c| c.user_id().map(str::to_owned)),
-                Some("u1".to_string()),
-            );
-        }
+    fn only_unpadded_base64url_is_accepted() {
+        // encodes to a '-' in base64url, a '+' and '=' padding in standard
+        let json = r#"{"sub":"u1","accountName":"a~~"}"#;
+        let header = encode_claims_header(json);
+        assert_eq!(header, "eyJzdWIiOiJ1MSIsImFjY291bnROYW1lIjoiYX5-In0");
+        assert_eq!(
+            decode_claims_header(&header).as_deref(),
+            Some(json.as_bytes())
+        );
+        assert!(
+            decode_claims_header(&base64::engine::general_purpose::STANDARD.encode(json)).is_none()
+        );
     }
 
     #[test]

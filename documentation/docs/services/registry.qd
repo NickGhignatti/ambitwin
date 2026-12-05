@@ -10,7 +10,7 @@
     | License status | Whether the organization may use the product | `active`, `suspended`, `expired` |
     | Tier | How the organization is hosted | `pooled` (shared), `dedicated`, `on-prem` |
     | Identity mode | Who signs its people in | `platform` (Ambitwin's Keycloak) or `byo-idp` (its own provider) |
-    | HMAC signature | A code made from a shared secret and the request body. It proves the caller holds the secret | `X-Signature` header |
+    | HMAC signature | A code made from a shared secret and the request: method, path, time and body. It proves the caller holds the secret | `X-Signature` header |
     | Migration | A SQL file that builds or changes the tables. It runs when the service starts | `0001_init.up.sql` |
     | Store | The part of the code that talks to the database. The rest of the code never writes SQL | `store.Postgres` |
     | Port | A Go `interface` the logic talks to, so tests can swap the real thing for a fake | `store.Store` |
@@ -161,13 +161,13 @@ func Load() (Config, error) {
 	if dbURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
-	secret := os.Getenv("INTERNAL_SIGNING_SECRET")
-	if secret == "" {
-		return Config{}, fmt.Errorf("INTERNAL_SIGNING_SECRET is required")
+	secret, err := authcontracts.SigningSecret(os.Getenv("INTERNAL_SIGNING_SECRET"))
+	if err != nil {
+		return Config{}, err
 	}
 ```
 
-The database URL and the secret are required. If one is empty, `Load` returns an error that names it, and the process stops at start. A service that starts without a database, or signs with an empty key, fails later in a confusing way. It is better to stop early.
+The database URL and the secret are required, and the secret must be at least 32 bytes (`authcontracts.SigningSecret`: a shorter HMAC key can be guessed from one captured call). If one is wrong, `Load` returns an error that names it, and the process stops at start. A service that starts without a database, or signs with an empty key, fails later in a confusing way. It is better to stop early.
 
 ```go
 	addr := os.Getenv("ADDR")
@@ -580,6 +580,7 @@ That is on purpose. `provisioner` is the only caller and it reports exactly thes
 
 ```text
 POST /internal/organizations/6f1c0a52-…/status
+X-Signature-Timestamp: <Unix seconds>
 X-Signature: <64 hex characters>
 
 {"status":"failed","detail":"tenancy provisioning failed: tenancy unreachable: …"}
@@ -618,15 +619,19 @@ No body needed. Both write routes end in `writeNoContent`, so they map errors th
 `RequireSignature(secret)` wraps the three `/internal/…` routes. It lives in `auth-contracts`, so `registry` writes none of this itself:
 
 1. No `X-Signature` header: `403 missing signature`.
-2. Read the whole body, then put the bytes back so the handler can read them too.
-3. Compute `hex(HMAC-SHA256(secret, body))` and compare it with the header. The comparison (`hmac.Equal`) takes the same time whatever the input, so the answer time gives no hint.
-4. Different: `403 invalid signature`. Same: run the handler.
+2. Read the body (at most 1 MiB, else `413`), then put the bytes back so the handler can read them too.
+3. `X-Signature-Timestamp` more than 60 seconds from now: `403 invalid signature`. A copied signature is useless a minute later.
+4. Compute `hex(HMAC-SHA256(secret, method ⏎ path?query ⏎ timestamp ⏎ body))` and compare it with the header. The comparison (`hmac.Equal`) takes the same time whatever the input, so the answer time gives no hint.
+5. Different: `403 invalid signature`. Same: run the handler.
 
-**Example.** `GET …/pending` has no body, so the signature is over empty bytes. With the fixture secret `an-internal-secret-that-is-at-least-32-bytes` (from `schemas/fixtures/internal-signature.json`) the right header is:
+**Example** (real numbers from `openssl dgst -sha256 -hmac`; the time is made up). `GET …/pending` has no body. With secret `an-internal-secret-that-is-at-least-32-bytes` at time `1796400000` the right headers are:
 
 ```text
-X-Signature: 52a0b3efd233aae8d54e811f3e10623f119e3978fd9411c10174b8e5307607b7
+X-Signature-Timestamp: 1796400000
+X-Signature: e17615ddf2dc4faf7528266398e84572d80f46df5744c93a8f20f71bb63f3179
 ```
+
+The same `X-Signature` on `GET …/organizations/other` or 61 seconds later gets `403`.
 
 Why not a normal login? These calls come from another service, with no person behind them. A shared secret is the simplest proof that fits. For the full story see [Auth Contracts](../packages/auth-contracts.qd).
 
@@ -752,7 +757,7 @@ Serve in the background. The main function waits on `<-ctx.Done()` until a stop 
         participant DB as PostgreSQL
         Pv->>G: POST /internal/organizations/6f1c…/status<br/>X-Signature, {"status":"failed","detail":"…"}
         G->>G: read whole body, put it back
-        G->>G: Verify(secret, body, signature)
+        G->>G: VerifyRequest: within 60 s? HMAC of method, path, time, body matches?
         G->>H: next handler
         H->>H: decode {status, detail}
         H->>S: MarkFailed(id, detail)
@@ -767,7 +772,7 @@ Serve in the background. The main function waits on `<-ctx.Done()` until a stop 
 | Variable | Default | What it is |
 |---|---|---|
 | `DATABASE_URL` | required | PostgreSQL connection string |
-| `INTERNAL_SIGNING_SECRET` | required | HMAC secret, the same one `provisioner` uses |
+| `INTERNAL_SIGNING_SECRET` | required, at least 32 bytes | HMAC secret, the same one `provisioner` uses |
 | `ADDR` | `:3000` | Listen address |
 
 ---

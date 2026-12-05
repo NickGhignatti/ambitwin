@@ -267,14 +267,13 @@ def _account_entity(user: AuthUser) -> dict:
             "domainsAsStandardCustomer": list(user.domains),
             "domainsAsBusinessStaff": [],
             "domainsAsBusinessAdmin": [],
-            "domainsAsAdmin": [],
             "maxRoleWeight": max_weight,
         },
         "parents": [],
     }
 ```
 
-- Every domain of the user goes in `domainsAsStandardCustomer` (the lowest tier). The three other tier sets are **empty**: this service only needs membership, not rank.
+- Every domain of the user goes in `domainsAsStandardCustomer` (the lowest tier). The two other tier sets are **empty**: this service only needs membership, not rank.
 - `maxRoleWeight` is the highest weight among the user's roles, from `roles.json`. An unknown role weighs 0.
 
 ```python

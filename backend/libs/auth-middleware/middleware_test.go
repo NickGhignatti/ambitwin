@@ -111,22 +111,28 @@ func TestRequireAuthentication_RejectsMissingToken(t *testing.T) {
 	}
 }
 
-func TestRequireAuthentication_RejectsExpiredToken(t *testing.T) {
+// a token with no exp would never expire, so it is refused like an expired one
+func TestRequireAuthentication_RejectsExpiredOrUnexpiringToken(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	kf := testKeyfunc(t, &key.PublicKey)
 	handler, _ := newHandler(kf)
 
-	claims := validClaims()
-	claims["exp"] = time.Now().Add(-time.Hour).Unix()
-	tok := signRS256(t, key, claims)
+	for name, setExpiry := range map[string]func(jwt.MapClaims){
+		"expired": func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Hour).Unix() },
+		"no exp":  func(c jwt.MapClaims) { delete(c, "exp") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			claims := validClaims()
+			setExpiry(claims)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Bearer "+signRS256(t, key, claims))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got status %d, want 401", rec.Code)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("got status %d, want 401", rec.Code)
+			}
+		})
 	}
 }
 
@@ -155,8 +161,6 @@ func TestRequireAuthentication_RejectsWrongSigningKey(t *testing.T) {
 	kf := testKeyfunc(t, &trusted.PublicKey)
 	handler, _ := newHandler(kf)
 
-	// Token is well-formed and even carries the trusted key's kid, but is
-	// signed by a different private key — signature verification must fail.
 	tok := signRS256(t, attacker, validClaims())
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -174,8 +178,6 @@ func TestRequireAuthentication_RejectsAlgNoneConfusion(t *testing.T) {
 	kf := testKeyfunc(t, &key.PublicKey)
 	handler, _ := newHandler(kf)
 
-	// Classic alg-confusion: unsigned token claiming alg "none" — must be rejected
-	// regardless, since the middleware only accepts RS256.
 	tok := jwt.NewWithClaims(jwt.SigningMethodNone, validClaims())
 	signed, err := tok.SignedString(jwt.UnsafeAllowNoneSignatureType)
 	if err != nil {
@@ -208,13 +210,7 @@ func TestRequireAuthentication_AcceptsTokenFromCookie(t *testing.T) {
 	}
 }
 
-// --- RequireMeshClaims ---
-//
-// The mesh path is what every service except claims-gateway actually runs: the
-// edge verifies the JWT once and injects x-gateway-claims, and this middleware
-// decodes that header and trusts it without any signature check. It had no tests
-// of its own, which for the repo's downstream trust boundary is the wrong place
-// to be taking the edge's word for it.
+// --- RequireMeshClaims: trusts the edge-checked header, with no signature of its own ---
 
 func meshHandler() (http.Handler, *bool, *authcontracts.StandardClaims) {
 	called := false
@@ -234,7 +230,7 @@ func meshHeader(t *testing.T, payload any) string {
 	if err != nil {
 		t.Fatalf("marshaling claims: %v", err)
 	}
-	return base64.StdEncoding.EncodeToString(raw)
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func TestRequireMeshClaims_AcceptsAndForwardsInjectedClaims(t *testing.T) {
@@ -260,9 +256,7 @@ func TestRequireMeshClaims_AcceptsAndForwardsInjectedClaims(t *testing.T) {
 	}
 }
 
-// Each rejection is a separate reason and they must not be collapsed: an absent
-// header is an unauthenticated caller, whereas a present-but-unusable one means
-// something upstream is injecting garbage.
+// absent header = no caller; unusable header = something upstream injects garbage
 func TestRequireMeshClaims_Rejections(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -272,10 +266,11 @@ func TestRequireMeshClaims_Rejections(t *testing.T) {
 		{"no header at all", "", false},
 		{"empty header", "", true},
 		{"not base64", "!!!not-base64!!!", true},
-		{"base64 of something that is not JSON", base64.StdEncoding.EncodeToString([]byte("not json")), true},
-		{"valid JSON with no sub", base64.StdEncoding.EncodeToString([]byte(`{"accountName":"mario"}`)), true},
-		{"valid JSON with an empty sub", base64.StdEncoding.EncodeToString([]byte(`{"sub":""}`)), true},
-		{"JSON array instead of an object", base64.StdEncoding.EncodeToString([]byte(`[]`)), true},
+		{"base64 of something that is not JSON", base64.RawURLEncoding.EncodeToString([]byte("not json")), true},
+		{"valid JSON with no sub", base64.RawURLEncoding.EncodeToString([]byte(`{"accountName":"mario"}`)), true},
+		{"valid JSON with an empty sub", base64.RawURLEncoding.EncodeToString([]byte(`{"sub":""}`)), true},
+		{"JSON array instead of an object", base64.RawURLEncoding.EncodeToString([]byte(`[]`)), true},
+		{"padded standard base64", base64.StdEncoding.EncodeToString([]byte(`{"sub":"u1","accountName":"a~~"}`)), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -297,9 +292,7 @@ func TestRequireMeshClaims_Rejections(t *testing.T) {
 	}
 }
 
-// A membership-less account is a real state (freshly signed up, no domain yet):
-// it must authenticate, not 401, and arrive with no memberships rather than a nil
-// dereference downstream.
+// a fresh account has no domain yet: it must pass, with empty memberships
 func TestRequireMeshClaims_AcceptsAnAccountWithNoMemberships(t *testing.T) {
 	handler, called, seen := meshHandler()
 
@@ -335,42 +328,31 @@ func TestRequireAuthentication_TokenWithNoMembershipsClaimIsValid(t *testing.T) 
 	}
 }
 
-// One malformed entry must not discard the rest: dropping a caller's valid
-// memberships silently downgrades what they are allowed to do.
-func TestRequireAuthentication_SkipsMalformedMembershipEntries(t *testing.T) {
+// a half-read token grants other than what the gateway signed
+func TestMalformedMembershipIsRefusedOnBothPaths(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
-	kf := testKeyfunc(t, &key.PublicKey)
-
-	var seen authcontracts.StandardClaims
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen, _ = authmiddleware.FromContext(r.Context())
-		w.WriteHeader(http.StatusOK)
-	})
-	handler := authmiddleware.RequireAuthentication(kf, issuer)(next)
-
+	handler, called := newHandler(testKeyfunc(t, &key.PublicKey))
 	claims := validClaims()
-	claims["memberships"] = []any{
-		"a bare string, not an object",
-		map[string]any{"domain": "unibo", "role": "business_admin"},
-		42,
-	}
+	claims["memberships"] = []any{"a bare string, not an object", map[string]any{"domain": "unibo", "role": "business_admin"}}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Bearer "+signRS256(t, key, claims))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("got status %d, want 200", rec.Code)
+	if rec.Code != http.StatusUnauthorized || *called {
+		t.Fatalf("jwt path: got status %d called=%v, want 401", rec.Code, *called)
 	}
-	if len(seen.Memberships) != 1 || seen.Memberships[0].Domain != "unibo" {
-		t.Fatalf("got %+v, want only the one well-formed membership kept", seen.Memberships)
+
+	mesh, meshCalled, _ := meshHandler()
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(authmiddleware.GatewayClaimsHeader, meshHeader(t, claims))
+	rec = httptest.NewRecorder()
+	mesh.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized || *meshCalled {
+		t.Fatalf("mesh path: got status %d called=%v, want 401", rec.Code, *meshCalled)
 	}
 }
 
-// The two paths are documented as delivering an identical contract, so they must
-// also reject identically. RequireMeshClaims refuses an empty sub; a signed token
-// without one is just as unusable — every downstream authorization decision keys
-// off Sub, and an empty one is an anonymous caller wearing a valid signature.
+// every authz decision keys on sub: an empty one is a nameless caller with a valid signature
 func TestRequireAuthentication_RejectsTokenWithNoSub(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	kf := testKeyfunc(t, &key.PublicKey)
