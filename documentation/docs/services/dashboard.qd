@@ -623,17 +623,15 @@ A catalog entry with no `aggregation` (`room_name`, `room_max_occupancy` from `d
 The column picker needs to know which metrics exist. `dashboard` does not know: it asks the services that do.
 
 ```rust
-pub fn discover_services() -> Vec<String> {
-    let mut services = vec![];
-    for (key, value) in std::env::vars() {
-        if !key.ends_with("_METRICS_URL") {
-            continue;
-        }
-        services.push(value);
-    }
-    services
+pub fn discover_services(variables: impl Iterator<Item = (String, String)>) -> Vec<String> {
+    variables
+        .filter(|(name, _)| name.ends_with("_METRICS_URL"))
+        .map(|(_, url)| url)
+        .collect()
 }
 ```
+
+The handler calls it as `discover_services(std::env::vars())`. The variables come in as an argument so a test can hand in its own list. Writing the real environment from a test is unsafe: `cargo test` runs tests on parallel threads, and one thread writing the environment while another reads it can crash the process.
 
 Look at every environment variable. Each one whose **name** ends in `_METRICS_URL` is a source, and its **value** is the address. Today: `SENSOR_METRICS_URL=http://telemetry:3000` and `TWIN_METRICS_URL=http://digital-twin:3000`, in both compose and Kubernetes. A new source is a new variable, not a code change.
 
@@ -989,7 +987,7 @@ just test dashboard-integration   # tests/*.rs against throwaway MongoDB and Red
 | `src/infra/twin.rs` | Asks with the caller's claims and an encoded building id. An error answer is an error, not an empty list |
 | `src/api/data.rs` (access) | Save: staff of another domain, or a customer: `403`, nothing stored. Read: any member `200`, an outsider `403`. `digital-twin` down: `503` for both |
 | `src/infra/claims.rs` | Valid claims. Missing, malformed, no `sub`: `401` |
-| `src/infra/discovery.rs` | Only `*_METRICS_URL` keys are read |
+| `src/infra/discovery.rs` | From a made-up list, only the values of `*_METRICS_URL` names are kept, in order |
 | `tests/tunnel.rs` | Real Redis: a tick republished byte for byte. A building with no columns dropped. A non-tick does not stop the loop |
 | `tests/tunnel_reconnect.rs` | Real Redis: after `CLIENT KILL TYPE pubsub` (the listener) and then `CLIENT KILL TYPE normal` (the publisher), ticks flow again. Own binary, because a kill hits every such client on the server |
 | `tests/db.rs` | Real MongoDB: upsert then load. Upsert replaces. An empty collection is empty, not an error. Saving columns keeps the cards and the other way round. A document with only cards loads with no columns |

@@ -9,7 +9,7 @@ use crate::models::{MetricContract, MetricsDiscoveryResponse};
 
 // GET /metrics
 pub async fn get_dashboard_tables(_claims: GatewayClaims) -> impl IntoResponse {
-    let metrics = collect_metrics(discover_services()).await;
+    let metrics = collect_metrics(discover_services(std::env::vars())).await;
     Json(serde_json::json!({ "metrics": metrics })).into_response()
 }
 
