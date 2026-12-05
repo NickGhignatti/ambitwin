@@ -171,7 +171,7 @@ real port/adapter split only on the outbound side.
 `/telemetry`, `/notification`, `/chat` (SSE, needs `flush_interval -1`), `/dashboard`,
 `/socket.io`, `/agent` (ungated), `/` → frontend. `/telemetry/ingest`, `/telemetry/collector` and
 `/telemetry/observations` are ungated at the edge and HMAC-verified in-service — exact paths, so a sub-path would 401.
-`registry` and `provisioner` have no external route.
+`registry` and `provisioner` have no external route; both edges refuse `/tenancy/internal*` with 403, before auth.
 
 ## Golden rules
 

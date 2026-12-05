@@ -187,6 +187,7 @@ Why: `agent` trusts the claims header without a signature. Only `chat` may hand 
 | Header services read | `x-gateway-claims` | `x-gateway-claims` |
 | Prefix removal | `handle_path` | `URLRewrite` `ReplacePrefixMatch` |
 | Ungated telemetry paths | 3 exact `handle` blocks in `Caddyfile` | 3 exact paths in `require-gateway-jwt` |
+| `/tenancy/internal/*` refused, `403` | `handle /tenancy/internal*` with `respond 403` | `deny-internal-routes` (`DENY`) |
 | `/agent` claims | `header_up -X-Gateway-Claims` | `RequestHeaderModifier` remove |
 | SSE on `/chat` | `flush_interval -1` | `timeouts.request: 120s` |
 | Between services | Plain HTTP on the Compose network | mTLS through ztunnel |

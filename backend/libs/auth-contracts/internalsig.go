@@ -5,11 +5,15 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 )
 
 const SignatureHeader = "X-Signature"
+
+// maxSignedBodyBytes caps what RequireSignature reads before it can check the signature.
+const maxSignedBodyBytes = 1 << 20
 
 // Sign is the internal service-to-service convention: lowercase hex of
 // HMAC-SHA256 over the exact request body, empty body included.
@@ -24,7 +28,7 @@ func Verify(secret, body []byte, signature string) bool {
 }
 
 // RequireSignature gates routes that only another in-mesh service may call.
-// The body is read once and put back, so handlers still see it.
+// The body is read once, up to 1 MiB (413 past it), and put back, so handlers still see it.
 func RequireSignature(secret []byte) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +38,12 @@ func RequireSignature(secret []byte) func(http.Handler) http.Handler {
 				return
 			}
 
-			body, err := io.ReadAll(r.Body)
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSignedBodyBytes))
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, "body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			if err != nil {
 				http.Error(w, "cannot read body", http.StatusBadRequest)
 				return

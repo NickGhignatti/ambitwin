@@ -96,6 +96,23 @@ def test_the_ingest_ungate_is_an_exact_path_not_a_prefix():
     assert EDGE_REJECTION_MARKER in response.text
 
 
+def test_tenancy_internal_routes_never_cross_the_edge():
+    """tenancy's /internal/* trusts only a shared-secret signature, read before it is
+    checked. The edge refuses the prefix before auth, so no outside caller reaches it.
+    """
+    with httpx.Client(timeout=10.0) as client:
+        responses = [
+            client.get(
+                f"{EDGE_URL}/tenancy/internal/memberships", params={"accountId": "any"}
+            ),
+            client.post(f"{EDGE_URL}/tenancy/internal/domains", json={}),
+        ]
+
+    for response in responses:
+        assert response.status_code == 403
+        assert EDGE_REJECTION_MARKER not in response.text
+
+
 def test_the_collector_read_crosses_the_edge_ungated():
     """A collector carries no user JWT either. /telemetry/collector is the second exact
     path both edges let through; telemetry verifies its signed timestamp itself. Unsigned,

@@ -954,7 +954,7 @@ func Mount(r chi.Router, svc *service.Service, internalSecret []byte) {
 ```
 
 - If tenancy is off, nothing is mounted at all.
-- **Group 1, for services.** Wrapped in `RequireSignature`. A request without a valid `X-Signature` never reaches a handler.
+- **Group 1, for services.** Wrapped in `RequireSignature`. A request without a valid `X-Signature` never reaches a handler. Neither edge forwards `/tenancy/internal/*` (`403`), so only services inside the network reach this group.
 - **Group 2, for people.** Wrapped in `RequireMeshClaims`. It decodes the `x-gateway-claims` header (base64 of JSON). Missing, not base64, not JSON, or no `sub`: `401`.
 
 Inside a handler, `authmiddleware.FromContext(r.Context())` returns the decoded claims: `claims.Sub` is the person's account id and `claims.Memberships` is their list of domains and roles.

@@ -150,7 +150,7 @@ Same table on both edges.
 | `/socket.io` | `socket` | Yes |
 | `/` | `client` | No |
 
-`registry` and `provisioner` have no route: nothing outside may reach them.
+`registry` and `provisioner` have no route: nothing outside may reach them. `/tenancy/internal/*` is refused at both edges with `403`, before any sign-in check: those routes are for services inside the network.
 
 .box {Exact paths} type:{warning}
     The three open `telemetry` paths are exact, and listed by hand on both edges. A sub-path falls under the gate and answers 401.

@@ -158,7 +158,7 @@ Some calls carry no person: `provisioner` setting up a new organization acts for
         AC-->>P: hex HMAC-SHA256
         P->>M: POST /internal/domains, X-Signature, body
         M->>M: header empty? 403 "missing signature"
-        M->>M: io.ReadAll(r.Body). fails? 400 "cannot read body"
+        M->>M: io.ReadAll, at most 1 MiB. bigger? 413. fails? 400 "cannot read body"
         M->>M: put body back: r.Body = NopCloser(bytes)
         M->>AC: Verify(secret, body, signature)
         AC->>AC: Sign(secret, body) again, hmac.Equal
@@ -192,6 +192,7 @@ A body with one extra space gives a different signature, so step 9 fails with `4
 | Case | Status | Why |
 |---|---|---|
 | No `X-Signature` | 403 | Not a known service |
+| Body over 1 MiB | 413 | It is read before the signature is checked, so without a cap any caller could fill the memory |
 | Body cannot be read | 400 | The connection broke. Saying 403 would tell the caller its secret is wrong when it is not |
 | Wrong signature | 403 | Wrong secret, or the body changed on the way |
 
@@ -216,7 +217,7 @@ Change the algorithm on one side and the other side's test fails.
 | `roles_test.go` | Higher and equal pass; lower denied; unknown caller role denied; unknown required role denied; weights are 100, 80, 60, 10 |
 | `claims_test.go` | `RoleIn` finds the role and misses a foreign domain; `CanIn` is scoped to one domain; `Tenants` order |
 | `conformance_test.go` | `schemas/fixtures/standard-claims.json` parses into `StandardClaims`, has `sub`, `accountName`, `sid`, at least one membership, and every role is on the ladder |
-| `internalsig_test.go` | Every golden vector signs and verifies; a one-byte change, another secret, an empty signature all fail; the handler still reads the body; missing or wrong signature is 403; an unreadable body is 400 and the handler never runs |
+| `internalsig_test.go` | Every golden vector signs and verifies; a one-byte change, another secret, an empty signature all fail; the handler still reads the body; missing or wrong signature is 403; an unreadable body is 400 and a body over 1 MiB is 413, and in both the handler never runs |
 
 The same claims fixture is checked by Rust (`schemas/claims-schema/tests/conformance.rs`) and Python (`agent/tests/unit/test_claims_conformance.py`).
 
