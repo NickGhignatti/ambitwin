@@ -64,7 +64,7 @@ The layout is flat on purpose. There are no domain rules worth layers, so there 
 | `src/api/data.rs` | `GET` and `POST /preferences/{building_id}` |
 | `src/api/cards.rs` | `GET` and `PUT /preferences/{building_id}/cards` |
 | `src/api/init.rs` | `POST /preferences/init/{building_id}`: the starting columns |
-| `src/tunnel.rs` | `start_telemetry_tunnel`, `listen_and_fanout`, `resolve_channel`, `process_and_publish` |
+| `src/tunnel.rs` | `start_telemetry_tunnel`, `relay`, `resolve_channel`, `process_and_publish` |
 | `src/infra/db.rs` | `connect`, `load_all`, `upsert_preference`, `upsert_cards` |
 | `src/infra/discovery.rs` | `discover_services`: reads every `*_METRICS_URL` |
 | `src/infra/claims.rs` | The `GatewayClaims` extractor |
@@ -150,11 +150,10 @@ Make the empty maps, then read **every** saved document from MongoDB and put eac
 ```rust
 let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1/".to_string());
 
-// Start the background telemetry tunnel
-tunnel::start_telemetry_tunnel(&redis_url, state.clone()).await;
+tunnel::start_telemetry_tunnel(redis_url, state.clone());
 ```
 
-Start the tunnel. It receives its own clone of the state, so it sees the same notebook as the HTTP handlers.
+Start the tunnel. It receives its own clone of the state, so it sees the same notebook as the HTTP handlers. It returns at once: Redis being down does not hold up start-up.
 
 ```rust
 let app = Router::new()
@@ -213,19 +212,19 @@ Listen on all interfaces. `with_graceful_shutdown` waits for `Ctrl+C` or `SIGTER
         Mo-->>M: one document per building
         M->>S: insert building_id and allowed_columns for each
         M->>T: start_telemetry_tunnel(REDIS_URL, state)
+        T->>T: tokio::spawn(loop around relay)
         T->>R: open a pub/sub connection and a publish connection
-        T->>T: tokio::spawn(listen_and_fanout)
         M->>M: bind 0.0.0.0:PORT, axum::serve with graceful shutdown
 
 | Step | If it fails | Result |
 |---|---|---|
 | 1 to 3 | MongoDB down, index refused | Panic: `Failed to connect to MongoDB`. The pod restarts |
 | 5 to 7 | Read fails | Panic: `Failed to load preferences from MongoDB` |
-| 9 to 10 | Redis down | Logged, and the tunnel function returns. HTTP still starts, but **no tick is forwarded** until a restart |
+| 11 | Redis down | Logged, and retried every second. HTTP starts anyway; ticks flow once Redis answers |
 | 12 | Port taken | Logged: `Failed to bind to port` |
 
 - The `DashMap` is full before the first request arrives. After a restart, it shows what MongoDB holds, nothing more.
-- The tunnel never reconnects. A Redis restart after start-up stops the live feed until `dashboard` restarts.
+- The tunnel reconnects. A Redis restart stops the live feed for about a second, plus the time Redis takes to come back.
 
 ---
 
@@ -758,59 +757,40 @@ For the shapes and parsing rules, see [Telemetry Schema, the metric catalog](../
 
 The core of the second job. It starts as a background task and then lives forever.
 
-### Opening the connections
+### Staying connected
 
 ```rust
-pub async fn start_telemetry_tunnel(redis_url: &str, state: AppState) {
-    let client = match redis::Client::open(redis_url) {
-        Ok(c) => c,
-        Err(e) => {
-            info!("Failed to create Redis client: {}", e);
-            return;
-        }
-    };
+const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
-    // Connection for Subscribing
-    let pubsub_conn = match client.get_async_pubsub().await {
-        // … on error: log and return
-    };
-
-    // Connection for Publishing
-    let publish_conn = match client.get_multiplexed_async_connection().await {
-        // … on error: log and return
-    };
-
+pub fn start_telemetry_tunnel(redis_url: String, state: AppState) {
     tokio::spawn(async move {
-        listen_and_fanout(pubsub_conn, publish_conn, state).await;
+        loop {
+            if let Err(error) = relay(&redis_url, &state).await {
+                error!("telemetry tunnel: {error}");
+            }
+            tokio::time::sleep(RECONNECT_DELAY).await;
+        }
     });
 }
 ```
 
-**Two** connections, on purpose. In Redis, a connection that has subscribed to a channel can do nothing else. So one connection only listens, and a second one publishes. The publishing one is *multiplexed*: many tasks can use clones of it at the same time.
+The function starts a background task and returns at once, so `main` does not wait for Redis. The task is an endless loop around `relay`. Whatever stops `relay` — Redis not up yet at start-up, a refused connection, Redis restarting and closing the subscription — the loop logs it, waits 1 second, and starts again.
 
-If any step fails, the function logs it and returns. It does not panic and it does not retry.
+**Example.** Redis restarts at 10:00:00. The subscription closes, `relay` returns, and the log says `telemetry subscription ended, reconnecting`. At 10:00:01 the loop tries again. If Redis is back, ticks flow again; if not, `relay` fails, the log says `telemetry tunnel: …`, and the loop tries at 10:00:02. Ticks published while the tunnel was away are lost: Redis pub/sub keeps nothing for a listener that is not there.
 
 ### The hot loop
 
 ```rust
-async fn listen_and_fanout(
-    mut pubsub: redis::aio::PubSub,
-    publish_conn: MultiplexedConnection,
-    state: AppState,
-) {
-    if let Err(e) = pubsub.subscribe(RAW_CHANNEL).await {
-        info!("Failed to subscribe to {}: {}", RAW_CHANNEL, e);
-        return;
-    }
+async fn relay(redis_url: &str, state: &AppState) -> redis::RedisResult<()> {
+    let client = redis::Client::open(redis_url)?;
+    let publish_conn = client.get_multiplexed_async_connection().await?;
+    let mut pubsub = client.get_async_pubsub().await?;
+    pubsub.subscribe(RAW_CHANNEL).await?;
     let mut stream = pubsub.on_message();
 
-    // Hot loop: Awaits raw telemetry
     while let Some(msg) = stream.next().await {
-        let payload: String = match msg.get_payload() {
-            Ok(p) => p,
-            Err(_) => {
-                continue;
-            }
+        let Ok(payload) = msg.get_payload::<String>() else {
+            continue;
         };
 
         let envelope: TelemetryEnvelope = match serde_json::from_str(&payload) {
@@ -830,14 +810,19 @@ async fn listen_and_fanout(
             process_and_publish(envelope, payload, state_clone, pub_conn_clone).await;
         });
     }
+    warn!("telemetry subscription ended, reconnecting");
+    Ok(())
 }
 ```
 
-1. Subscribe to `RAW_CHANNEL` (the name comes from `telemetry-schema`, never typed twice).
+**Two** connections, on purpose. In Redis, a connection that has subscribed to a channel can do nothing else. So one connection only listens, and a second one publishes. The publishing one is *multiplexed*: many tasks can use clones of it at the same time. Each `?` hands a failure back to the loop above, which retries.
+
+1. Open both connections and subscribe to `RAW_CHANNEL` (the name comes from `telemetry-schema`, never typed twice).
 2. For each message, in the loop:
 3. Read it as text. Not text: skip **silently**.
 4. Parse it as a `TelemetryEnvelope`. Not a tick: log it and skip.
 5. Hand the work to a **new task** and go straight back to waiting. A slow publish can never hold up the next message.
+6. The stream ends only when Redis closes the subscription. Return, and let the loop above reconnect.
 
 Notice what is passed on: the parsed `envelope` (to decide where it goes) **and** the original `payload` text (to send).
 
@@ -911,7 +896,7 @@ async fn process_and_publish(
     sequenceDiagram
         autonumber
         participant R as Redis
-        participant L as listen_and_fanout
+        participant L as relay
         participant P as process_and_publish
         participant S as DashMap
         R->>L: message on telemetry:raw
@@ -1017,6 +1002,7 @@ just test dashboard-integration   # tests/*.rs against throwaway MongoDB and Red
 | `src/infra/claims.rs` | Valid claims. Missing, malformed, no `sub`: `401` |
 | `src/infra/discovery.rs` | Only `*_METRICS_URL` keys are read |
 | `tests/tunnel.rs` | Real Redis: a tick republished byte for byte. A building with no columns dropped. A non-tick does not stop the loop |
+| `tests/tunnel_reconnect.rs` | Real Redis: after `CLIENT KILL TYPE pubsub` drops the subscription, ticks flow again. Own binary, because the kill hits every subscriber on the server |
 | `tests/db.rs` | Real MongoDB: upsert then load. Upsert replaces. An empty collection is empty, not an error. Saving columns keeps the cards and the other way round. A document with only cards loads with no columns |
 
 How can the unit tests of the handlers run without MongoDB? The MongoDB driver connects **lazily**: building a `Collection` handle opens nothing. And the write is fire and forget, so the handler never waits for it. The test sees the in-memory change and ignores the failed background write. `moon.yml` pins `test` to `cargo test --lib`, so `just test all` passes with nothing running.
@@ -1027,5 +1013,5 @@ How can the unit tests of the handlers run without MongoDB? The MongoDB driver c
 
 - **A saved column can be lost.** `200` comes before the MongoDB write, and a failure is only logged.
 - **No delete.** A removed building keeps its entry in MongoDB and in memory, and its ticks keep being forwarded.
-- **The tunnel never reconnects** after a Redis restart, and a failed `PUBLISH` is neither logged nor counted as a failure.
+- **A failed `PUBLISH`** is neither logged nor counted as a failure.
 - **Columns are not validated.** An empty list or a name no service reports is stored as sent.

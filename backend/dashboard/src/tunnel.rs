@@ -2,61 +2,38 @@ use crate::infra::metrics;
 use crate::state::AppState;
 use dashmap::DashMap;
 use futures::StreamExt;
-use log::info;
+use log::{error, info, warn};
 use redis::aio::MultiplexedConnection;
+use std::time::Duration;
 use telemetry_schema::{RAW_CHANNEL, TelemetryEnvelope};
 use tokio::task;
 
-/// Initializes the telemetry processing tunnel.
-pub async fn start_telemetry_tunnel(redis_url: &str, state: AppState) {
-    let client = match redis::Client::open(redis_url) {
-        Ok(c) => c,
-        Err(e) => {
-            info!("Failed to create Redis client: {}", e);
-            return;
-        }
-    };
+const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
-    // Connection for Subscribing
-    let pubsub_conn = match client.get_async_pubsub().await {
-        Ok(conn) => conn,
-        Err(e) => {
-            info!("Failed to get Redis pubsub connection: {}", e);
-            return;
-        }
-    };
-
-    // Connection for Publishing
-    let publish_conn = match client.get_multiplexed_async_connection().await {
-        Ok(conn) => conn,
-        Err(e) => {
-            info!("Failed to get Redis multiplexed connection: {}", e);
-            return;
-        }
-    };
-
+/// Spawns the relay from `telemetry:raw` to each known building's channel and returns at once.
+/// A Redis failure, at start-up or later, is logged and retried after `RECONNECT_DELAY`.
+pub fn start_telemetry_tunnel(redis_url: String, state: AppState) {
     tokio::spawn(async move {
-        listen_and_fanout(pubsub_conn, publish_conn, state).await;
+        loop {
+            if let Err(error) = relay(&redis_url, &state).await {
+                error!("telemetry tunnel: {error}");
+            }
+            tokio::time::sleep(RECONNECT_DELAY).await;
+        }
     });
 }
 
-async fn listen_and_fanout(
-    mut pubsub: redis::aio::PubSub,
-    publish_conn: MultiplexedConnection,
-    state: AppState,
-) {
-    if let Err(e) = pubsub.subscribe(RAW_CHANNEL).await {
-        info!("Failed to subscribe to {}: {}", RAW_CHANNEL, e);
-        return;
-    }
+/// Relays ticks until Redis ends the subscription; `Err` when Redis cannot be reached.
+async fn relay(redis_url: &str, state: &AppState) -> redis::RedisResult<()> {
+    let client = redis::Client::open(redis_url)?;
+    let publish_conn = client.get_multiplexed_async_connection().await?;
+    let mut pubsub = client.get_async_pubsub().await?;
+    pubsub.subscribe(RAW_CHANNEL).await?;
     let mut stream = pubsub.on_message();
 
     while let Some(msg) = stream.next().await {
-        let payload: String = match msg.get_payload() {
-            Ok(p) => p,
-            Err(_) => {
-                continue;
-            }
+        let Ok(payload) = msg.get_payload::<String>() else {
+            continue;
         };
 
         let envelope: TelemetryEnvelope = match serde_json::from_str(&payload) {
@@ -76,6 +53,8 @@ async fn listen_and_fanout(
             process_and_publish(envelope, payload, state_clone, pub_conn_clone).await;
         });
     }
+    warn!("telemetry subscription ended, reconnecting");
+    Ok(())
 }
 
 /// Decides which `telemetry:filtered:*` channel to forward a tick to, or `None` to drop it.

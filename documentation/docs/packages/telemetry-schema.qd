@@ -118,7 +118,7 @@ Every call a tick goes through, from the sensor batch to the browser. Names are 
         end
         F->>R: PUBLISH telemetry:raw, envelope text
         R->>D: message on telemetry:raw
-        D->>D: listen_and_fanout: from_str into TelemetryEnvelope
+        D->>D: relay: from_str into TelemetryEnvelope
         D->>D: task::spawn(process_and_publish)
         D->>D: resolve_channel: has preferences? then envelope.channel()
         D->>R: PUBLISH telemetry:filtered:b1, same text

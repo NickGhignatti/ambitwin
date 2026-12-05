@@ -61,8 +61,7 @@ async fn main() {
 
     let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1/".to_string());
 
-    // Start the background telemetry tunnel
-    tunnel::start_telemetry_tunnel(&redis_url, state.clone()).await;
+    tunnel::start_telemetry_tunnel(redis_url, state.clone());
 
     let app = Router::new()
         .route("/health", get(infra::metrics::health))
