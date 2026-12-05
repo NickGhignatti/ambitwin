@@ -22,7 +22,7 @@ Folder `backend/libs/auth-policy`. One Cedar bundle that every service evaluates
 | `schema.cedarschema` | The `Account` and `Resource` shapes, and the five actions |
 | `fixtures/conformance.json` | 24 cases with their expected answer, replayed by every language |
 | `policy.go` | Embeds both Cedar files, parses the policy once at start-up, panics if it does not parse |
-| `authz.go` | Go functions `CanRead`, `CanEdit`, `CanManageDomain`, `CanOverrideModelWeight`, `CanIngestDocuments` |
+| `authz.go` | `CanManageDomain`, the one rule a Go service asks (`tenancy`), on top of the private `authorize` that runs any action |
 
 The role ladder comes from `../auth-contracts/roles.json` (see [Auth Contracts](auth-contracts.qd)).
 
@@ -179,7 +179,7 @@ Removing **oneself** never reaches Cedar: it is a comparison of two ids, not a r
 
 | Runner | Calls |
 |---|---|
-| `conformance_test.go` | The real `CanRead`, `CanEdit`, … |
+| `conformance_test.go` | The real `authorize`, with the action named in each case; an action missing from `schema.cedarschema` fails the test |
 | `digital-twin/tests/cedar_conformance.rs` | The real `authorize` |
 | `telemetry/tests/cedar_conformance.rs` | The real Rust entry point |
 | `agent/tests/unit/test_cedar_conformance.py` | Its **own** copy of the expansion, not `app/cedar_authz.py` |
