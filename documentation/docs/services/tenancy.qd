@@ -160,7 +160,7 @@ type Config struct {
 	}, nil
 ```
 
-`DATABASE_URL` and `INTERNAL_SIGNING_SECRET` are required, and `ADDR` defaults to `:3000`, exactly as in `registry`.
+`DATABASE_URL` and `INTERNAL_SIGNING_SECRET` are required, the secret at least 32 bytes, and `ADDR` defaults to `:3000`, exactly as in `registry`.
 
 ---
 
@@ -1217,7 +1217,7 @@ The most frequent call in the service: `claims-gateway` makes it at every sign-i
 | Variable | Default | What it is |
 |---|---|---|
 | `DATABASE_URL` | required | PostgreSQL connection string |
-| `INTERNAL_SIGNING_SECRET` | required | HMAC secret, the same in `claims-gateway` and `provisioner` |
+| `INTERNAL_SIGNING_SECRET` | required, at least 32 bytes | HMAC secret, the same in `claims-gateway` and `provisioner` |
 | `ADDR` | `:3000` | Listen address |
 
 ---

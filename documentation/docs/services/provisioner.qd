@@ -117,17 +117,17 @@ func Load() (Config, error) {
 	if tenancyURL == "" {
 		return Config{}, fmt.Errorf("TENANCY_URL is required")
 	}
-	secret := os.Getenv("INTERNAL_SIGNING_SECRET")
-	if secret == "" {
-		return Config{}, fmt.Errorf("INTERNAL_SIGNING_SECRET is required")
+	secret, err := authcontracts.SigningSecret(os.Getenv("INTERNAL_SIGNING_SECRET"))
+	if err != nil {
+		return Config{}, err
 	}
 ```
 
-Read each variable. If one is empty, stop at once with an error that names it. There is no default on purpose: a default URL or a default secret would let the service start and then fail in a confusing way later.
+Read each variable. If one is empty, stop at once with an error that names it. The secret goes through `authcontracts.SigningSecret`, which also refuses a key under 32 bytes: a short HMAC key can be guessed from one captured call. There is no default on purpose: a default URL or a default secret would let the service start and then fail in a confusing way later.
 
 ```go
 	return Config{
-		RegistryURL: registryURL, TenancyURL: tenancyURL, InternalSecret: []byte(secret),
+		RegistryURL: registryURL, TenancyURL: tenancyURL, InternalSecret: secret,
 		ReconcileInterval: 15 * time.Second,
 	}, nil
 }
@@ -135,7 +135,7 @@ Read each variable. If one is empty, stop at once with an error that names it. T
 
 Everything is fine, so build the result. The 15 seconds is fixed in code, not read from the environment.
 
-**Example.** Start the service with `REGISTRY_URL=http://registry:3000` and `TENANCY_URL=http://tenancy:3000` but forget the secret. The process prints `config: INTERNAL_SIGNING_SECRET is required` and exits. Better to crash at start than to sign every call with an empty key.
+**Example.** Start the service with `REGISTRY_URL=http://registry:3000` and `TENANCY_URL=http://tenancy:3000` but forget the secret. The process prints `config: INTERNAL_SIGNING_SECRET must be at least 32 bytes, got 0` and exits. Set it to `abc` and it says `got 3`. Better to crash at start than to sign every call with a guessable key.
 
 ---
 
@@ -728,7 +728,7 @@ The loop is built so that doing the same thing twice is harmless. Here is each f
 |---|---|---|
 | `REGISTRY_URL` | required | Base URL of `registry`, like `http://registry:3000` |
 | `TENANCY_URL` | required | Base URL of `tenancy` |
-| `INTERNAL_SIGNING_SECRET` | required | HMAC secret used by both clients |
+| `INTERNAL_SIGNING_SECRET` | required, at least 32 bytes | HMAC secret used by both clients |
 
 Fixed in code: tick every 15 seconds, HTTP timeout 5 seconds per call.
 

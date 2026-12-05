@@ -11,6 +11,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
 )
 
 type Config struct {
@@ -49,6 +51,10 @@ func Load() (Config, error) {
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("missing required env: %s", strings.Join(missing, ", "))
 	}
+	internalSecret, err := authcontracts.SigningSecret(secret)
+	if err != nil {
+		return Config{}, err
+	}
 	// single-hostname deployments use one URL for both
 	discoveryURL := cmp.Or(os.Getenv("OIDC_DISCOVERY_URL"), issuer)
 
@@ -64,7 +70,7 @@ func Load() (Config, error) {
 
 	return Config{
 		Addr: addr, OIDCDiscoveryURL: discoveryURL, OIDCIssuer: issuer, OIDCClientID: clientID,
-		TenancyURL: tenancyURL, InternalSecret: []byte(secret),
+		TenancyURL: tenancyURL, InternalSecret: internalSecret,
 		Issuer: gatewayIssuer, TokenTTL: 15 * time.Minute,
 		SigningKey: key, SigningKeyID: keyID,
 		KeycloakBaseURL: keycloakBaseURL, KeycloakRealm: keycloakRealm,

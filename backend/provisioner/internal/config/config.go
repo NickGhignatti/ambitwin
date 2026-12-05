@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	authcontracts "github.com/NickGhignatti/ambitwin/server/auth-contracts"
 )
 
 type Config struct {
@@ -22,12 +24,12 @@ func Load() (Config, error) {
 	if tenancyURL == "" {
 		return Config{}, fmt.Errorf("TENANCY_URL is required")
 	}
-	secret := os.Getenv("INTERNAL_SIGNING_SECRET")
-	if secret == "" {
-		return Config{}, fmt.Errorf("INTERNAL_SIGNING_SECRET is required")
+	secret, err := authcontracts.SigningSecret(os.Getenv("INTERNAL_SIGNING_SECRET"))
+	if err != nil {
+		return Config{}, err
 	}
 	return Config{
-		RegistryURL: registryURL, TenancyURL: tenancyURL, InternalSecret: []byte(secret),
+		RegistryURL: registryURL, TenancyURL: tenancyURL, InternalSecret: secret,
 		ReconcileInterval: 15 * time.Second,
 	}, nil
 }

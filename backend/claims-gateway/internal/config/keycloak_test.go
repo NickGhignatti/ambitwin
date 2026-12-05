@@ -11,7 +11,7 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("OIDC_DISCOVERY_URL", "http://keycloak:8080/realms/test")
 	t.Setenv("OIDC_CLIENT_ID", "cv-web")
 	t.Setenv("TENANCY_URL", "http://tenancy.example")
-	t.Setenv("INTERNAL_SIGNING_SECRET", "secret")
+	t.Setenv("INTERNAL_SIGNING_SECRET", "a-test-internal-secret-of-32-bytes")
 	t.Setenv("KEYCLOAK_REALM", "test")
 	t.Setenv("REGISTRATION_CLIENT_ID", "cv-gateway")
 	t.Setenv("REGISTRATION_CLIENT_SECRET", "secret")

@@ -13,6 +13,19 @@ import (
 
 const testSecret = "test-secret"
 
+func TestSigningSecret_RefusesAKeyUnder32Bytes(t *testing.T) {
+	for raw, wantError := range map[string]bool{
+		"":                      true,
+		strings.Repeat("k", 31): true,
+		strings.Repeat("k", 32): false,
+	} {
+		key, err := SigningSecret(raw)
+		if (err != nil) != wantError || (err == nil && string(key) != raw) {
+			t.Errorf("%d bytes: got key %q and error %v", len(raw), key, err)
+		}
+	}
+}
+
 // Pins the signed text, so every signer and verifier reads one format.
 func TestSign_CoversMethodTargetTimestampAndBody(t *testing.T) {
 	got := sign([]byte(testSecret), http.MethodPost, "/internal/domains", "1796400000", []byte(`{"name":"unibo"}`))

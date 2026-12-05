@@ -90,7 +90,7 @@ Eleven POSIX `sh` scripts in `scripts/env/` run in order. Each one writes only a
 What some of these values mean:
 
 - **`OPENROUTER_API_KEY`** is the only question the chain asks. Empty is fine: `agent` starts, and the first question to the assistant fails. Keys: <https://openrouter.ai/keys>. `GOOGLE_API_KEY` and `DEEPSEEK_API_KEY` are read as the same key.
-- **`INTERNAL_SIGNING_SECRET`** must be one value for all four Go services: each signs or checks the others' calls with it.
+- **`INTERNAL_SIGNING_SECRET`** must be one value for all four Go services: each signs or checks the others' calls with it. At least 32 bytes, or they refuse to start; `controlplane.sh` makes 64 hex characters.
 - **`TELEMETRY_DEVICE_MASTER_KEY`** makes every building's device key. Losing it locks out every collector.
 - **`TELEMETRY_INGEST_SECRET`** signs for any building. Simulators need it. A real site never gets it.
 - **The gateway key lives in a file** because a PEM key spans many lines and a `.env` value cannot. With no file, `claims-gateway` makes a new key at each start, and every open session dies.

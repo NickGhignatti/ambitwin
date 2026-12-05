@@ -175,7 +175,7 @@ Turn the **public half** of the key into a JWKS document. A failure panics on pu
 
 ## `config.go`: the environment
 
-The pattern is the same as in the other Go services: every required variable is read, and a missing one stops the process with a message that names it. Required here: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `TENANCY_URL`, `INTERNAL_SIGNING_SECRET`, `KEYCLOAK_REALM`, `REGISTRATION_CLIENT_ID`, `REGISTRATION_CLIENT_SECRET`.
+The pattern is the same as in the other Go services: every required variable is read, and a missing one stops the process with a message that names it. Required here: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `TENANCY_URL`, `INTERNAL_SIGNING_SECRET`, `KEYCLOAK_REALM`, `REGISTRATION_CLIENT_ID`, `REGISTRATION_CLIENT_SECRET`. The secret must also be at least 32 bytes (`authcontracts.SigningSecret`).
 
 Two lines hold the interesting ideas.
 
@@ -888,7 +888,7 @@ Changing a password takes three steps: read the user's email from Keycloak, **ch
 | `KEYCLOAK_REALM` | required | The realm. Also cut off `OIDC_DISCOVERY_URL` to find Keycloak's base URL |
 | `REGISTRATION_CLIENT_ID`, `REGISTRATION_CLIENT_SECRET` | required | The confidential client for the password grant and the admin calls |
 | `TENANCY_URL` | required | Base URL of `tenancy` |
-| `INTERNAL_SIGNING_SECRET` | required | HMAC secret shared with `tenancy` |
+| `INTERNAL_SIGNING_SECRET` | required, at least 32 bytes | HMAC secret shared with `tenancy` |
 | `GATEWAY_PRIVATE_KEY_FILE` | generated | RSA key, PEM PKCS#8 |
 | `GATEWAY_KEY_ID` | `cv-gateway-1` | The `kid` |
 | `GATEWAY_ISSUER` | `cv-gateway` | The `iss` of the internal JWT |

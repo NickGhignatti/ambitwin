@@ -21,7 +21,19 @@ const (
 	maxSignedBodyBytes = 1 << 20
 	// maxSignatureAge bounds replay of a captured call; both sides keep NTP time.
 	maxSignatureAge = 60 * time.Second
+	// a shorter HMAC key can be brute-forced from one captured call
+	minSigningSecretBytes = 32
 )
+
+// SigningSecret turns the raw INTERNAL_SIGNING_SECRET into the key SignRequest and
+// RequireSignature take. It refuses a key under 32 bytes, empty included, so a service
+// with a guessable key fails at start instead of running unprotected.
+func SigningSecret(raw string) ([]byte, error) {
+	if len(raw) < minSigningSecretBytes {
+		return nil, fmt.Errorf("INTERNAL_SIGNING_SECRET must be at least %d bytes, got %d", minSigningSecretBytes, len(raw))
+	}
+	return []byte(raw), nil
+}
 
 // SignRequest signs an internal service-to-service call. It sets SignatureTimestampHeader to
 // the current Unix second and SignatureHeader to the lowercase hex HMAC-SHA256, made with

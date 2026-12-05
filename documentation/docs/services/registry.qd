@@ -161,13 +161,13 @@ func Load() (Config, error) {
 	if dbURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
-	secret := os.Getenv("INTERNAL_SIGNING_SECRET")
-	if secret == "" {
-		return Config{}, fmt.Errorf("INTERNAL_SIGNING_SECRET is required")
+	secret, err := authcontracts.SigningSecret(os.Getenv("INTERNAL_SIGNING_SECRET"))
+	if err != nil {
+		return Config{}, err
 	}
 ```
 
-The database URL and the secret are required. If one is empty, `Load` returns an error that names it, and the process stops at start. A service that starts without a database, or signs with an empty key, fails later in a confusing way. It is better to stop early.
+The database URL and the secret are required, and the secret must be at least 32 bytes (`authcontracts.SigningSecret`: a shorter HMAC key can be guessed from one captured call). If one is wrong, `Load` returns an error that names it, and the process stops at start. A service that starts without a database, or signs with an empty key, fails later in a confusing way. It is better to stop early.
 
 ```go
 	addr := os.Getenv("ADDR")
@@ -772,7 +772,7 @@ Serve in the background. The main function waits on `<-ctx.Done()` until a stop 
 | Variable | Default | What it is |
 |---|---|---|
 | `DATABASE_URL` | required | PostgreSQL connection string |
-| `INTERNAL_SIGNING_SECRET` | required | HMAC secret, the same one `provisioner` uses |
+| `INTERNAL_SIGNING_SECRET` | required, at least 32 bytes | HMAC secret, the same one `provisioner` uses |
 | `ADDR` | `:3000` | Listen address |
 
 ---
