@@ -3,10 +3,10 @@ use crate::state::AppState;
 use dashmap::DashMap;
 use futures::StreamExt;
 use log::{error, info, warn};
+use redis::AsyncCommands;
 use redis::aio::MultiplexedConnection;
 use std::time::Duration;
 use telemetry_schema::{RAW_CHANNEL, TelemetryEnvelope};
-use tokio::task;
 
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
@@ -23,10 +23,10 @@ pub fn start_telemetry_tunnel(redis_url: String, state: AppState) {
     });
 }
 
-/// Relays ticks until Redis ends the subscription; `Err` when Redis cannot be reached.
+/// Relays ticks until Redis ends the subscription; `Err` when Redis cannot be reached or refuses a write.
 async fn relay(redis_url: &str, state: &AppState) -> redis::RedisResult<()> {
     let client = redis::Client::open(redis_url)?;
-    let publish_conn = client.get_multiplexed_async_connection().await?;
+    let mut publish_conn = client.get_multiplexed_async_connection().await?;
     let mut pubsub = client.get_async_pubsub().await?;
     pubsub.subscribe(RAW_CHANNEL).await?;
     let mut stream = pubsub.on_message();
@@ -44,14 +44,8 @@ async fn relay(redis_url: &str, state: &AppState) -> redis::RedisResult<()> {
             }
         };
 
-        let state_clone = state.clone();
-        let pub_conn_clone = publish_conn.clone();
-
-        // Spawn a Tokio task for the fan-out.
-        // This ensures the ingestion stream is NEVER blocked by processing time.
-        task::spawn(async move {
-            process_and_publish(envelope, payload, state_clone, pub_conn_clone).await;
-        });
+        // in line, not spawned: one building's ticks keep their order
+        process_and_publish(&envelope, payload, state, &mut publish_conn).await?;
     }
     warn!("telemetry subscription ended, reconnecting");
     Ok(())
@@ -75,26 +69,21 @@ fn resolve_channel(
     Some(envelope.channel())
 }
 
+/// Publishes one tick to its building's channel and counts it; `Err` when Redis refuses the write.
 async fn process_and_publish(
-    envelope: TelemetryEnvelope,
+    envelope: &TelemetryEnvelope,
     payload: String,
-    state: AppState,
-    mut publish_conn: MultiplexedConnection,
-) {
+    state: &AppState,
+    publish_conn: &mut MultiplexedConnection,
+) -> redis::RedisResult<()> {
     metrics::EVENTS_RECEIVED.inc();
 
-    let Some(channel) = resolve_channel(&envelope, &state.building_preferences) else {
-        return;
+    let Some(channel) = resolve_channel(envelope, &state.building_preferences) else {
+        return Ok(());
     };
 
-    // The tick is relayed exactly as telemetry published it: a reading's
-    // fields belong to whichever plugin produced them, and re-serialising here
-    // would put this service in the way of a shape it has no business knowing.
-    let _: redis::RedisResult<()> = redis::cmd("PUBLISH")
-        .arg(&channel)
-        .arg(payload)
-        .query_async(&mut publish_conn)
-        .await;
+    // sent as received: a reading's fields belong to the plugin that made them
+    publish_conn.publish::<_, _, ()>(&channel, payload).await?;
 
     let ingested_at = envelope.ingested_at_ms;
     let now_ms = std::time::SystemTime::now()
@@ -104,6 +93,7 @@ async fn process_and_publish(
     metrics::FANOUT_LATENCY_MS.observe((now_ms - ingested_at).max(0) as f64);
 
     metrics::EVENTS_PUBLISHED.inc();
+    Ok(())
 }
 
 #[cfg(test)]

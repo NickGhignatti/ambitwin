@@ -783,7 +783,7 @@ The function starts a background task and returns at once, so `main` does not wa
 ```rust
 async fn relay(redis_url: &str, state: &AppState) -> redis::RedisResult<()> {
     let client = redis::Client::open(redis_url)?;
-    let publish_conn = client.get_multiplexed_async_connection().await?;
+    let mut publish_conn = client.get_multiplexed_async_connection().await?;
     let mut pubsub = client.get_async_pubsub().await?;
     pubsub.subscribe(RAW_CHANNEL).await?;
     let mut stream = pubsub.on_message();
@@ -801,27 +801,21 @@ async fn relay(redis_url: &str, state: &AppState) -> redis::RedisResult<()> {
             }
         };
 
-        let state_clone = state.clone();
-        let pub_conn_clone = publish_conn.clone();
-
-        // Spawn a Tokio task for the fan-out.
-        // This ensures the ingestion stream is NEVER blocked by processing time.
-        task::spawn(async move {
-            process_and_publish(envelope, payload, state_clone, pub_conn_clone).await;
-        });
+        // in line, not spawned: one building's ticks keep their order
+        process_and_publish(&envelope, payload, state, &mut publish_conn).await?;
     }
     warn!("telemetry subscription ended, reconnecting");
     Ok(())
 }
 ```
 
-**Two** connections, on purpose. In Redis, a connection that has subscribed to a channel can do nothing else. So one connection only listens, and a second one publishes. The publishing one is *multiplexed*: many tasks can use clones of it at the same time. Each `?` hands a failure back to the loop above, which retries.
+**Two** connections, on purpose. In Redis, a connection that has subscribed to a channel can do nothing else. So one connection only listens, and a second one publishes. Each `?` hands a failure back to the loop above, which opens both connections again.
 
 1. Open both connections and subscribe to `RAW_CHANNEL` (the name comes from `telemetry-schema`, never typed twice).
 2. For each message, in the loop:
 3. Read it as text. Not text: skip **silently**.
 4. Parse it as a `TelemetryEnvelope`. Not a tick: log it and skip.
-5. Hand the work to a **new task** and go straight back to waiting. A slow publish can never hold up the next message.
+5. Publish it, in line, before reading the next message. Ticks of one building leave in the order they came. A refused publish ends `relay` with an error, so a dead publishing connection is replaced too: Redis would never tell the listening one.
 6. The stream ends only when Redis closes the subscription. Return, and let the loop above reconnect.
 
 Notice what is passed on: the parsed `envelope` (to decide where it goes) **and** the original `payload` text (to send).
@@ -855,25 +849,19 @@ Despite the name of the old design, there is **no metric filter**. Every metric 
 
 ```rust
 async fn process_and_publish(
-    envelope: TelemetryEnvelope,
+    envelope: &TelemetryEnvelope,
     payload: String,
-    state: AppState,
-    mut publish_conn: MultiplexedConnection,
-) {
+    state: &AppState,
+    publish_conn: &mut MultiplexedConnection,
+) -> redis::RedisResult<()> {
     metrics::EVENTS_RECEIVED.inc();
 
-    let Some(channel) = resolve_channel(&envelope, &state.building_preferences) else {
-        return;
+    let Some(channel) = resolve_channel(envelope, &state.building_preferences) else {
+        return Ok(());
     };
 
-    // The tick is relayed exactly as telemetry published it: a reading's
-    // fields belong to whichever plugin produced them, and re-serialising here
-    // would put this service in the way of a shape it has no business knowing.
-    let _: redis::RedisResult<()> = redis::cmd("PUBLISH")
-        .arg(&channel)
-        .arg(payload)
-        .query_async(&mut publish_conn)
-        .await;
+    // sent as received: a reading's fields belong to the plugin that made them
+    publish_conn.publish::<_, _, ()>(&channel, payload).await?;
 
     let ingested_at = envelope.ingested_at_ms;
     let now_ms = std::time::SystemTime::now()
@@ -883,14 +871,15 @@ async fn process_and_publish(
     metrics::FANOUT_LATENCY_MS.observe((now_ms - ingested_at).max(0) as f64);
 
     metrics::EVENTS_PUBLISHED.inc();
+    Ok(())
 }
 ```
 
 1. Count one received tick.
 2. Pick the channel. `None`: stop (the tick is counted as received, not as published).
-3. `PUBLISH` the **original text**, byte for byte. The tick is not parsed into readings and written out again. The readings belong to `telemetry`, and `dashboard` has no business knowing their shape. It needs the building id to route, and that is all.
+3. Publish the **original text**, byte for byte. The tick is not parsed into readings and written out again. The readings belong to `telemetry`, and `dashboard` has no business knowing their shape. It needs the building id to route, and that is all.
 4. Measure how long the tick took since `telemetry` stamped it (`ingestedAtMs`), and record it. `.max(0)` stops a clock that runs a little behind from making a negative number.
-5. Count one published tick. The result of `PUBLISH` is **ignored**: a failed publish is not logged, and still counts as published.
+5. Count one published tick. Only a publish Redis accepted gets here: a refused one returns early with the error, so the counter means what its name says.
 
 .mermaid
     sequenceDiagram
@@ -902,7 +891,7 @@ async fn process_and_publish(
         R->>L: message on telemetry:raw
         L->>L: get_payload as String, skip if not text
         L->>L: serde_json::from_str into TelemetryEnvelope
-        L->>P: task::spawn(envelope, original text)
+        L->>P: envelope, original text (awaited, in order)
         P->>P: EVENTS_RECEIVED + 1
         P->>S: resolve_channel: contains_key(buildingId)?
         P->>R: PUBLISH telemetry:filtered:{buildingId}, original text
@@ -1002,7 +991,7 @@ just test dashboard-integration   # tests/*.rs against throwaway MongoDB and Red
 | `src/infra/claims.rs` | Valid claims. Missing, malformed, no `sub`: `401` |
 | `src/infra/discovery.rs` | Only `*_METRICS_URL` keys are read |
 | `tests/tunnel.rs` | Real Redis: a tick republished byte for byte. A building with no columns dropped. A non-tick does not stop the loop |
-| `tests/tunnel_reconnect.rs` | Real Redis: after `CLIENT KILL TYPE pubsub` drops the subscription, ticks flow again. Own binary, because the kill hits every subscriber on the server |
+| `tests/tunnel_reconnect.rs` | Real Redis: after `CLIENT KILL TYPE pubsub` (the listener) and then `CLIENT KILL TYPE normal` (the publisher), ticks flow again. Own binary, because a kill hits every such client on the server |
 | `tests/db.rs` | Real MongoDB: upsert then load. Upsert replaces. An empty collection is empty, not an error. Saving columns keeps the cards and the other way round. A document with only cards loads with no columns |
 
 How can the unit tests of the handlers run without MongoDB? The MongoDB driver connects **lazily**: building a `Collection` handle opens nothing. And the write is fire and forget, so the handler never waits for it. The test sees the in-memory change and ignores the failed background write. `moon.yml` pins `test` to `cargo test --lib`, so `just test all` passes with nothing running.
@@ -1013,5 +1002,4 @@ How can the unit tests of the handlers run without MongoDB? The MongoDB driver c
 
 - **A saved column can be lost.** `200` comes before the MongoDB write, and a failure is only logged.
 - **No delete.** A removed building keeps its entry in MongoDB and in memory, and its ticks keep being forwarded.
-- **A failed `PUBLISH`** is neither logged nor counted as a failure.
 - **Columns are not validated.** An empty list or a name no service reports is stored as sent.
