@@ -14,9 +14,7 @@ from support.claims import claims_header
 INGEST_URL = f"{config.TELEMETRY_URL}/ingest"
 
 
-def new_room(
-    building_id: str | None = None, room_id: str | None = None
-) -> tuple[str, str]:
+def new_room() -> tuple[str, str]:
     """A fresh, isolated (building, room) pair per test.
 
     Two things must already know about the building for a reading to reach a
@@ -28,10 +26,7 @@ def new_room(
     docker-compose.integration.yml), so any id works here — but neither
     dependency is optional.
     """
-    return (
-        building_id or f"bldg-{uuid.uuid4().hex[:12]}",
-        room_id or f"room-{uuid.uuid4().hex[:8]}",
-    )
+    return f"bldg-{uuid.uuid4().hex[:12]}", f"room-{uuid.uuid4().hex[:8]}"
 
 
 def register_dashboard_preference(client: httpx.Client, building_id: str) -> None:
@@ -100,10 +95,6 @@ def latest(client: httpx.Client, metric: str, building_id: str, room_id: str) ->
     )
     response.raise_for_status()
     return response.json()["data"]
-
-
-def latest_temperature(client: httpx.Client, building_id: str, room_id: str) -> dict:
-    return latest(client, "temperature", building_id, room_id)
 
 
 def read_collector(client: httpx.Client, url: str, *, signed: bool = True) -> httpx.Response:

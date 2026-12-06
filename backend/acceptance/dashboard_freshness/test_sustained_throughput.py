@@ -71,7 +71,7 @@ def _paced_ingest(
 
 def test_sustained_ingest_is_accepted_and_delivered_without_loss():
     building_id, _ = telemetry.new_room()
-    room_ids = [telemetry.new_room(building_id=building_id)[1] for _ in range(ROOMS)]
+    room_ids = [telemetry.new_room()[1] for _ in range(ROOMS)]
 
     with httpx.Client(timeout=30.0) as client:
         telemetry.register_dashboard_preference(client, building_id)
