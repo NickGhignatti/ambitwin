@@ -346,7 +346,7 @@ Every `telemetry` plugin must declare one: `MetricDescriptor.aggregation` is not
         participant T as telemetry<br/>controllers::contracts
         participant Tw as digital-twin<br/>contracts
         B->>D: GET /dashboard/
-        D->>D: get_dashboard_tables: discover_services reads *_METRICS_URL
+        D->>D: get_metric_catalog: discover_services reads *_METRICS_URL
         D->>D: collect_metrics: one HTTP client, 2 s timeout
         par at the same time
             D->>T: fetch_service_metrics: GET /contracts

@@ -159,7 +159,7 @@ Start the tunnel. It receives its own clone of the state, so it sees the same no
 ```rust
 let app = Router::new()
     .route("/health", get(infra::metrics::health))
-    .route("/", get(api::dashboard::get_dashboard_tables))
+    .route("/", get(api::dashboard::get_metric_catalog))
     .route(
         "/preferences/{building_id}",
         get(api::data::get_preferences).post(api::data::update_preferences),

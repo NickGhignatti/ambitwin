@@ -50,7 +50,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app = Router::new()
         .route("/health", get(infra::metrics::health))
-        .route("/", get(api::dashboard::get_dashboard_tables))
+        .route("/", get(api::dashboard::get_metric_catalog))
         .route(
             "/preferences/{building_id}",
             get(api::data::get_preferences).post(api::data::update_preferences),

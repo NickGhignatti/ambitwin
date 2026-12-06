@@ -8,8 +8,9 @@ use crate::infra::claims::GatewayClaims;
 use crate::infra::discovery::discover_services;
 use telemetry_schema::{MetricContract, MetricsDiscoveryResponse};
 
-// GET /metrics
-pub async fn get_dashboard_tables(_claims: GatewayClaims) -> impl IntoResponse {
+/// `GET /`: the metric catalog merged from every `*_METRICS_URL` source.
+// claims unused: any signed-in caller sees the same catalog
+pub async fn get_metric_catalog(_claims: GatewayClaims) -> impl IntoResponse {
     let metrics = collect_metrics(discover_services(std::env::vars())).await;
     Json(serde_json::json!({ "metrics": metrics })).into_response()
 }
@@ -70,20 +71,17 @@ fn push_unique_metric(possible_metrics: &mut Vec<MetricContract>, metric: Metric
 
 #[cfg(test)]
 mod tests {
-    use super::{get_dashboard_tables, push_unique_metric};
+    use super::{get_metric_catalog, push_unique_metric};
     use crate::api::testing::claims;
     use axum::body::to_bytes;
     use axum::response::IntoResponse;
 
     use telemetry_schema::{LimitContract, MetricContract};
 
-    /// The catalog endpoint itself, not just the merge helper beneath it. With no
-    /// *_METRICS_URL variables set there is nothing to discover, and the contract
-    /// is still a `metrics` array — a client that special-cases a missing key
-    /// would break the moment a service is unset.
+    /// The body is always a `metrics` array, even with no source configured.
     #[tokio::test]
     async fn returns_a_metrics_array_even_with_no_services_discovered() {
-        let response = get_dashboard_tables(claims()).await.into_response();
+        let response = get_metric_catalog(claims()).await.into_response();
 
         assert_eq!(response.status(), axum::http::StatusCode::OK);
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
@@ -94,12 +92,10 @@ mod tests {
         );
     }
 
-    /// Creates a metric with a fixed kind and interface, varying only source.
     fn metric(source: &str) -> MetricContract {
         metric_with("temperature", "ITemperature", source)
     }
 
-    /// Creates a fully customisable metric with no fields.
     fn metric_with(kind: &str, interface: &str, source: &str) -> MetricContract {
         MetricContract {
             kind: kind.to_string(),
@@ -112,8 +108,6 @@ mod tests {
             source: Some(source.to_string()),
         }
     }
-
-    // ── Deduplication ─────────────────────────────────────────────────────────
 
     #[test]
     fn push_unique_metric_ignores_exact_duplicates() {
@@ -128,7 +122,6 @@ mod tests {
 
     #[test]
     fn push_unique_metric_keeps_same_kind_with_different_interface() {
-        // Same kind but different interface → not a duplicate.
         let mut metrics = Vec::new();
         push_unique_metric(
             &mut metrics,
@@ -143,7 +136,6 @@ mod tests {
 
     #[test]
     fn push_unique_metric_keeps_same_metric_from_different_services() {
-        // Same kind + interface but different source → not a duplicate.
         let mut possible_metrics = Vec::new();
 
         push_unique_metric(&mut possible_metrics, metric("telemetry"));
@@ -151,8 +143,6 @@ mod tests {
 
         assert_eq!(possible_metrics.len(), 2);
     }
-
-    // ── collect_metrics (HTTP fan-out, mocked with wiremock) ──────────────────
 
     use super::collect_metrics;
     use serde_json::json;
@@ -173,8 +163,6 @@ mod tests {
 
     #[tokio::test]
     async fn collects_bare_array_response_and_backfills_source_from_url() {
-        // The `Metrics` variant: a bare array with no service name. source
-        // must be back-filled from the service URL it was fetched from.
         let server = mock_contracts(json!([{
             "kind": "temperature",
             "label": "Temperature",
@@ -192,8 +180,6 @@ mod tests {
 
     #[tokio::test]
     async fn collects_service_contract_response_and_backfills_source_from_service_name() {
-        // The `ServiceContract` variant carries its own service name, which is
-        // used as source rather than the URL.
         let server = mock_contracts(json!({
             "service": "telemetry",
             "metrics": [{
@@ -229,8 +215,7 @@ mod tests {
 
     #[tokio::test]
     async fn skips_service_returning_unparseable_body() {
-        // No matcher mounted → wiremock answers 404 with a body that is not a
-        // MetricsDiscoveryResponse, exercising the deserialize-error arm.
+        // nothing mounted: wiremock answers 404 with a body that does not parse
         let server = MockServer::start().await;
         let metrics = collect_metrics(vec![server.uri()]).await;
         assert!(metrics.is_empty());
@@ -246,8 +231,7 @@ mod tests {
         }]))
         .await;
 
-        // Port 1 has nothing listening → reqwest returns an error, exercising the
-        // unreachable arm; the good service must still come through.
+        // nothing listens on port 1
         let metrics = collect_metrics(vec!["http://127.0.0.1:1".to_string(), server.uri()]).await;
 
         assert_eq!(metrics.len(), 1);
@@ -268,6 +252,6 @@ mod tests {
             .await;
 
         let metrics = collect_metrics(vec![server.uri()]).await;
-        assert!(metrics.is_empty()); // timed out → skipped
+        assert!(metrics.is_empty());
     }
 }
