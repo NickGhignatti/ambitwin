@@ -361,7 +361,7 @@ Every `telemetry` plugin must declare one: `MetricDescriptor.aggregation` is not
 
 `push_unique_metric` skips a metric when one already in the list has the same `kind`, `interface` **and** `source`. The same `kind` from two sources stays twice, once per source.
 
-**Example.** `telemetry` answers 8 metrics; `digital-twin` times out after 2 s. The browser gets those 8 after about 2 s, and `dashboard` logs `Failed to reach …`. The answer is still `200`.
+**Example.** `telemetry` answers 8 metrics; `digital-twin` times out after 2 s. The browser gets those 8 after about 2 s, and `dashboard` logs `cannot read metrics from …`. The answer is still `200`.
 
 ### How `dashboard` reads a catalog
 

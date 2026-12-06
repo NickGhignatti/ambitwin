@@ -636,82 +636,61 @@ The handler calls it as `discover_services(std::env::vars())`. The variables com
 Look at every environment variable. Each one whose **name** ends in `_METRICS_URL` is a source, and its **value** is the address. Today: `SENSOR_METRICS_URL=http://telemetry:3000` and `TWIN_METRICS_URL=http://digital-twin:3000`, in both compose and Kubernetes. A new source is a new variable, not a code change.
 
 ```rust
-async fn collect_metrics(services: Vec<String>) -> Vec<MetricContract> {
-    let client = match reqwest::Client::builder()
+// one pool for every request; a hung source cannot stall the catalog past 2 s
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            error!("Failed to build HTTP client: {e}");
+        .expect("reqwest client builds")
+});
+
+/// One source's `/contracts`, with `source` filled when missing; empty when it cannot be read.
+async fn fetch_service_metrics(service_url: &str) -> Vec<MetricContract> {
+    let url = format!("{service_url}/contracts");
+    let answer: reqwest::Result<MetricsDiscoveryResponse> =
+        async { CLIENT.get(&url).send().await?.json().await }.await;
+    let (metrics, default_source) = match answer {
+        Ok(MetricsDiscoveryResponse::ServiceContract(contract)) => {
+            (contract.metrics, contract.service)
+        }
+        Ok(MetricsDiscoveryResponse::Metrics(metrics)) => (metrics, service_url.to_string()),
+        Err(error) => {
+            error!("cannot read metrics from {url}: {error}");
             return Vec::new();
         }
     };
-
-    let fetches = services.into_iter().map(|service| {
-        let client = client.clone(); // cheap: Arc clone, shares the pool
-        async move { fetch_service_metrics(&client, &service).await }
-    });
-    let per_service: Vec<Vec<MetricContract>> = join_all(fetches).await;
-
-    let mut possible_metrics: Vec<MetricContract> = Vec::new();
-    for metrics in per_service {
-        for metric in metrics {
-            push_unique_metric(&mut possible_metrics, metric);
-        }
-    }
-    possible_metrics
+    metrics
+        .into_iter()
+        .map(|mut metric| {
+            metric.source.get_or_insert_with(|| default_source.clone());
+            metric
+        })
+        .collect()
 }
 ```
 
-1. One HTTP client with a hard **2 second timeout** per request. Without a timeout, a hung service would hang the whole page, with no error.
-2. `join_all` runs all the fetches **at the same time**. The total wait is about the slowest one, not the sum.
-3. Merge the answers one after another (the merge depends on order), skipping duplicates.
+1. One HTTP client for the whole process, made on first use (`LazyLock`). Its connections stay open between requests, so ten people opening the dashboard reuse the same two connections instead of making twenty.
+2. A hard **2 second timeout** per request. Without a timeout, a hung service would hang the whole page, with no error.
+3. One source, three outcomes. Unreachable, slow or not parseable: log `cannot read metrics from …` and return an empty list. Parseable, in one of **two accepted shapes**:
+    - An object `{"service": "telemetry", "metrics": [...]}`: any metric without a `source` gets the service name.
+    - A bare list `[...]`: any metric without a `source` gets the URL.
+
+Either way every metric ends up with a `source`, so the picker can say where it comes from. A metric that already names its `source` keeps it.
 
 ```rust
-async fn fetch_service_metrics(client: &reqwest::Client, service: &str) -> Vec<MetricContract> {
-    let url = format!("{service}/contracts");
-    let res = match client.get(&url).send().await {
-        Ok(res) => res,
-        Err(e) => {
-            error!("Failed to reach {url}: {e}");
-            return Vec::new();
-        }
-    };
-    match res.json::<MetricsDiscoveryResponse>().await {
-        Ok(MetricsDiscoveryResponse::ServiceContract(sc)) => sc
-            .metrics
-            .into_iter()
-            .map(|mut m| {
-                if m.source.is_none() {
-                    m.source = Some(sc.service.clone());
-                }
-                m
-            })
-            .collect(),
-        Ok(MetricsDiscoveryResponse::Metrics(metrics)) => metrics
-            .into_iter()
-            .map(|mut m| {
-                if m.source.is_none() {
-                    m.source = Some(service.to_string());
-                }
-                m
-            })
-            .collect(),
-        Err(e) => {
-            error!("Failed to deserialize metrics from {url}: {e}");
-            Vec::new()
-        }
+async fn collect_metrics(service_urls: Vec<String>) -> Vec<MetricContract> {
+    let per_service = join_all(service_urls.iter().map(|url| fetch_service_metrics(url))).await;
+    // merged in source order: the first copy of a duplicate wins
+    let mut catalog = Vec::new();
+    for metric in per_service.into_iter().flatten() {
+        push_unique_metric(&mut catalog, metric);
     }
+    catalog
 }
 ```
 
-One source, three outcomes. Unreachable or slow: log it, return an empty list. Not parseable: log it, return an empty list. Parseable, in one of **two accepted shapes**:
-
-- An object `{"service": "telemetry", "metrics": [...]}`: any metric without a `source` gets the service name.
-- A bare list `[...]`: any metric without a `source` gets the URL.
-
-Either way every metric ends up with a `source`, so the picker can say where it comes from.
+1. `join_all` runs all the fetches **at the same time**. The total wait is about the slowest one, not the sum.
+2. Merge the answers one after another (the merge depends on order), skipping duplicates.
 
 ```rust
 fn push_unique_metric(possible_metrics: &mut Vec<MetricContract>, metric: MetricContract) {
@@ -732,9 +711,9 @@ Two metrics are "the same" when `kind`, `interface` **and** `source` all match. 
 .mermaid
     flowchart TD
         U["one source URL"] --> G{"GET /contracts answers in 2 s?"}
-        G -- no --> L1["log Failed to reach, empty list"]
+        G -- no --> L1["log cannot read metrics, empty list"]
         G -- yes --> P{"body parses as MetricsDiscoveryResponse?"}
-        P -- no --> L2["log Failed to deserialize, empty list"]
+        P -- no --> L2["log cannot read metrics, empty list"]
         P -- "object {service, metrics}" --> S1["source = service, when missing"]
         P -- "bare list" --> S2["source = the URL, when missing"]
         S1 --> D{"same kind, interface and source already in the list?"}
@@ -745,7 +724,7 @@ Two metrics are "the same" when `kind`, `interface` **and** `source` all match. 
 - The catalog is fetched on **every** request. Nothing is cached.
 - A failed source never fails the request: the answer is `200` with fewer metrics. The only trace is the log line.
 
-**Example.** `digital-twin` hangs. After 2 seconds its fetch gives up. The client gets `200` with the metrics of `telemetry` only, and the log says `Failed to reach http://digital-twin:3000/contracts`.
+**Example.** `digital-twin` hangs. After 2 seconds its fetch gives up. The client gets `200` with the metrics of `telemetry` only, and the log says `cannot read metrics from http://digital-twin:3000/contracts: …`.
 
 For the shapes and parsing rules, see [Telemetry Schema, the metric catalog](../packages/telemetry-schema.qd).
 

@@ -1,6 +1,7 @@
 use axum::{Json, response::IntoResponse};
 use futures::future::join_all;
 use log::error;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use crate::infra::claims::GatewayClaims;
@@ -13,73 +14,46 @@ pub async fn get_dashboard_tables(_claims: GatewayClaims) -> impl IntoResponse {
     Json(serde_json::json!({ "metrics": metrics })).into_response()
 }
 
-/// Fetches and normalises one service's `/contracts`. Returns an empty Vec on
-/// any error (unreachable, timeout, unparseable) — one bad service is skipped.
-async fn fetch_service_metrics(client: &reqwest::Client, service: &str) -> Vec<MetricContract> {
-    let url = format!("{service}/contracts");
-    let res = match client.get(&url).send().await {
-        Ok(res) => res,
-        Err(e) => {
-            error!("Failed to reach {url}: {e}");
-            return Vec::new();
-        }
-    };
-    match res.json::<MetricsDiscoveryResponse>().await {
-        Ok(MetricsDiscoveryResponse::ServiceContract(sc)) => sc
-            .metrics
-            .into_iter()
-            .map(|mut m| {
-                if m.source.is_none() {
-                    m.source = Some(sc.service.clone());
-                }
-                m
-            })
-            .collect(),
-        Ok(MetricsDiscoveryResponse::Metrics(metrics)) => metrics
-            .into_iter()
-            .map(|mut m| {
-                if m.source.is_none() {
-                    m.source = Some(service.to_string());
-                }
-                m
-            })
-            .collect(),
-        Err(e) => {
-            error!("Failed to deserialize metrics from {url}: {e}");
-            Vec::new()
-        }
-    }
-}
-
-async fn collect_metrics(services: Vec<String>) -> Vec<MetricContract> {
-    // One client for all services: shared connection pool + a hard per-request
-    // timeout so a hung service can't stall the dashboard.
-    let client = match reqwest::Client::builder()
+// one pool for every request; a hung source cannot stall the catalog past 2 s
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            error!("Failed to build HTTP client: {e}");
+        .expect("reqwest client builds")
+});
+
+/// One source's `/contracts`, with `source` filled when missing; empty when it cannot be read.
+async fn fetch_service_metrics(service_url: &str) -> Vec<MetricContract> {
+    let url = format!("{service_url}/contracts");
+    let answer: reqwest::Result<MetricsDiscoveryResponse> =
+        async { CLIENT.get(&url).send().await?.json().await }.await;
+    let (metrics, default_source) = match answer {
+        Ok(MetricsDiscoveryResponse::ServiceContract(contract)) => {
+            (contract.metrics, contract.service)
+        }
+        Ok(MetricsDiscoveryResponse::Metrics(metrics)) => (metrics, service_url.to_string()),
+        Err(error) => {
+            error!("cannot read metrics from {url}: {error}");
             return Vec::new();
         }
     };
+    metrics
+        .into_iter()
+        .map(|mut metric| {
+            metric.source.get_or_insert_with(|| default_source.clone());
+            metric
+        })
+        .collect()
+}
 
-    // Fan out: total latency ≈ slowest service.
-    let fetches = services.into_iter().map(|service| {
-        let client = client.clone(); // cheap: Arc clone, shares the pool
-        async move { fetch_service_metrics(&client, &service).await }
-    });
-    let per_service: Vec<Vec<MetricContract>> = join_all(fetches).await;
-
-    // Merge + dedup sequentially — dedup is inherently order-dependent.
-    let mut possible_metrics: Vec<MetricContract> = Vec::new();
-    for metrics in per_service {
-        for metric in metrics {
-            push_unique_metric(&mut possible_metrics, metric);
-        }
+async fn collect_metrics(service_urls: Vec<String>) -> Vec<MetricContract> {
+    let per_service = join_all(service_urls.iter().map(|url| fetch_service_metrics(url))).await;
+    // merged in source order: the first copy of a duplicate wins
+    let mut catalog = Vec::new();
+    for metric in per_service.into_iter().flatten() {
+        push_unique_metric(&mut catalog, metric);
     }
-    possible_metrics
+    catalog
 }
 
 fn push_unique_metric(possible_metrics: &mut Vec<MetricContract>, metric: MetricContract) {
