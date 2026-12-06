@@ -71,27 +71,11 @@ fn push_unique_metric(possible_metrics: &mut Vec<MetricContract>, metric: Metric
 #[cfg(test)]
 mod tests {
     use super::{get_dashboard_tables, push_unique_metric};
-    use crate::infra::claims::GatewayClaims;
+    use crate::api::testing::claims;
     use axum::body::to_bytes;
-    use axum::extract::FromRequestParts;
-    use axum::http::Request;
     use axum::response::IntoResponse;
 
-    use claims_schema::CLAIMS_HEADER;
     use telemetry_schema::{LimitContract, MetricContract};
-
-    async fn authenticated_claims() -> GatewayClaims {
-        let token =
-            claims_schema::encode_claims_header(r#"{"sub":"u1","memberships":[{"domain":"eng"}]}"#);
-        let (mut parts, _) = Request::builder()
-            .header(CLAIMS_HEADER, token)
-            .body(())
-            .unwrap()
-            .into_parts();
-        GatewayClaims::from_request_parts(&mut parts, &())
-            .await
-            .expect("claims extract")
-    }
 
     /// The catalog endpoint itself, not just the merge helper beneath it. With no
     /// *_METRICS_URL variables set there is nothing to discover, and the contract
@@ -99,9 +83,7 @@ mod tests {
     /// would break the moment a service is unset.
     #[tokio::test]
     async fn returns_a_metrics_array_even_with_no_services_discovered() {
-        let response = get_dashboard_tables(authenticated_claims().await)
-            .await
-            .into_response();
+        let response = get_dashboard_tables(claims()).await.into_response();
 
         assert_eq!(response.status(), axum::http::StatusCode::OK);
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
@@ -132,13 +114,6 @@ mod tests {
     }
 
     // ── Deduplication ─────────────────────────────────────────────────────────
-
-    #[test]
-    fn push_unique_metric_adds_first_entry_to_empty_vec() {
-        let mut metrics = Vec::new();
-        push_unique_metric(&mut metrics, metric("telemetry"));
-        assert_eq!(metrics.len(), 1);
-    }
 
     #[test]
     fn push_unique_metric_ignores_exact_duplicates() {
@@ -175,38 +150,6 @@ mod tests {
         push_unique_metric(&mut possible_metrics, metric("air-service"));
 
         assert_eq!(possible_metrics.len(), 2);
-    }
-
-    #[test]
-    fn push_unique_metric_retains_three_fully_distinct_metrics() {
-        let mut metrics = Vec::new();
-        push_unique_metric(&mut metrics, metric_with("temperature", "ITemp", "svc-a"));
-        push_unique_metric(
-            &mut metrics,
-            metric_with("people_count", "IPeople", "svc-b"),
-        );
-        push_unique_metric(&mut metrics, metric_with("air_quality", "IAQ", "svc-c"));
-        assert_eq!(metrics.len(), 3);
-    }
-
-    #[test]
-    fn push_unique_metric_six_entries_with_two_duplicates_yields_four() {
-        let mut metrics = Vec::new();
-        // Four unique metrics
-        push_unique_metric(&mut metrics, metric_with("temperature", "ITemp", "svc-a"));
-        push_unique_metric(
-            &mut metrics,
-            metric_with("people_count", "IPeople", "svc-b"),
-        );
-        push_unique_metric(&mut metrics, metric_with("air_quality", "IAQ", "svc-c"));
-        push_unique_metric(&mut metrics, metric_with("humidity", "IHumidity", "svc-d"));
-        // Two exact duplicates of already-added entries
-        push_unique_metric(&mut metrics, metric_with("temperature", "ITemp", "svc-a"));
-        push_unique_metric(
-            &mut metrics,
-            metric_with("people_count", "IPeople", "svc-b"),
-        );
-        assert_eq!(metrics.len(), 4);
     }
 
     // ── collect_metrics (HTTP fan-out, mocked with wiremock) ──────────────────

@@ -86,13 +86,13 @@ mod tests {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
 
-    async fn save_as(claims: GatewayClaims, state: &AppState) -> StatusCode {
+    async fn save(caller: GatewayClaims, state: &AppState, columns: &[&str]) -> StatusCode {
         update_preferences(
-            claims,
+            caller,
             State(state.clone()),
             Path("bldg-1".to_string()),
             Json(UpdatePreferencesRequest {
-                allowed_columns: vec!["temperature".to_string()],
+                allowed_columns: columns.iter().map(|column| column.to_string()).collect(),
             }),
         )
         .await
@@ -106,7 +106,12 @@ mod tests {
     async fn staff_of_another_domain_is_refused_and_nothing_is_stored() {
         let (state, _twin) = make_state().await;
         assert_eq!(
-            save_as(claims_in("sales", "business_admin"), &state).await,
+            save(
+                claims_in("sales", "business_admin"),
+                &state,
+                &["temperature"]
+            )
+            .await,
             StatusCode::FORBIDDEN
         );
         assert!(state.building_preferences.get("bldg-1").is_none());
@@ -116,7 +121,12 @@ mod tests {
     async fn a_customer_of_the_buildings_domain_is_refused() {
         let (state, _twin) = make_state().await;
         assert_eq!(
-            save_as(claims_in("eng", "standard_customer"), &state).await,
+            save(
+                claims_in("eng", "standard_customer"),
+                &state,
+                &["temperature"]
+            )
+            .await,
             StatusCode::FORBIDDEN
         );
     }
@@ -125,7 +135,7 @@ mod tests {
     async fn a_save_is_refused_when_digital_twin_cannot_say_who_may_edit() {
         let (state, _twin) = state_with(true).await;
         assert_eq!(
-            save_as(claims(), &state).await,
+            save(claims(), &state, &["temperature"]).await,
             StatusCode::SERVICE_UNAVAILABLE
         );
         assert!(state.building_preferences.get("bldg-1").is_none());
@@ -191,76 +201,20 @@ mod tests {
     // ── update_preferences ────────────────────────────────────────────────────
 
     #[tokio::test]
-    async fn update_stores_new_columns_in_dashmap() {
+    async fn a_save_answers_200_and_replaces_the_columns() {
         let (state, _twin) = make_state().await;
-        let _ = update_preferences(
-            claims(),
-            State(state.clone()),
-            Path("bldg-1".to_string()),
-            Json(UpdatePreferencesRequest {
-                allowed_columns: vec!["temperature".to_string()],
-            }),
-        )
-        .await
-        .unwrap();
-
-        let cols = state.building_preferences.get("bldg-1").unwrap();
-        assert_eq!(*cols, vec!["temperature"]);
-    }
-
-    #[tokio::test]
-    async fn update_overwrites_previous_columns() {
-        let (state, _twin) = make_state().await;
-        state
-            .building_preferences
-            .insert("bldg-1".to_string(), vec!["old-col".to_string()]);
-
-        let _ = update_preferences(
-            claims(),
-            State(state.clone()),
-            Path("bldg-1".to_string()),
-            Json(UpdatePreferencesRequest {
-                allowed_columns: vec!["new-col".to_string()],
-            }),
-        )
-        .await
-        .unwrap();
-
-        let cols = state.building_preferences.get("bldg-1").unwrap();
-        assert_eq!(*cols, vec!["new-col"]);
+        assert_eq!(save(claims(), &state, &["old"]).await, StatusCode::OK);
+        assert_eq!(save(claims(), &state, &["new"]).await, StatusCode::OK);
+        assert_eq!(
+            *state.building_preferences.get("bldg-1").unwrap(),
+            vec!["new"]
+        );
     }
 
     #[tokio::test]
     async fn update_stores_empty_column_list() {
         let (state, _twin) = make_state().await;
-        let _ = update_preferences(
-            claims(),
-            State(state.clone()),
-            Path("bldg-1".to_string()),
-            Json(UpdatePreferencesRequest {
-                allowed_columns: vec![],
-            }),
-        )
-        .await
-        .unwrap();
-
-        let cols = state.building_preferences.get("bldg-1").unwrap();
-        assert!(cols.is_empty());
-    }
-
-    #[tokio::test]
-    async fn update_returns_200_ok() {
-        let (state, _twin) = make_state().await;
-        let response = update_preferences(
-            claims(),
-            State(state),
-            Path("bldg-1".to_string()),
-            Json(UpdatePreferencesRequest {
-                allowed_columns: vec!["temperature".to_string()],
-            }),
-        )
-        .await
-        .into_response();
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(save(claims(), &state, &[]).await, StatusCode::OK);
+        assert!(state.building_preferences.get("bldg-1").unwrap().is_empty());
     }
 }

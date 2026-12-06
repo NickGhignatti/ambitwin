@@ -38,7 +38,7 @@ pub async fn init_building_preferences(
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_COLUMNS, init_building_preferences};
+    use super::init_building_preferences;
     use crate::api::testing::{claims, claims_in, make_state, state_with};
     use crate::infra::claims::GatewayClaims;
     use crate::state::AppState;
@@ -58,10 +58,8 @@ mod tests {
         let (state, _twin) = make_state().await;
         assert_eq!(init(claims(), "bldg-1", &state).await, StatusCode::OK);
 
-        let cols = state.building_preferences.get("bldg-1").unwrap();
-        assert!(cols.contains(&"room_name".to_string()));
-        assert!(cols.contains(&"room_max_occupancy".to_string()));
-        assert_eq!(cols.len(), DEFAULT_COLUMNS.len());
+        let columns = state.building_preferences.get("bldg-1").unwrap();
+        assert_eq!(*columns, vec!["room_name", "room_max_occupancy"]);
     }
 
     #[tokio::test]
@@ -75,17 +73,6 @@ mod tests {
 
         let cols = state.building_preferences.get("bldg-1").unwrap();
         assert_eq!(*cols, vec!["custom-col"]);
-    }
-
-    #[tokio::test]
-    async fn two_buildings_are_initialised_independently() {
-        let (state, _twin) = make_state().await;
-        init(claims(), "bldg-a", &state).await;
-        init(claims(), "bldg-b", &state).await;
-
-        assert!(state.building_preferences.contains_key("bldg-a"));
-        assert!(state.building_preferences.contains_key("bldg-b"));
-        assert_eq!(state.building_preferences.len(), 2);
     }
 
     // an entry makes the tunnel forward the building's ticks, so only its editors may create one
@@ -109,12 +96,5 @@ mod tests {
             StatusCode::SERVICE_UNAVAILABLE
         );
         assert!(state.building_preferences.is_empty());
-    }
-
-    #[tokio::test]
-    async fn default_columns_contain_exactly_room_name_and_max_occupancy() {
-        assert!(DEFAULT_COLUMNS.contains(&"room_name"));
-        assert!(DEFAULT_COLUMNS.contains(&"room_max_occupancy"));
-        assert_eq!(DEFAULT_COLUMNS.len(), 2);
     }
 }

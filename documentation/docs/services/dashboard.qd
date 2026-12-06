@@ -942,7 +942,7 @@ just test dashboard-integration   # tests/*.rs against throwaway MongoDB and Red
 | `src/tunnel.rs` | `resolve_channel`: own building's channel. Any metric forwarded. Unknown building dropped. Never another building's channel. A non-tick does not parse |
 | `src/api/data.rs`, `init.rs` | Save stores, overwrites, accepts an empty list. Init gives exactly `room_name` and `room_max_occupancy`. A second init keeps the columns. Init by a non-editor: `403`; `digital-twin` down: `503`; nothing stored either way |
 | `src/api/cards.rs` | No saved cards: `404`. Saved cards keep their order. A card named twice, an empty id or too many cards: `400`, nothing stored. An outsider cannot read them, a customer cannot change them: `403` |
-| `src/api/dashboard.rs` | `push_unique_metric` cases. Both catalog shapes fill `source`. An unparseable, unreachable or slow source is skipped while the others stay |
+| `src/api/dashboard.rs` | A duplicate (same kind, interface and source) is dropped; a different interface or source is kept. Both catalog shapes fill `source`. An unparseable, unreachable or slow source is skipped while the others stay |
 | `src/infra/authz.rs` | Every golden `Read` and `Edit` case of the shared Cedar fixture decides the same here. Staff of any one domain may edit. No domains: nobody |
 | `src/infra/twin.rs` | Asks with the caller's claims and an encoded building id. An error answer is an error, not an empty list |
 | `src/api/data.rs` (access) | Save: staff of another domain, or a customer: `403`, nothing stored. Read: any member `200`, an outsider `403`. `digital-twin` down: `503` for both |
