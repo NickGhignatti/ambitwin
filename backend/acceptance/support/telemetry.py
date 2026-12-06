@@ -9,32 +9,19 @@ import httpx
 from support import config
 from support.claims import gateway_claims_headers
 
-# Full endpoint, not a base: the edge tests need to aim at a sub-path
-# (/ingest/batch) as well as at /ingest itself.
+# a full endpoint, not a base: edge tests also aim at /ingest/batch
 INGEST_URL = f"{config.TELEMETRY_URL}/ingest"
 
 
 def new_room() -> tuple[str, str]:
-    """A fresh, isolated (building, room) pair per test.
-
-    Two things must already know about the building for a reading to reach a
-    dashboard: dashboard needs a preference row (see
-    register_dashboard_preference), and digital-twin must answer
-    GET /domain/{building}, because socket authorises
-    subscribe_building against it and rejects the subscription as
-    lookup_failed otherwise. The suite stubs digital-twin (see
-    docker-compose.integration.yml), so any id works here — but neither
-    dependency is optional.
-    """
+    """A fresh (building, room) id pair, so tests never share data."""
     return f"bldg-{uuid.uuid4().hex[:12]}", f"room-{uuid.uuid4().hex[:8]}"
 
 
 def register_dashboard_preference(client: httpx.Client, building_id: str) -> None:
-    """A raw telemetry event is silently dropped by dashboard unless
-    the building already has a dashboard preference row — see
-    backend/dashboard/src/tunnel.rs::resolve_channel. Every LD-4 test
-    needs this before ingesting, or the socket event never arrives and the
-    test just times out looking like a hang, not a clear failure.
+    """Gives the building a dashboard preference row; needed before any ingest.
+
+    dashboard drops ticks for a building with no row, so the test would time out, not fail.
     """
     response = client.post(
         f"{config.DASHBOARD_URL}/preferences/init/{building_id}",

@@ -7,12 +7,9 @@ def gateway_claims_headers(
     domain: str = "test-domain",
     role: str = "business_admin",
 ) -> dict[str, str]:
-    """The same Stable Claims Contract shape every service trusts on
-    `x-gateway-claims`: {sub, accountName, memberships: [{domain, role}]},
-    unpadded base64url. No signing — every service inside the mesh trusts this
-    header rather than re-verifying a JWT (claims-gateway is the only
-    verifier in production; nothing in this compose stack re-checks it
-    either), same assumption digital-twin's own test suite relies on.
+    """The `x-gateway-claims` header the edge injects: unpadded base64url JSON.
+
+    Unsigned: services trust this header, and only claims-gateway verifies a token.
     """
     payload = {
         "sub": sub,

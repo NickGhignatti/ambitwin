@@ -1,15 +1,11 @@
 import socketio
 
-# `socketio/__init__.py` never imports this submodule -- `socketio.exceptions` resolves
-# only because another submodule binds it as a side effect.
+# imported by path: `socketio` binds `exceptions` only as a side effect of another submodule
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 
 class DashboardSocket:
-    """A test stand-in for the frontend's live-dashboard connection: join a
-    building's room and wait for `telemetry` events, the same shape
-    frontend/src/stores/sensorData.ts uses against the real socket.
-    """
+    """Stands in for the frontend's live connection: joins a building's room, waits for `telemetry`."""
 
     def __init__(self, building_id: str):
         self._building_id = building_id
@@ -18,18 +14,13 @@ class DashboardSocket:
     def connect(self, url: str, headers: dict[str, str]) -> None:
         """Connects and blocks until socket confirms the room join.
 
-        `subscribe_building` is acknowledged because the join is not immediate
-        — the handler resolves the building's domains through digital-twin
-        first. Emitting without waiting leaves a window in which telemetry is
-        published to a room this client has not joined yet, and socket.io
-        drops it silently: no buffer, no replay.
+        The join waits on digital-twin; a tick published before it is dropped with no replay.
         """
         self._client.connect(url, headers=headers, wait_timeout=10)
         ack = self._client.call(
             "subscribe_building", self._building_id, timeout=10
         )
-        # `call` returns the ack or None on timeout; the isinstance keeps a timed-out
-        # subscribe as this assertion rather than an AttributeError on None.
+        # `call` returns None on timeout: fail here, not with an AttributeError
         assert isinstance(ack, dict) and ack.get("subscribed") is True, (
             f"subscribe_building refused for {self._building_id}: {ack}"
         )
@@ -47,10 +38,7 @@ class DashboardSocket:
         return data
 
     def drain_telemetry(self, idle_timeout: float = 5.0) -> int:
-        """Count every `telemetry` event already queued, returning once
-        `idle_timeout` passes with nothing new. Used to check for loss under
-        sustained load, where waiting for one event at a time says nothing.
-        """
+        """Counts `telemetry` events until `idle_timeout` passes with nothing new."""
         received = 0
         while True:
             try:

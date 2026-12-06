@@ -4,12 +4,7 @@ import httpx
 
 
 def wait_until_ready(url: str, retries: int = 20, delay_seconds: float = 2.0) -> None:
-    """Poll a URL until it answers 2xx. Most services in this stack are
-    gated by a real docker-compose healthcheck before this suite's container
-    even starts — dashboard is the one exception (only
-    `condition: service_started`, no healthcheck), so anything touching it
-    needs this guard first.
-    """
+    """Polls `url` until it answers 2xx; raises with the last failure seen."""
     last_failure = "no answer"
     for _ in range(retries):
         try:
