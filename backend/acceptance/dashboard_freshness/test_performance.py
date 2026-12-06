@@ -29,9 +29,7 @@ from support import telemetry
 from support.claims import gateway_claims_headers
 from support.config import SOCKET_URL
 from support.dashboard_socket import DashboardSocket
-from support.percentiles import p99
-
-SAMPLE_SIZE = 100  # below this, p99 is just the max — see support/percentiles.py
+from support.percentiles import MIN_SAMPLES_FOR_P99, p99
 
 
 def _one_round_trip(index: int) -> float:
@@ -56,7 +54,7 @@ def _one_round_trip(index: int) -> float:
 
 def test_ingestion_to_socket_p99_is_under_one_second():
     with ThreadPoolExecutor(max_workers=20) as pool:
-        latencies = list(pool.map(_one_round_trip, range(SAMPLE_SIZE)))
+        latencies = list(pool.map(_one_round_trip, range(MIN_SAMPLES_FOR_P99)))
 
     observed = p99(latencies)
 
