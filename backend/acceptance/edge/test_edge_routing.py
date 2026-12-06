@@ -18,25 +18,14 @@ only the first is what these tests are about.
 """
 
 import httpx
-import pytest
 
 from support import telemetry
 from support.config import EDGE_URL
-from support.http_client import wait_until_ready
 
 TELEMETRY_VIA_EDGE = f"{EDGE_URL}/telemetry"
 
 # stubs/claims-gateway.conf's /verify response body.
 EDGE_REJECTION_MARKER = "claims-gateway stub"
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _edge_ready() -> None:
-    """Deliberately a routed path, not just the listener: /gateway/* is the one
-    prefix Caddy proxies without require_gateway_auth, so a 200 here proves the
-    Caddyfile parsed and is routing, which a bare TCP connect would not.
-    """
-    wait_until_ready(f"{EDGE_URL}/gateway/health")
 
 
 def test_ingest_crosses_the_edge_ungated():
