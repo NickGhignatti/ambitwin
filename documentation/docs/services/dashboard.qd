@@ -484,33 +484,29 @@ pub async fn init_building_preferences(
     State(state): State<AppState>,
 ) -> Result<StatusCode, StatusCode> {
     require_edit(&state.twin, &claims, &building_id).await?;
-    let mut is_new = false;
-    state
-        .building_preferences
-        .entry(building_id.clone())
-        .or_insert_with(|| {
-            is_new = true;
-            DEFAULT_COLUMNS.iter().map(|s| s.to_string()).collect()
-        });
+    let dashmap::Entry::Vacant(slot) = state.building_preferences.entry(building_id.clone()) else {
+        return Ok(StatusCode::OK);
+    };
+    let defaults: Vec<String> = DEFAULT_COLUMNS
+        .iter()
+        .map(|column| column.to_string())
+        .collect();
+    slot.insert(defaults.clone());
 
-    if is_new {
-        let defaults: Vec<String> = DEFAULT_COLUMNS.iter().map(|s| s.to_string()).collect();
-        let col = state.mongo_col.clone();
-        tokio::spawn(async move {
-            if let Err(e) = db::upsert_preference(&col, &building_id, &defaults).await {
-                log::error!("Failed to persist init preference for {building_id}: {e}");
-            }
-        });
-    }
-
+    let collection = state.mongo_col.clone();
+    tokio::spawn(async move {
+        if let Err(error) = db::upsert_preference(&collection, &building_id, &defaults).await {
+            log::error!("Failed to persist init preference for {building_id}: {error}");
+        }
+    });
     Ok(StatusCode::OK)
 }
 ```
 
 1. `require_edit`, as for a save: an entry makes the tunnel forward the building's ticks, so only someone who may edit the building can create one. `digital-twin` calls with the creator's claims, and the creator already had to be an editor to register the building. Refused: `403`, `digital-twin` cannot say: `503`, and nothing is stored.
-2. `entry(…).or_insert_with(…)` is one atomic step: "if this building has no entry, run the closure and store what it returns". The closure runs **only** when the key is missing, and sets `is_new = true` on the way.
-3. A new building gets `room_name` and `room_max_occupancy`, and the same fire-and-forget MongoDB write as a save.
-4. A building that already had columns is left alone, and nothing is written.
+2. `entry(…)` locks the building's slot and says whether it was there: `Occupied` or `Vacant`. Checking and filling are one step, so two calls at the same moment cannot both fill it.
+3. `Occupied`: the building already had columns. Leave them alone, write nothing, answer `200`.
+4. `Vacant`: build the default list **once**, `room_name` and `room_max_occupancy`. The same list goes into the slot and to the fire-and-forget MongoDB write, as for a save.
 
 Calling it twice is safe: the second call finds the entry and does nothing.
 
@@ -524,8 +520,9 @@ Calling it twice is safe: the second call finds the entry and does nothing.
         Tw->>I: POST /preferences/init/b1, creator's claims
         I->>Tw: GET /domain/b1, creator's claims
         Tw-->>I: ["eng"], creator is an editor there
-        I->>S: entry(b1), or_insert_with(DEFAULT_COLUMNS)
+        I->>S: entry(b1): Vacant or Occupied?
         alt b1 was not there
+            I->>S: insert DEFAULT_COLUMNS
             I->>I: tokio::spawn(upsert_preference)
             I->>Mo: upsert ["room_name","room_max_occupancy"]
         else b1 already had columns

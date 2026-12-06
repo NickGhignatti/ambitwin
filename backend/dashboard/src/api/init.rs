@@ -18,25 +18,21 @@ pub async fn init_building_preferences(
     State(state): State<AppState>,
 ) -> Result<StatusCode, StatusCode> {
     require_edit(&state.twin, &claims, &building_id).await?;
-    let mut is_new = false;
-    state
-        .building_preferences
-        .entry(building_id.clone())
-        .or_insert_with(|| {
-            is_new = true;
-            DEFAULT_COLUMNS.iter().map(|s| s.to_string()).collect()
-        });
+    let dashmap::Entry::Vacant(slot) = state.building_preferences.entry(building_id.clone()) else {
+        return Ok(StatusCode::OK);
+    };
+    let defaults: Vec<String> = DEFAULT_COLUMNS
+        .iter()
+        .map(|column| column.to_string())
+        .collect();
+    slot.insert(defaults.clone());
 
-    if is_new {
-        let defaults: Vec<String> = DEFAULT_COLUMNS.iter().map(|s| s.to_string()).collect();
-        let col = state.mongo_col.clone();
-        tokio::spawn(async move {
-            if let Err(e) = db::upsert_preference(&col, &building_id, &defaults).await {
-                log::error!("Failed to persist init preference for {building_id}: {e}");
-            }
-        });
-    }
-
+    let collection = state.mongo_col.clone();
+    tokio::spawn(async move {
+        if let Err(error) = db::upsert_preference(&collection, &building_id, &defaults).await {
+            log::error!("Failed to persist init preference for {building_id}: {error}");
+        }
+    });
     Ok(StatusCode::OK)
 }
 
