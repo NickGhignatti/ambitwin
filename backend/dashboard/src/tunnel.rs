@@ -64,8 +64,7 @@ fn resolve_channel(
         return None;
     }
 
-    // No metric filtering: every sensor metric a known building emits is forwarded;
-    // which columns the dashboard displays is a client concern.
+    // no metric filter: the client picks which columns to show
     Some(envelope.channel())
 }
 
@@ -162,8 +161,6 @@ mod tests {
 
     #[test]
     fn forwards_any_metric_for_a_known_building() {
-        // The dashboard column set doesn't gate telemetry: an unlisted metric
-        // is still forwarded (display filtering is the client's job).
         let map = prefs(&[("bldg-1", &["temperature"])]);
         assert_eq!(
             resolve_channel(&tick("bldg-1", "air_quality"), &map),
@@ -182,8 +179,6 @@ mod tests {
 
     #[test]
     fn does_not_leak_a_tick_into_another_building_channel() {
-        // bldg-1 allows temperature; the tick is for bldg-2 (which has no prefs).
-        // The pre-fix bug fanned this out to bldg-1's channel — assert it does not.
         let map = prefs(&[("bldg-1", &["temperature"])]);
         assert_eq!(resolve_channel(&tick("bldg-2", "temperature"), &map), None);
     }

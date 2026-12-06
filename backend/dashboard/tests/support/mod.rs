@@ -11,8 +11,7 @@ pub fn redis_url() -> String {
     std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1/".to_string())
 }
 
-/// AppState needs a Mongo collection, but the tunnel never touches it — the
-/// preference map it consults is in memory. This is a handle, not a live query.
+/// The tunnel reads only the in-memory maps: the collection is a handle that never connects.
 pub async fn state_with(preferences: &[(&str, &[&str])]) -> AppState {
     let uri =
         std::env::var("MONGO_URI").unwrap_or_else(|_| "mongodb://127.0.0.1:27017".to_string());
@@ -40,15 +39,13 @@ pub fn tick(building_id: &str) -> String {
     .to_string()
 }
 
-/// Subscribes to `channel`, runs `f`, and returns the first message to arrive
-/// (or None once `timeout` passes without one).
+/// Publishes `publish` on the raw channel; the first message on `channel`, or `None` after `timeout`.
 pub async fn first_message_on(channel: &str, timeout: Duration, publish: String) -> Option<String> {
     let client = redis::Client::open(redis_url()).unwrap();
     let mut pubsub = client.get_async_pubsub().await.unwrap();
     pubsub.subscribe(channel).await.unwrap();
 
-    // Give the tunnel's own subscription time to land before publishing, or the
-    // tick is broadcast to nobody and the test races its own setup.
+    // let the tunnel's subscription land first, or the tick reaches nobody
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     let mut conn = client.get_multiplexed_async_connection().await.unwrap();

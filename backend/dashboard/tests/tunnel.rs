@@ -1,12 +1,4 @@
-//! The fan-out, against a real Redis.
-//!
-//! This is the whole of dashboard's runtime job: subscribe to the raw telemetry
-//! channel, decide which building channel a tick belongs on, and republish the
-//! bytes untouched. `resolve_channel` is unit-tested in `src/tunnel.rs`, but the
-//! loop around it — subscribe, decode, spawn, publish — ran nowhere until this
-//! file existed, because a binary-only crate has no library for `tests/` to import.
-//!
-//! REDIS_URL and MONGO_URI select the servers; CI sets both.
+//! The fan-out against a real Redis (REDIS_URL, MONGO_URI).
 
 mod support;
 
@@ -27,8 +19,6 @@ async fn republishes_a_tick_onto_its_buildings_channel_byte_for_byte() {
     let got = first_message_on(&envelope.channel(), Duration::from_secs(5), payload.clone()).await;
 
     let got = got.expect("no tick arrived on the building channel");
-    // Byte-for-byte: dashboard relays what telemetry published rather than
-    // re-serialising, so a reading's fields stay owned by the plugin that made them.
     assert_eq!(got, payload);
 }
 

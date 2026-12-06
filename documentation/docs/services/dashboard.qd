@@ -793,8 +793,7 @@ fn resolve_channel(
         return None;
     }
 
-    // No metric filtering: every sensor metric a known building emits is forwarded;
-    // which columns the dashboard displays is a client concern.
+    // no metric filter: the client picks which columns to show
     Some(envelope.channel())
 }
 ```
