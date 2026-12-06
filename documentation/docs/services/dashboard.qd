@@ -443,21 +443,21 @@ A building's columns and cards are part of that building, so the same rules guar
 `dashboard` knows who is asking (the claims), but not which domains a building belongs to. Only `digital-twin` knows that, so `dashboard` asks it on every read and save, with the caller's own claims header:
 
 ```rust
-pub async fn require_read(twin, claims, building_id) -> Result<(), StatusCode> { require(twin, claims, building_id, can_read).await }
-pub async fn require_edit(twin, claims, building_id) -> Result<(), StatusCode> { require(twin, claims, building_id, can_edit).await }
+pub async fn require_read(twin, claims, building_id) -> Result<(), StatusCode> { require(twin, claims, building_id, "Read").await }
+pub async fn require_edit(twin, claims, building_id) -> Result<(), StatusCode> { require(twin, claims, building_id, "Edit").await }
 
-async fn require(twin: &TwinDirectory, claims: &GatewayClaims, building_id: &str, is_allowed: fn(&ClaimsPayload, &[String]) -> bool) -> Result<(), StatusCode> {
+async fn require(twin: &TwinDirectory, claims: &GatewayClaims, building_id: &str, action: &str) -> Result<(), StatusCode> {
     let domains = twin
         .domains_of(building_id, &claims.raw)
         .await
         .map_err(|error| { /* logged */ StatusCode::SERVICE_UNAVAILABLE })?;
-    if is_allowed(&claims.payload, &domains) { Ok(()) } else { Err(StatusCode::FORBIDDEN) }
+    if is_allowed(&claims.payload, action, &domains) { Ok(()) } else { Err(StatusCode::FORBIDDEN) }
 }
 ```
 
 1. `TwinDirectory::domains_of` (`infra/twin.rs`) sends `GET {DIGITAL_TWIN_URL}/domain/{building}`, the same lookup `telemetry`, `notification` and `socket` use. 2 s timeout: a hung `digital-twin` raises no error, and the save would hang with it.
 2. `digital-twin` down, slow or answering an error: `503`. Never allow on doubt.
-3. `can_read` / `can_edit` (`infra/authz.rs`) run the shared Cedar bundle from `backend/libs/auth-policy` once per domain. Any one allowed is enough.
+3. `is_allowed` (`infra/authz.rs`) runs the shared Cedar bundle from `backend/libs/auth-policy` once per domain, with the action `Read` or `Edit`. Any one allowed is enough. A Cedar request that cannot be built is logged and counts as a deny.
 4. An unknown building has no domains, so nobody may read or edit it: `403`, not `404`.
 
 | Caller | `b1` belongs to | Answer |
