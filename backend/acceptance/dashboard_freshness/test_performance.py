@@ -54,7 +54,7 @@ def _one_round_trip(index: int) -> float:
             dashboard.disconnect()
 
 
-def test_ingestion_to_dashboard_p99_meets_both_sla_checkpoints():
+def test_ingestion_to_socket_p99_is_under_one_second():
     with ThreadPoolExecutor(max_workers=20) as pool:
         latencies = list(pool.map(_one_round_trip, range(SAMPLE_SIZE)))
 
@@ -71,7 +71,4 @@ def test_ingestion_to_dashboard_p99_meets_both_sla_checkpoints():
 
     assert observed <= 1.0, (
         f"p99 ingestion-to-leaving-socket latency {observed:.3f}s exceeded 1s"
-    )
-    assert observed <= 5.0, (
-        f"p99 end-to-end-to-rendered latency {observed:.3f}s exceeded 5s"
     )

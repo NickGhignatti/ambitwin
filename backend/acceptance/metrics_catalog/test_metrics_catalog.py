@@ -29,19 +29,6 @@ def metrics_catalog() -> dict:
         return response.json()
 
 
-def test_returns_200():
-    with httpx.Client(timeout=10.0) as client:
-        response = client.get(
-            DASHBOARD_URL, headers={"x-gateway-claims": claims_header()}
-        )
-        assert response.status_code == 200
-
-
-def test_response_has_a_metrics_array(metrics_catalog: dict):
-    assert isinstance(metrics_catalog["metrics"], list)
-    assert len(metrics_catalog["metrics"]) > 0
-
-
 def test_contains_every_registered_sensor_metric(metrics_catalog: dict):
     """The only place the frontend asks what columns exist: a metric missing here is
     ingested, stored, retained -- and unreachable.
