@@ -111,7 +111,7 @@ fn entity_uid(type_name: &str, id: &str) -> EntityUid {
     )
 }
 
-fn set_expr(values: HashSet<String>) -> RestrictedExpression {
+fn string_set(values: HashSet<String>) -> RestrictedExpression {
     RestrictedExpression::new_set(values.into_iter().map(RestrictedExpression::new_string))
 }
 
@@ -145,7 +145,7 @@ fn account_entity(uid: EntityUid, claims: &ClaimsPayload) -> Entity {
     let mut attributes: HashMap<String, RestrictedExpression> = tiers
         .iter()
         .zip(domains_by_tier)
-        .map(|((name, _), domains)| (name.to_string(), set_expr(domains)))
+        .map(|((name, _), domains)| (name.to_string(), string_set(domains)))
         .collect();
     attributes.insert(
         "maxRoleWeight".to_string(),

@@ -25,14 +25,14 @@ async fn main() -> anyhow::Result<()> {
     let mongo_uri =
         env::var("MONGO_URI").unwrap_or_else(|_| "mongodb://localhost:27017".to_string());
 
-    let col = infra::db::connect(&mongo_uri)
+    let collection = infra::db::connect(&mongo_uri)
         .await
         .expect("Failed to connect to MongoDB");
 
     let twin_url =
         env::var("DIGITAL_TWIN_URL").unwrap_or_else(|_| "http://digital-twin:3000".to_string());
-    let state = AppState::new(col.clone(), twin_url);
-    for doc in infra::db::load_all(&col)
+    let state = AppState::new(collection.clone(), twin_url);
+    for doc in infra::db::load_all(&collection)
         .await
         .expect("Failed to load preferences from MongoDB")
     {
@@ -40,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
             state.building_cards.insert(doc.building_id.clone(), cards);
         }
         state
-            .building_preferences
+            .building_columns
             .insert(doc.building_id, doc.allowed_columns);
     }
 

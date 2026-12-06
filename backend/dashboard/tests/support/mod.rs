@@ -15,16 +15,16 @@ pub fn redis_url() -> String {
 pub async fn state_with(preferences: &[(&str, &[&str])]) -> AppState {
     let uri =
         std::env::var("MONGO_URI").unwrap_or_else(|_| "mongodb://127.0.0.1:27017".to_string());
-    let opts = ClientOptions::parse(&uri).await.unwrap();
-    let client = Client::with_options(opts).unwrap();
-    let col: Collection<dashboard::models::PreferenceDocument> =
+    let options = ClientOptions::parse(&uri).await.unwrap();
+    let client = Client::with_options(options).unwrap();
+    let collection: Collection<dashboard::models::PreferenceDocument> =
         client.database("ambitwin_test").collection("tunnel_prefs");
 
-    let state = AppState::new(col, "http://127.0.0.1:1".to_string());
+    let state = AppState::new(collection, "http://127.0.0.1:1".to_string());
     for (building, columns) in preferences {
-        state.building_preferences.insert(
+        state.building_columns.insert(
             (*building).to_string(),
-            columns.iter().map(|c| (*c).to_string()).collect(),
+            columns.iter().map(|column| (*column).to_string()).collect(),
         );
     }
     state
@@ -60,5 +60,5 @@ pub async fn first_message_on(channel: &str, timeout: Duration, publish: String)
         .await
         .ok()
         .flatten()
-        .map(|msg| msg.get_payload::<String>().unwrap())
+        .map(|message| message.get_payload::<String>().unwrap())
 }

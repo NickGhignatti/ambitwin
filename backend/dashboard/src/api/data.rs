@@ -36,7 +36,7 @@ pub async fn get_preferences(
 ) -> Result<Json<GetPreferencesResponse>, StatusCode> {
     require_read(&state.twin, &claims, &building_id).await?;
     let allowed_columns = state
-        .building_preferences
+        .building_columns
         .get(&building_id)
         .ok_or(StatusCode::NOT_FOUND)?
         .clone();
@@ -57,22 +57,23 @@ pub async fn update_preferences(
     let column_count = payload.allowed_columns.len();
 
     state
-        .building_preferences
+        .building_columns
         .insert(building_id.clone(), payload.allowed_columns.clone());
 
-    let col = state.mongo_col.clone();
-    let bid = building_id.clone();
+    let response = UpdatePreferencesResponse {
+        status: "success".to_string(),
+        building_id: building_id.clone(),
+        active_columns: column_count,
+    };
+    let collection = state.preferences_collection.clone();
     tokio::spawn(async move {
-        if let Err(e) = db::upsert_preference(&col, &bid, &payload.allowed_columns).await {
-            log::error!("Failed to persist preference for {bid}: {e}");
+        if let Err(error) =
+            db::upsert_columns(&collection, &building_id, &payload.allowed_columns).await
+        {
+            log::error!("Failed to persist preference for {building_id}: {error}");
         }
     });
-
-    Ok(Json(UpdatePreferencesResponse {
-        status: "success".to_string(),
-        building_id,
-        active_columns: column_count,
-    }))
+    Ok(Json(response))
 }
 
 #[cfg(test)]
@@ -112,7 +113,7 @@ mod tests {
             .await,
             StatusCode::FORBIDDEN
         );
-        assert!(state.building_preferences.get("bldg-1").is_none());
+        assert!(state.building_columns.get("bldg-1").is_none());
     }
 
     #[tokio::test]
@@ -136,7 +137,7 @@ mod tests {
             save(claims(), &state, &["temperature"]).await,
             StatusCode::SERVICE_UNAVAILABLE
         );
-        assert!(state.building_preferences.get("bldg-1").is_none());
+        assert!(state.building_columns.get("bldg-1").is_none());
     }
 
     #[tokio::test]
@@ -152,7 +153,7 @@ mod tests {
     async fn get_returns_200_after_insert() {
         let (state, _twin) = make_state().await;
         state
-            .building_preferences
+            .building_columns
             .insert("bldg-1".to_string(), vec!["temperature".to_string()]);
 
         let response = get_preferences(claims(), Path("bldg-1".to_string()), State(state))
@@ -163,7 +164,7 @@ mod tests {
 
     async fn read_as(claims: GatewayClaims, state: AppState) -> StatusCode {
         state
-            .building_preferences
+            .building_columns
             .insert("bldg-1".to_string(), vec!["temperature".to_string()]);
         get_preferences(claims, Path("bldg-1".to_string()), State(state))
             .await
@@ -199,16 +200,13 @@ mod tests {
         let (state, _twin) = make_state().await;
         assert_eq!(save(claims(), &state, &["old"]).await, StatusCode::OK);
         assert_eq!(save(claims(), &state, &["new"]).await, StatusCode::OK);
-        assert_eq!(
-            *state.building_preferences.get("bldg-1").unwrap(),
-            vec!["new"]
-        );
+        assert_eq!(*state.building_columns.get("bldg-1").unwrap(), vec!["new"]);
     }
 
     #[tokio::test]
     async fn update_stores_empty_column_list() {
         let (state, _twin) = make_state().await;
         assert_eq!(save(claims(), &state, &[]).await, StatusCode::OK);
-        assert!(state.building_preferences.get("bldg-1").unwrap().is_empty());
+        assert!(state.building_columns.get("bldg-1").unwrap().is_empty());
     }
 }

@@ -65,7 +65,7 @@ The layout is flat on purpose. There are no domain rules worth layers, so there 
 | `src/api/cards.rs` | `GET` and `PUT /preferences/{building_id}/cards` |
 | `src/api/init.rs` | `POST /preferences/init/{building_id}`: the starting columns |
 | `src/tunnel.rs` | `start_telemetry_tunnel`, `relay`, `resolve_channel`, `process_and_publish` |
-| `src/infra/db.rs` | `connect`, `load_all`, `upsert_preference`, `upsert_cards` |
+| `src/infra/db.rs` | `connect`, `load_all`, `upsert_columns`, `upsert_cards` |
 | `src/infra/discovery.rs` | `discover_services`: reads every `*_METRICS_URL` |
 | `src/infra/claims.rs` | The `GatewayClaims` extractor |
 | `src/infra/authz.rs` | `require_read`, `require_edit`: Cedar `Read` / `Edit` on a building's domains |
@@ -79,18 +79,18 @@ The layout is flat on purpose. There are no domain rules worth layers, so there 
 ```rust
 #[derive(Clone)]
 pub struct AppState {
-    pub building_preferences: Arc<DashMap<String, Vec<String>>>,
+    pub building_columns: Arc<DashMap<String, Vec<String>>>,
     pub building_cards: Arc<DashMap<String, Vec<String>>>,
-    pub mongo_col: Collection<PreferenceDocument>,
+    pub preferences_collection: Collection<PreferenceDocument>,
     pub twin: TwinDirectory,
 }
 ```
 
 `AppState` is what every handler and the tunnel share.
 
-- `building_preferences` maps a building id to its column names, for example `"b1" -> ["room_name", "temperature"]`. `DashMap` lets many requests read and write at once. `Arc` lets all of them hold the same one.
-- `building_cards` maps a building id to its cards, in order. A building nobody customised is simply missing. It is a second map, not a field of the first, because the tunnel only reads `building_preferences`.
-- `mongo_col` is the handle to the MongoDB collection.
+- `building_columns` maps a building id to its column names, for example `"b1" -> ["room_name", "temperature"]`. `DashMap` lets many requests read and write at once. `Arc` lets all of them hold the same one.
+- `building_cards` maps a building id to its cards, in order. A building nobody customised is simply missing. It is a second map, not a field of the first, because the tunnel only reads `building_columns`.
+- `preferences_collection` is the handle to the MongoDB collection.
 - `twin` asks `digital-twin` who owns a building, before a save.
 - `#[derive(Clone)]` means copying an `AppState` is cheap: the `Arc` just adds one more owner, it does **not** copy the map. A test confirms it: a clone sees what the original inserts.
 
@@ -124,7 +124,7 @@ The catalog types are **not** defined here, and the catalog code imports them st
 let mongo_uri =
     env::var("MONGO_URI").unwrap_or_else(|_| "mongodb://localhost:27017".to_string());
 
-let col = infra::db::connect(&mongo_uri)
+let collection = infra::db::connect(&mongo_uri)
     .await
     .expect("Failed to connect to MongoDB");
 ```
@@ -132,8 +132,8 @@ let col = infra::db::connect(&mongo_uri)
 Read the address (with a local default) and connect. `expect` means "crash with this message if it fails". A service that cannot reach its database should not pretend to run.
 
 ```rust
-let state = AppState::new(col.clone());
-for doc in infra::db::load_all(&col)
+let state = AppState::new(collection.clone(), twin_url);
+for doc in infra::db::load_all(&collection)
     .await
     .expect("Failed to load preferences from MongoDB")
 {
@@ -141,7 +141,7 @@ for doc in infra::db::load_all(&col)
         state.building_cards.insert(doc.building_id.clone(), cards);
     }
     state
-        .building_preferences
+        .building_columns
         .insert(doc.building_id, doc.allowed_columns);
 }
 ```
@@ -230,9 +230,9 @@ Listen on all interfaces. `with_graceful_shutdown` waits for `Ctrl+C` or `SIGTER
 
 ```rust
 pub async fn connect(uri: &str) -> anyhow::Result<Collection<PreferenceDocument>> {
-    let opts = ClientOptions::parse(uri).await?;
-    let client = Client::with_options(opts)?;
-    let col = client
+    let options = ClientOptions::parse(uri).await?;
+    let client = Client::with_options(options)?;
+    let collection = client
         .database("ambitwin")
         .collection::<PreferenceDocument>("preferences");
 
@@ -241,9 +241,9 @@ pub async fn connect(uri: &str) -> anyhow::Result<Collection<PreferenceDocument>
         .keys(doc! { "building_id": 1 })
         .options(IndexOptions::builder().unique(true).build())
         .build();
-    col.create_index(index).await?;
+    collection.create_index(index).await?;
 
-    Ok(col)
+    Ok(collection)
 }
 ```
 
@@ -251,9 +251,9 @@ The database name `ambitwin` and the collection name `preferences` are **fixed i
 
 ```rust
 pub async fn load_all(
-    col: &Collection<PreferenceDocument>,
+    collection: &Collection<PreferenceDocument>,
 ) -> anyhow::Result<Vec<PreferenceDocument>> {
-    let cursor = col.find(doc! {}).await?;
+    let cursor = collection.find(doc! {}).await?;
     Ok(cursor.try_collect().await?)
 }
 ```
@@ -261,20 +261,20 @@ pub async fn load_all(
 `find(doc! {})` is "match everything". `try_collect` drains the cursor into a `Vec`. An empty collection gives an empty `Vec`, not an error.
 
 ```rust
-pub async fn upsert_preference(
-    col: &Collection<PreferenceDocument>,
+pub async fn upsert_columns(
+    collection: &Collection<PreferenceDocument>,
     building_id: &str,
     allowed_columns: &[String],
 ) -> anyhow::Result<()> {
-    set_field(col, building_id, doc! { "allowed_columns": allowed_columns }).await
+    set_field(collection, building_id, doc! { "allowed_columns": allowed_columns }).await
 }
 
 pub async fn upsert_cards(/* same arguments */ cards: &[String]) -> anyhow::Result<()> {
-    set_field(col, building_id, doc! { "cards": cards }).await
+    set_field(collection, building_id, doc! { "cards": cards }).await
 }
 
-async fn set_field(col: &Collection<PreferenceDocument>, building_id: &str, field: Document) -> anyhow::Result<()> {
-    col.update_one(doc! { "building_id": building_id }, doc! { "$set": field })
+async fn set_field(collection: &Collection<PreferenceDocument>, building_id: &str, field: Document) -> anyhow::Result<()> {
+    collection.update_one(doc! { "building_id": building_id }, doc! { "$set": field })
         .upsert(true)
         .await?;
     Ok(())
@@ -334,7 +334,7 @@ pub async fn get_preferences(
 ) -> Result<Json<GetPreferencesResponse>, StatusCode> {
     require_read(&state.twin, &claims, &building_id).await?;
     let allowed_columns = state
-        .building_preferences
+        .building_columns
         .get(&building_id)
         .ok_or(StatusCode::NOT_FOUND)?
         .clone();
@@ -364,22 +364,23 @@ pub async fn update_preferences(
     let column_count = payload.allowed_columns.len();
 
     state
-        .building_preferences
+        .building_columns
         .insert(building_id.clone(), payload.allowed_columns.clone());
 
-    let col = state.mongo_col.clone();
-    let bid = building_id.clone();
+    let response = UpdatePreferencesResponse {
+        status: "success".to_string(),
+        building_id: building_id.clone(),
+        active_columns: column_count,
+    };
+    let collection = state.preferences_collection.clone();
     tokio::spawn(async move {
-        if let Err(e) = db::upsert_preference(&col, &bid, &payload.allowed_columns).await {
-            log::error!("Failed to persist preference for {bid}: {e}");
+        if let Err(error) =
+            db::upsert_columns(&collection, &building_id, &payload.allowed_columns).await
+        {
+            log::error!("Failed to persist preference for {building_id}: {error}");
         }
     });
-
-    Ok(Json(UpdatePreferencesResponse {
-        status: "success".to_string(),
-        building_id,
-        active_columns: column_count,
-    }))
+    Ok(Json(response))
 }
 ```
 
@@ -404,7 +405,7 @@ In order:
         A->>A: GatewayClaims, then update_preferences
         A->>A: require_edit: ask digital-twin for b1's domains, run Cedar Edit
         A->>S: insert b1 with the 3 columns
-        A->>A: tokio::spawn(upsert_preference)
+        A->>A: tokio::spawn(upsert_columns)
         A-->>C: 200 {"status":"success","building_id":"b1","active_columns":3}
         A->>Mo: find_one_and_replace building_id b1, upsert
         Note over A,Mo: a failure here is only logged
@@ -482,7 +483,7 @@ pub async fn init_building_preferences(
     State(state): State<AppState>,
 ) -> Result<StatusCode, StatusCode> {
     require_edit(&state.twin, &claims, &building_id).await?;
-    let dashmap::Entry::Vacant(slot) = state.building_preferences.entry(building_id.clone()) else {
+    let dashmap::Entry::Vacant(slot) = state.building_columns.entry(building_id.clone()) else {
         return Ok(StatusCode::OK);
     };
     let defaults: Vec<String> = DEFAULT_COLUMNS
@@ -491,9 +492,9 @@ pub async fn init_building_preferences(
         .collect();
     slot.insert(defaults.clone());
 
-    let collection = state.mongo_col.clone();
+    let collection = state.preferences_collection.clone();
     tokio::spawn(async move {
-        if let Err(error) = db::upsert_preference(&collection, &building_id, &defaults).await {
+        if let Err(error) = db::upsert_columns(&collection, &building_id, &defaults).await {
             log::error!("Failed to persist init preference for {building_id}: {error}");
         }
     });
@@ -521,7 +522,7 @@ Calling it twice is safe: the second call finds the entry and does nothing.
         I->>S: entry(b1): Vacant or Occupied?
         alt b1 was not there
             I->>S: insert DEFAULT_COLUMNS
-            I->>I: tokio::spawn(upsert_preference)
+            I->>I: tokio::spawn(upsert_columns)
             I->>Mo: upsert ["room_name","room_max_occupancy"]
         else b1 already had columns
             I->>I: keep them, write nothing
@@ -741,26 +742,26 @@ The function starts a background task and returns at once, so `main` does not wa
 ```rust
 async fn relay(redis_url: &str, state: &AppState) -> redis::RedisResult<()> {
     let client = redis::Client::open(redis_url)?;
-    let mut publish_conn = client.get_multiplexed_async_connection().await?;
+    let mut publish_connection = client.get_multiplexed_async_connection().await?;
     let mut pubsub = client.get_async_pubsub().await?;
     pubsub.subscribe(RAW_CHANNEL).await?;
     let mut stream = pubsub.on_message();
 
-    while let Some(msg) = stream.next().await {
-        let Ok(payload) = msg.get_payload::<String>() else {
+    while let Some(message) = stream.next().await {
+        let Ok(payload) = message.get_payload::<String>() else {
             continue;
         };
 
         let envelope: TelemetryEnvelope = match serde_json::from_str(&payload) {
             Ok(envelope) => envelope,
-            Err(e) => {
-                info!("Raw telemetry is not a tick envelope, skipping: {e}");
+            Err(error) => {
+                info!("Raw telemetry is not a tick envelope, skipping: {error}");
                 continue;
             }
         };
 
         // in line, not spawned: one building's ticks keep their order
-        process_and_publish(&envelope, payload, state, &mut publish_conn).await?;
+        process_and_publish(&envelope, payload, state, &mut publish_connection).await?;
     }
     warn!("telemetry subscription ended, reconnecting");
     Ok(())
@@ -783,9 +784,9 @@ Notice what is passed on: the parsed `envelope` (to decide where it goes) **and*
 ```rust
 fn resolve_channel(
     envelope: &TelemetryEnvelope,
-    building_preferences: &DashMap<String, Vec<String>>,
+    building_columns: &DashMap<String, Vec<String>>,
 ) -> Option<String> {
-    if !building_preferences.contains_key(&envelope.building_id) {
+    if !building_columns.contains_key(&envelope.building_id) {
         info!(
             "No preferences found for building {}, skipping",
             envelope.building_id
@@ -809,16 +810,16 @@ async fn process_and_publish(
     envelope: &TelemetryEnvelope,
     payload: String,
     state: &AppState,
-    publish_conn: &mut MultiplexedConnection,
+    publish_connection: &mut MultiplexedConnection,
 ) -> redis::RedisResult<()> {
     metrics::EVENTS_RECEIVED.inc();
 
-    let Some(channel) = resolve_channel(envelope, &state.building_preferences) else {
+    let Some(channel) = resolve_channel(envelope, &state.building_columns) else {
         return Ok(());
     };
 
     // sent as received: a reading's fields belong to the plugin that made them
-    publish_conn.publish::<_, _, ()>(&channel, payload).await?;
+    publish_connection.publish::<_, _, ()>(&channel, payload).await?;
 
     let ingested_at = envelope.ingested_at_ms;
     let now_ms = std::time::SystemTime::now()

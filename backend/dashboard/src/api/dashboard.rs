@@ -87,7 +87,9 @@ mod tests {
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(
-            body.get("metrics").and_then(|m| m.as_array()).is_some(),
+            body.get("metrics")
+                .and_then(|metrics| metrics.as_array())
+                .is_some(),
             "expected a metrics array, got {body}"
         );
     }
@@ -112,10 +114,10 @@ mod tests {
     #[test]
     fn push_unique_metric_ignores_exact_duplicates() {
         let mut possible_metrics = Vec::new();
-        let m = metric("telemetry");
+        let duplicate = metric("telemetry");
 
-        push_unique_metric(&mut possible_metrics, m.clone());
-        push_unique_metric(&mut possible_metrics, m);
+        push_unique_metric(&mut possible_metrics, duplicate.clone());
+        push_unique_metric(&mut possible_metrics, duplicate);
 
         assert_eq!(possible_metrics.len(), 1);
     }

@@ -18,7 +18,7 @@ pub async fn init_building_preferences(
     State(state): State<AppState>,
 ) -> Result<StatusCode, StatusCode> {
     require_edit(&state.twin, &claims, &building_id).await?;
-    let dashmap::Entry::Vacant(slot) = state.building_preferences.entry(building_id.clone()) else {
+    let dashmap::Entry::Vacant(slot) = state.building_columns.entry(building_id.clone()) else {
         return Ok(StatusCode::OK);
     };
     let defaults: Vec<String> = DEFAULT_COLUMNS
@@ -27,9 +27,9 @@ pub async fn init_building_preferences(
         .collect();
     slot.insert(defaults.clone());
 
-    let collection = state.mongo_col.clone();
+    let collection = state.preferences_collection.clone();
     tokio::spawn(async move {
-        if let Err(error) = db::upsert_preference(&collection, &building_id, &defaults).await {
+        if let Err(error) = db::upsert_columns(&collection, &building_id, &defaults).await {
             log::error!("Failed to persist init preference for {building_id}: {error}");
         }
     });
@@ -58,7 +58,7 @@ mod tests {
         let (state, _twin) = make_state().await;
         assert_eq!(init(claims(), "bldg-1", &state).await, StatusCode::OK);
 
-        let columns = state.building_preferences.get("bldg-1").unwrap();
+        let columns = state.building_columns.get("bldg-1").unwrap();
         assert_eq!(*columns, vec!["room_name", "room_max_occupancy"]);
     }
 
@@ -66,13 +66,13 @@ mod tests {
     async fn second_init_for_same_building_is_idempotent() {
         let (state, _twin) = make_state().await;
         state
-            .building_preferences
+            .building_columns
             .insert("bldg-1".to_string(), vec!["custom-col".to_string()]);
 
         init(claims(), "bldg-1", &state).await;
 
-        let cols = state.building_preferences.get("bldg-1").unwrap();
-        assert_eq!(*cols, vec!["custom-col"]);
+        let columns = state.building_columns.get("bldg-1").unwrap();
+        assert_eq!(*columns, vec!["custom-col"]);
     }
 
     // an entry makes the tunnel forward the building's ticks, so only its editors may create one
@@ -85,7 +85,7 @@ mod tests {
         ] {
             assert_eq!(init(caller, "bldg-1", &state).await, StatusCode::FORBIDDEN);
         }
-        assert!(state.building_preferences.is_empty());
+        assert!(state.building_columns.is_empty());
     }
 
     #[tokio::test]
@@ -95,6 +95,6 @@ mod tests {
             init(claims(), "bldg-1", &state).await,
             StatusCode::SERVICE_UNAVAILABLE
         );
-        assert!(state.building_preferences.is_empty());
+        assert!(state.building_columns.is_empty());
     }
 }

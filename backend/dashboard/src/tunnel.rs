@@ -26,26 +26,26 @@ pub fn start_telemetry_tunnel(redis_url: String, state: AppState) {
 /// Relays ticks until Redis ends the subscription; `Err` when Redis cannot be reached or refuses a write.
 async fn relay(redis_url: &str, state: &AppState) -> redis::RedisResult<()> {
     let client = redis::Client::open(redis_url)?;
-    let mut publish_conn = client.get_multiplexed_async_connection().await?;
+    let mut publish_connection = client.get_multiplexed_async_connection().await?;
     let mut pubsub = client.get_async_pubsub().await?;
     pubsub.subscribe(RAW_CHANNEL).await?;
     let mut stream = pubsub.on_message();
 
-    while let Some(msg) = stream.next().await {
-        let Ok(payload) = msg.get_payload::<String>() else {
+    while let Some(message) = stream.next().await {
+        let Ok(payload) = message.get_payload::<String>() else {
             continue;
         };
 
         let envelope: TelemetryEnvelope = match serde_json::from_str(&payload) {
             Ok(envelope) => envelope,
-            Err(e) => {
-                info!("Raw telemetry is not a tick envelope, skipping: {e}");
+            Err(error) => {
+                info!("Raw telemetry is not a tick envelope, skipping: {error}");
                 continue;
             }
         };
 
         // in line, not spawned: one building's ticks keep their order
-        process_and_publish(&envelope, payload, state, &mut publish_conn).await?;
+        process_and_publish(&envelope, payload, state, &mut publish_connection).await?;
     }
     warn!("telemetry subscription ended, reconnecting");
     Ok(())
@@ -54,9 +54,9 @@ async fn relay(redis_url: &str, state: &AppState) -> redis::RedisResult<()> {
 /// Decides which `telemetry:filtered:*` channel to forward a tick to, or `None` to drop it.
 fn resolve_channel(
     envelope: &TelemetryEnvelope,
-    building_preferences: &DashMap<String, Vec<String>>,
+    building_columns: &DashMap<String, Vec<String>>,
 ) -> Option<String> {
-    if !building_preferences.contains_key(&envelope.building_id) {
+    if !building_columns.contains_key(&envelope.building_id) {
         info!(
             "No preferences found for building {}, skipping",
             envelope.building_id
@@ -73,16 +73,18 @@ async fn process_and_publish(
     envelope: &TelemetryEnvelope,
     payload: String,
     state: &AppState,
-    publish_conn: &mut MultiplexedConnection,
+    publish_connection: &mut MultiplexedConnection,
 ) -> redis::RedisResult<()> {
     metrics::EVENTS_RECEIVED.inc();
 
-    let Some(channel) = resolve_channel(envelope, &state.building_preferences) else {
+    let Some(channel) = resolve_channel(envelope, &state.building_columns) else {
         return Ok(());
     };
 
     // sent as received: a reading's fields belong to the plugin that made them
-    publish_conn.publish::<_, _, ()>(&channel, payload).await?;
+    publish_connection
+        .publish::<_, _, ()>(&channel, payload)
+        .await?;
 
     let ingested_at = envelope.ingested_at_ms;
     let now_ms = std::time::SystemTime::now()
@@ -114,12 +116,12 @@ mod tests {
         }))
     }
 
-    fn prefs(entries: &[(&str, &[&str])]) -> DashMap<String, Vec<String>> {
+    fn columns_by_building(entries: &[(&str, &[&str])]) -> DashMap<String, Vec<String>> {
         let map = DashMap::new();
-        for (building, cols) in entries {
+        for (building, columns) in entries {
             map.insert(
                 building.to_string(),
-                cols.iter().map(|c| c.to_string()).collect(),
+                columns.iter().map(|column| column.to_string()).collect(),
             );
         }
         map
@@ -152,7 +154,7 @@ mod tests {
 
     #[test]
     fn routes_a_tick_to_its_own_building_channel() {
-        let map = prefs(&[("bldg-1", &["temperature"])]);
+        let map = columns_by_building(&[("bldg-1", &["temperature"])]);
         assert_eq!(
             resolve_channel(&tick("bldg-1", "temperature"), &map),
             Some("telemetry:filtered:bldg-1".to_string())
@@ -161,7 +163,7 @@ mod tests {
 
     #[test]
     fn forwards_any_metric_for_a_known_building() {
-        let map = prefs(&[("bldg-1", &["temperature"])]);
+        let map = columns_by_building(&[("bldg-1", &["temperature"])]);
         assert_eq!(
             resolve_channel(&tick("bldg-1", "air_quality"), &map),
             Some("telemetry:filtered:bldg-1".to_string())
@@ -170,7 +172,7 @@ mod tests {
 
     #[test]
     fn drops_a_tick_for_a_building_with_no_preferences() {
-        let map = prefs(&[("bldg-1", &["temperature"])]);
+        let map = columns_by_building(&[("bldg-1", &["temperature"])]);
         assert_eq!(
             resolve_channel(&tick("bldg-unknown", "temperature"), &map),
             None
@@ -179,13 +181,14 @@ mod tests {
 
     #[test]
     fn does_not_leak_a_tick_into_another_building_channel() {
-        let map = prefs(&[("bldg-1", &["temperature"])]);
+        let map = columns_by_building(&[("bldg-1", &["temperature"])]);
         assert_eq!(resolve_channel(&tick("bldg-2", "temperature"), &map), None);
     }
 
     #[test]
     fn routes_to_the_correct_building_when_multiple_are_subscribed() {
-        let map = prefs(&[("bldg-1", &["temperature"]), ("bldg-2", &["temperature"])]);
+        let map =
+            columns_by_building(&[("bldg-1", &["temperature"]), ("bldg-2", &["temperature"])]);
         assert_eq!(
             resolve_channel(&tick("bldg-2", "temperature"), &map),
             Some("telemetry:filtered:bldg-2".to_string())

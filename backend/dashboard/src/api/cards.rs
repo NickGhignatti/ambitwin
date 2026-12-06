@@ -54,7 +54,7 @@ pub async fn put_cards(
         .building_cards
         .insert(building_id.clone(), body.cards.clone());
 
-    let collection = state.mongo_col.clone();
+    let collection = state.preferences_collection.clone();
     tokio::spawn(async move {
         if let Err(error) = db::upsert_cards(&collection, &building_id, &body.cards).await {
             log::error!("Failed to persist cards for {building_id}: {error}");
