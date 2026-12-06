@@ -16,10 +16,8 @@ pub async fn init_building_preferences(
     claims: GatewayClaims,
     Path(building_id): Path<String>,
     State(state): State<AppState>,
-) -> StatusCode {
-    if let Err(status) = require_edit(&state.twin, &claims, &building_id).await {
-        return status;
-    }
+) -> Result<StatusCode, StatusCode> {
+    require_edit(&state.twin, &claims, &building_id).await?;
     let mut is_new = false;
     state
         .building_preferences
@@ -39,7 +37,7 @@ pub async fn init_building_preferences(
         });
     }
 
-    StatusCode::OK
+    Ok(StatusCode::OK)
 }
 
 #[cfg(test)]

@@ -2,7 +2,6 @@ use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
-    response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
 
@@ -29,38 +28,32 @@ pub struct GetPreferencesResponse {
     pub allowed_columns: Vec<String>,
 }
 
-// GET /preferences/:building_id
+/// `GET /preferences/{building_id}`: the saved columns, `404` when none. Needs `Read`.
 pub async fn get_preferences(
     claims: GatewayClaims,
     Path(building_id): Path<String>,
     State(state): State<AppState>,
-) -> Response {
-    if let Err(status) = require_read(&state.twin, &claims, &building_id).await {
-        return status.into_response();
-    }
-    match state.building_preferences.get(&building_id) {
-        Some(columns) => (
-            StatusCode::OK,
-            Json(GetPreferencesResponse {
-                building_id,
-                allowed_columns: columns.clone(),
-            }),
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
+) -> Result<Json<GetPreferencesResponse>, StatusCode> {
+    require_read(&state.twin, &claims, &building_id).await?;
+    let allowed_columns = state
+        .building_preferences
+        .get(&building_id)
+        .ok_or(StatusCode::NOT_FOUND)?
+        .clone();
+    Ok(Json(GetPreferencesResponse {
+        building_id,
+        allowed_columns,
+    }))
 }
 
-// POST /preferences/:building_id
+/// `POST /preferences/{building_id}`: replaces the columns, answers before MongoDB saves. Needs `Edit`.
 pub async fn update_preferences(
     claims: GatewayClaims,
     State(state): State<AppState>,
     Path(building_id): Path<String>,
     Json(payload): Json<UpdatePreferencesRequest>,
-) -> Response {
-    if let Err(status) = require_edit(&state.twin, &claims, &building_id).await {
-        return status.into_response();
-    }
+) -> Result<Json<UpdatePreferencesResponse>, StatusCode> {
+    require_edit(&state.twin, &claims, &building_id).await?;
     let column_count = payload.allowed_columns.len();
 
     state
@@ -75,13 +68,11 @@ pub async fn update_preferences(
         }
     });
 
-    let response = UpdatePreferencesResponse {
+    Ok(Json(UpdatePreferencesResponse {
         status: "success".to_string(),
         building_id,
         active_columns: column_count,
-    };
-
-    (StatusCode::OK, Json(response)).into_response()
+    }))
 }
 
 #[cfg(test)]
@@ -202,7 +193,7 @@ mod tests {
     #[tokio::test]
     async fn update_stores_new_columns_in_dashmap() {
         let (state, _twin) = make_state().await;
-        update_preferences(
+        let _ = update_preferences(
             claims(),
             State(state.clone()),
             Path("bldg-1".to_string()),
@@ -210,7 +201,8 @@ mod tests {
                 allowed_columns: vec!["temperature".to_string()],
             }),
         )
-        .await;
+        .await
+        .unwrap();
 
         let cols = state.building_preferences.get("bldg-1").unwrap();
         assert_eq!(*cols, vec!["temperature"]);
@@ -223,7 +215,7 @@ mod tests {
             .building_preferences
             .insert("bldg-1".to_string(), vec!["old-col".to_string()]);
 
-        update_preferences(
+        let _ = update_preferences(
             claims(),
             State(state.clone()),
             Path("bldg-1".to_string()),
@@ -231,7 +223,8 @@ mod tests {
                 allowed_columns: vec!["new-col".to_string()],
             }),
         )
-        .await;
+        .await
+        .unwrap();
 
         let cols = state.building_preferences.get("bldg-1").unwrap();
         assert_eq!(*cols, vec!["new-col"]);
@@ -240,7 +233,7 @@ mod tests {
     #[tokio::test]
     async fn update_stores_empty_column_list() {
         let (state, _twin) = make_state().await;
-        update_preferences(
+        let _ = update_preferences(
             claims(),
             State(state.clone()),
             Path("bldg-1".to_string()),
@@ -248,7 +241,8 @@ mod tests {
                 allowed_columns: vec![],
             }),
         )
-        .await;
+        .await
+        .unwrap();
 
         let cols = state.building_preferences.get("bldg-1").unwrap();
         assert!(cols.is_empty());
