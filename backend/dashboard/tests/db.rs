@@ -1,13 +1,4 @@
-//! MongoDB adapter, against a real MongoDB.
-//!
-//! Picked up by `scripts/rust-integration-tests.sh`, which runs `tests/*.rs`
-//! and nothing else — the same runner every other Rust service uses. These moved
-//! here from `src/infra/db.rs`, where they sat behind `#[ignore]` and ran nowhere:
-//! CI started no Mongo for this service, nothing in the repo passes `--ignored`,
-//! and the runner could not see in-module tests. All three had to be fixed for
-//! the adapter to be covered at all.
-//!
-//! MONGO_URI selects the server (defaults to localhost:27017); CI sets it.
+//! MongoDB adapter against a real MongoDB (MONGO_URI, default localhost:27017).
 
 use dashboard::infra::db::{load_all, upsert_cards, upsert_preference};
 use dashboard::models::PreferenceDocument;
@@ -68,9 +59,7 @@ async fn load_all_on_an_empty_collection_is_empty_not_an_error() {
     assert!(all.is_empty());
 }
 
-/// Two buildings must not bleed into each other: load_all backs the in-memory
-/// preference map the tunnel consults per tick, so a cross-building leak here
-/// would forward one building's telemetry onto another's channel.
+/// Two buildings never share a document: the tunnel forwards per building from what this loads.
 #[tokio::test]
 async fn load_all_returns_every_building_separately() {
     let col = test_col("load_many").await;

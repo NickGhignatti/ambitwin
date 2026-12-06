@@ -236,7 +236,7 @@ pub async fn connect(uri: &str) -> anyhow::Result<Collection<PreferenceDocument>
         .database("ambitwin")
         .collection::<PreferenceDocument>("preferences");
 
-    // Unique index: enforces one document per building at the database level.
+    // one document per building: the `$set` upserts rely on it
     let index = IndexModel::builder()
         .keys(doc! { "building_id": 1 })
         .options(IndexOptions::builder().unique(true).build())

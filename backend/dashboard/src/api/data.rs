@@ -100,8 +100,6 @@ mod tests {
         .status()
     }
 
-    // ── access ────────────────────────────────────────────────────────────────
-
     #[tokio::test]
     async fn staff_of_another_domain_is_refused_and_nothing_is_stored() {
         let (state, _twin) = make_state().await;
@@ -140,8 +138,6 @@ mod tests {
         );
         assert!(state.building_preferences.get("bldg-1").is_none());
     }
-
-    // ── get_preferences ───────────────────────────────────────────────────────
 
     #[tokio::test]
     async fn get_returns_404_for_unknown_building() {
@@ -197,8 +193,6 @@ mod tests {
             StatusCode::SERVICE_UNAVAILABLE
         );
     }
-
-    // ── update_preferences ────────────────────────────────────────────────────
 
     #[tokio::test]
     async fn a_save_answers_200_and_replaces_the_columns() {
