@@ -1,0 +1,116 @@
+{
+  "auth-contracts": {
+    "lines_covered": 55,
+    "lines_total": 56,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "auth-middleware": {
+    "lines_covered": 56,
+    "lines_total": 56,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "auth-policy": {
+    "lines_covered": 53,
+    "lines_total": 56,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "claims-gateway": {
+    "lines_covered": 552,
+    "lines_total": 619,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "provisioner": {
+    "lines_covered": 81,
+    "lines_total": 127,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "chat": {
+    "lines_covered": 1566,
+    "lines_total": 1625,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "notification": {
+    "lines_covered": 3021,
+    "lines_total": 3163,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "socket": {
+    "lines_covered": 823,
+    "lines_total": 897,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "twin": {
+    "lines_covered": 3982,
+    "lines_total": 4250,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "agent": {
+    "lines_covered": 2825,
+    "lines_total": 3177,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "telemetry": {
+    "lines_covered": 6126,
+    "lines_total": 6336,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "claims-schema": {
+    "lines_covered": 131,
+    "lines_total": 131,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "telemetry-schema": {
+    "lines_covered": 229,
+    "lines_total": 237,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "twin-schema": {
+    "lines_covered": 203,
+    "lines_total": 204,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "registry": {
+    "lines_covered": 194,
+    "lines_total": 255,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "tenancy": {
+    "lines_covered": 684,
+    "lines_total": 758,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "dashboard": {
+    "lines_covered": 1343,
+    "lines_total": 1475,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "ap-collector": {
+    "lines_covered": 1850,
+    "lines_total": 1874,
+    "branches_covered": 0,
+    "branches_total": 0
+  },
+  "notification-schema": {
+    "lines_covered": 7,
+    "lines_total": 7,
+    "branches_covered": 0,
+    "branches_total": 0
+  }
+}
