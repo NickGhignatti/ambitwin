@@ -1,7 +1,7 @@
 use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
 use axum::http::request::Parts;
-pub use claims_schema::{CLAIMS_HEADER, ClaimsPayload};
+use claims_schema::{CLAIMS_HEADER, ClaimsPayload};
 
 #[derive(Debug, Clone)]
 pub struct GatewayClaims {

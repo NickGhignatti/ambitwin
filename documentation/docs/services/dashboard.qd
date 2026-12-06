@@ -59,7 +59,7 @@ The layout is flat on purpose. There are no domain rules worth layers, so there 
 |---|---|
 | `src/main.rs` | Start-up: connect MongoDB, fill the `DashMap`, start the tunnel, serve HTTP |
 | `src/state.rs` | `AppState`: the shared `DashMap` and the MongoDB collection |
-| `src/models.rs` | `PreferenceDocument`. Re-exports `MetricContract` and `MetricsDiscoveryResponse` from `telemetry-schema` |
+| `src/models.rs` | `PreferenceDocument` |
 | `src/api/dashboard.rs` | `GET /`: the catalog |
 | `src/api/data.rs` | `GET` and `POST /preferences/{building_id}` |
 | `src/api/cards.rs` | `GET` and `PUT /preferences/{building_id}/cards` |
@@ -110,10 +110,11 @@ pub struct PreferenceDocument {
 One MongoDB document per building, holding both lists. `cards` is an `Option`: `None` means "nobody chose", which is not the same as an empty strip. `#[serde(default)]` on both lists lets a document that only ever had the other one still load. MongoDB wants the key `_id`, so `rename` maps the Rust field `id` to it. `skip_serializing_if = "Option::is_none"` means "when `id` is `None`, leave `_id` out", so MongoDB makes one itself when it first stores the document.
 
 ```rust
-pub use telemetry_schema::{MetricContract, MetricsDiscoveryResponse};
+// src/api/dashboard.rs
+use telemetry_schema::{MetricContract, MetricsDiscoveryResponse};
 ```
 
-The catalog types are **not** defined here. They come from the shared `telemetry-schema` crate, the same one `telemetry` uses to build its `/contracts` answer. This is on purpose: once, the field names in two copies drifted apart and the catalog came back empty at runtime. With one shared definition, drift is a compile error.
+The catalog types are **not** defined here, and the catalog code imports them straight from their crate, so a reader sees where they live. They come from the shared `telemetry-schema` crate, the same one `telemetry` uses to build its `/contracts` answer. This is on purpose: once, the field names in two copies drifted apart and the catalog came back empty at runtime. With one shared definition, drift is a compile error.
 
 ---
 

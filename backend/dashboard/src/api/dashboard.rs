@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::infra::claims::GatewayClaims;
 use crate::infra::discovery::discover_services;
-use crate::models::{MetricContract, MetricsDiscoveryResponse};
+use telemetry_schema::{MetricContract, MetricsDiscoveryResponse};
 
 // GET /metrics
 pub async fn get_dashboard_tables(_claims: GatewayClaims) -> impl IntoResponse {
@@ -77,9 +77,8 @@ mod tests {
     use axum::http::Request;
     use axum::response::IntoResponse;
 
-    use crate::infra::claims::CLAIMS_HEADER;
-    use crate::models::MetricContract;
-    use telemetry_schema::LimitContract;
+    use claims_schema::CLAIMS_HEADER;
+    use telemetry_schema::{LimitContract, MetricContract};
 
     async fn authenticated_claims() -> GatewayClaims {
         let token =
