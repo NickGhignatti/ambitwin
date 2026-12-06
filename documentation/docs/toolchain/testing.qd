@@ -182,6 +182,9 @@ The same `scripts/rust-integration-tests.sh` runs in CI. There, `tpl-rust-ci.yml
 | `sensor_registry/` | Sensor writes |
 | `wireless/` | The collector contract |
 
+- Latency is timed at the test's own socket client: socket does not time the path itself.
+- `claims-gateway` is an nginx stub whose `/verify` always answers 401 with a marker. A 401 carrying the marker came from the edge; one without it came from the service.
+
 ---
 
 ## Browser E2E: Playwright

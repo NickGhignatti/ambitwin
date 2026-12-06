@@ -1,8 +1,6 @@
 import statistics
 
-# Below this, "p99" is just the max, not a percentile — nearest-rank needs at
-# least 100 points before the 99th-percentile index differs from the last
-# one. Same lesson as digital-twin's tests/steps/load.rs::MIN_SAMPLES_FOR_P99.
+# below 100 samples the 99th percentile is just the maximum
 MIN_SAMPLES_FOR_P99 = 100
 
 

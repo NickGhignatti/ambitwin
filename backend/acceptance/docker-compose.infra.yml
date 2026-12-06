@@ -1,8 +1,4 @@
-# Redis and Kafka only — the infra the root docker-compose.yml would otherwise
-# provide. run-integration-tests.sh composes this suite standalone, without the
-# root stack, so it has to supply them itself; the name says "infra" rather than
-# being the folder's bare docker-compose.yml because there is nothing base-like
-# about it, and everything in this folder is integration testing either way.
+# redis and kafka for the standalone run; the root stack is not started
 
 services:
   redis:
@@ -14,9 +10,7 @@ services:
       timeout: 3s
       retries: 5
 
-  # telemetry depends on Kafka at boot (its building-registration
-  # consumer) regardless of whether this suite's tests exercise that flow —
-  # same single-node KRaft config as the root stack's own kafka service.
+  # telemetry needs kafka at boot for its building-registration consumer
   kafka:
     cpus: "3"
     image: apache/kafka:4.4.0

@@ -9,12 +9,12 @@ import httpx
 import pytest
 
 from support import telemetry
-from support.claims import claims_header
+from support.claims import gateway_claims_headers
 from support.config import TELEMETRY_URL
 
 DEVICES_PER_PERSON = 2.5
 OBSERVATIONS_URL = f"{TELEMETRY_URL}/observations"
-STAFF = {"x-gateway-claims": claims_header(role="business_staff")}
+STAFF = gateway_claims_headers(role="business_staff")
 
 
 def collector_tick(building_id: str, rows: list[tuple[str, str, int]], answered: list[str]) -> dict:
@@ -43,28 +43,28 @@ def routers() -> tuple[str, dict[str, str]]:
         client.put(
             f"{TELEMETRY_URL}/thresholds/buildings/{building_id}",
             headers=STAFF,
-            json={"name": "Acceptance HQ", "rooms": [{"id": r, "name": r} for r in rooms]},
+            json={"name": "Acceptance HQ", "rooms": [{"id": room, "name": room} for room in rooms]},
         ).raise_for_status()
         created = client.post(
             f"{TELEMETRY_URL}/sensors/buildings/{building_id}",
             headers=STAFF,
             json={
                 "create": [
-                    {"ref": r, "name": f"AP {r}", "sensorType": "router", "roomId": r}
-                    for r in rooms
+                    {"ref": room, "name": f"AP {room}", "sensorType": "router", "roomId": room}
+                    for room in rooms
                 ]
             },
         )
         created.raise_for_status()
-    return building_id, {c["ref"]: c["sensorId"] for c in created.json()["created"]}
+    return building_id, {sensor["ref"]: sensor["sensorId"] for sensor in created.json()["created"]}
 
 
 def test_a_tick_is_counted_per_room(routers: tuple[str, dict[str, str]]):
     """Reads back per room: proof the counts reached Postgres, not just that the tick was accepted."""
     building_id, by_room = routers
     ground, first, atrium = by_room["ground-floor"], by_room["first-floor"], by_room["atrium"]
-    rows = [(f"{n:016x}", ground, -60) for n in range(3)]
-    rows += [(f"{n:016x}", first, -60) for n in range(3, 9)]
+    rows = [(f"{phone_number:016x}", ground, -60) for phone_number in range(3)]
+    rows += [(f"{phone_number:016x}", first, -60) for phone_number in range(3, 9)]
     # Heard by two routers: one phone, counted in the louder one's room.
     rows += [("ffffffffffffffff", ground, -80), ("ffffffffffffffff", first, -50)]
     tick = collector_tick(building_id, rows, [ground, first, atrium])

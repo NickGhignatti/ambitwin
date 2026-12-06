@@ -1,9 +1,6 @@
 services:
-  # socket authorises subscribe_building against digital-twin
-  # (GET /domain/{building}); without an answer every subscription is
-  # rejected as lookup_failed and the LD-4 tests see no telemetry. LD-4 is
-  # about dashboard freshness, not building authz, so this stubs the answer
-  # rather than dragging twin provisioning into the suite.
+  # socket asks twin for a building's domains before any subscription;
+  # a stub answers so the suite needs no twin provisioning
   digital-twin:
     image: nginx:1.31.9-alpine
     volumes:
@@ -14,10 +11,8 @@ services:
       timeout: 3s
       retries: 10
 
-  # The real claims-gateway needs Keycloak and tenancy to boot; this suite only
-  # asserts which paths the edge routes through require_gateway_auth, not how a
-  # JWT is verified (claims-gateway's own Go suite covers that). Same reason
-  # digital-twin is stubbed above.
+  # the real one needs keycloak and tenancy; the suite checks routing, not tokens.
+  # /verify always answers 401 with a marker body
   claims-gateway:
     image: nginx:1.31.9-alpine
     volumes:
@@ -28,17 +23,13 @@ services:
       timeout: 3s
       retries: 10
 
-  # Mounts the real infra/Caddyfile itself, not a copy — a trimmed fragment would
-  # stop being the file that ships. It boots fine with tenancy/chat/agent/grafana
-  # all absent: reverse_proxy resolves upstream DNS per request, not at config
-  # load, so unused routes just 502 and nothing here asks for them.
-  # No host port: the suite addresses it as http://gateway on the compose network.
+  # the real Caddyfile, not a copy; absent upstreams only 502, since caddy
+  # resolves them per request
   gateway:
     image: caddy:2.11.9
     volumes:
       - ../../infra/Caddyfile:/etc/caddy/Caddyfile:z
-    # /gateway/* is the one prefix Caddy proxies without require_gateway_auth,
-    # so this proves the Caddyfile parsed AND is routing — not merely listening.
+    # an ungated routed path: proves the Caddyfile parsed and routes
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost/gateway/health || exit 1"]
       interval: 5s
@@ -51,8 +42,7 @@ services:
   integration-tests:
     image: ghcr.io/astral-sh/uv:python3.14-bookworm-slim
     working_dir: /workspace
-    # -s: the LD-4 tests print measured latency/throughput baselines (issue
-    # #340); pytest captures stdout of passing tests without it.
+    # -s: keeps the printed latency and throughput numbers of passing tests
     command: ["uv", "run", "pytest", "-v", "-s"]
     environment:
       - TELEMETRY_URL=http://telemetry:3000
@@ -60,14 +50,10 @@ services:
       - DASHBOARD_URL=http://dashboard:3000
       - EDGE_URL=http://gateway
       - TELEMETRY_INGEST_SECRET=${TELEMETRY_INGEST_SECRET}
-      - TELEMETRY_DEVICE_MASTER_KEY=${TELEMETRY_DEVICE_MASTER_KEY}
     volumes:
-      # :z relabels the bind mount for SELinux-enforcing hosts (same reason
-      # the root compose file's gateway service does it for its own mounts)
-      # — without it the container can't read anything under /workspace.
+      # :z relabels for SELinux, else the container cannot read /workspace
       - ./:/workspace:z
-      # Keeps `uv run`'s venv in the container: through the bind mount above it would
-      # overwrite the host's with image-internal paths, dangling every import.
+      # keeps the container's venv off the host's, which it would break
       - /workspace/.venv
     depends_on:
       telemetry:
