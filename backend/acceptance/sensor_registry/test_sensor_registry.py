@@ -10,11 +10,11 @@ import httpx
 import pytest
 
 from support import telemetry
-from support.claims import claims_header
+from support.claims import gateway_claims_headers
 from support.config import TELEMETRY_URL
 
-STAFF = {"x-gateway-claims": claims_header(role="business_staff")}
-OUTSIDER = {"x-gateway-claims": claims_header(domain="other-domain")}
+STAFF = gateway_claims_headers(role="business_staff")
+OUTSIDER = gateway_claims_headers(domain="other-domain")
 
 
 @pytest.fixture()

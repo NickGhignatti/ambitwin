@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 from support import telemetry
-from support.claims import claims_header
+from support.claims import gateway_claims_headers
 from support.config import SOCKET_URL
 from support.dashboard_socket import DashboardSocket
 from support.percentiles import p99
@@ -36,7 +36,7 @@ SAMPLE_SIZE = 100  # below this, p99 is just the max — see support/percentiles
 
 def _one_round_trip(index: int) -> float:
     building_id, room_id = telemetry.new_room()
-    headers = {"x-gateway-claims": claims_header()}
+    headers = gateway_claims_headers()
 
     with httpx.Client(timeout=10.0) as client:
         telemetry.register_dashboard_preference(client, building_id)

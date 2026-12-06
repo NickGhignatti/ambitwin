@@ -9,12 +9,12 @@ import httpx
 import pytest
 
 from support import telemetry
-from support.claims import claims_header
+from support.claims import gateway_claims_headers
 from support.config import TELEMETRY_URL
 
 DEVICES_PER_PERSON = 2.5
 OBSERVATIONS_URL = f"{TELEMETRY_URL}/observations"
-STAFF = {"x-gateway-claims": claims_header(role="business_staff")}
+STAFF = gateway_claims_headers(role="business_staff")
 
 
 def collector_tick(building_id: str, rows: list[tuple[str, str, int]], answered: list[str]) -> dict:

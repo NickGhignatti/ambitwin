@@ -19,14 +19,14 @@ UI itself needs a real-browser (Playwright) e2e test — out of scope here.
 import httpx
 
 from support import telemetry
-from support.claims import claims_header
+from support.claims import gateway_claims_headers
 from support.config import SOCKET_URL
 from support.dashboard_socket import DashboardSocket
 
 
 def test_reading_ingested_during_an_outage_is_available_after_reconnecting():
     building_id, room_id = telemetry.new_room()
-    headers = {"x-gateway-claims": claims_header()}
+    headers = gateway_claims_headers()
 
     with httpx.Client(timeout=10.0) as client:
         telemetry.register_dashboard_preference(client, building_id)

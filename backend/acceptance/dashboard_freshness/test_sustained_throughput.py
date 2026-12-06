@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 from support import telemetry
-from support.claims import claims_header
+from support.claims import gateway_claims_headers
 from support.config import SOCKET_URL
 from support.dashboard_socket import DashboardSocket
 from support.percentiles import MIN_SAMPLES_FOR_P99, p99
@@ -77,7 +77,7 @@ def test_sustained_ingest_is_accepted_and_delivered_without_loss():
         telemetry.register_dashboard_preference(client, building_id)
 
         dashboard = DashboardSocket(building_id)
-        dashboard.connect(SOCKET_URL, headers={"x-gateway-claims": claims_header()})
+        dashboard.connect(SOCKET_URL, headers=gateway_claims_headers())
         try:
             start = time.monotonic()
             with ThreadPoolExecutor(max_workers=WORKERS) as pool:

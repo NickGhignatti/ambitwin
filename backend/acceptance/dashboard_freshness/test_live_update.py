@@ -12,7 +12,7 @@ client-side Vue reactivity, not a backend concern.
 import httpx
 
 from support import telemetry
-from support.claims import claims_header
+from support.claims import gateway_claims_headers
 from support.config import SOCKET_URL
 from support.dashboard_socket import DashboardSocket
 
@@ -24,7 +24,7 @@ def test_ingested_reading_reaches_an_open_dashboard_without_a_refresh():
         telemetry.register_dashboard_preference(client, building_id)
 
         dashboard = DashboardSocket(building_id)
-        dashboard.connect(SOCKET_URL, headers={"x-gateway-claims": claims_header()})
+        dashboard.connect(SOCKET_URL, headers=gateway_claims_headers())
         try:
             response = telemetry.ingest_temperature(client, building_id, room_id, value=21.5)
             assert response.status_code == 202

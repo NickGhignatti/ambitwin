@@ -7,7 +7,7 @@ import uuid
 import httpx
 
 from support import config
-from support.claims import claims_header
+from support.claims import gateway_claims_headers
 
 # Full endpoint, not a base: the edge tests need to aim at a sub-path
 # (/ingest/batch) as well as at /ingest itself.
@@ -38,7 +38,7 @@ def register_dashboard_preference(client: httpx.Client, building_id: str) -> Non
     """
     response = client.post(
         f"{config.DASHBOARD_URL}/preferences/init/{building_id}",
-        headers={"x-gateway-claims": claims_header()},
+        headers=gateway_claims_headers(),
     )
     response.raise_for_status()
 
@@ -91,7 +91,7 @@ def latest(client: httpx.Client, metric: str, building_id: str, room_id: str) ->
     response = client.get(
         f"{config.TELEMETRY_URL}/{metric}/latest",
         params={"building": building_id, "roomId": room_id},
-        headers={"x-gateway-claims": claims_header()},
+        headers=gateway_claims_headers(),
     )
     response.raise_for_status()
     return response.json()["data"]

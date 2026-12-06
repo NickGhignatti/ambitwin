@@ -15,7 +15,7 @@ response shape ({"metrics": [...]}, camelCase fields per telemetry_schema).
 import httpx
 import pytest
 
-from support.claims import claims_header
+from support.claims import gateway_claims_headers
 from support.config import DASHBOARD_URL
 
 
@@ -23,7 +23,7 @@ from support.config import DASHBOARD_URL
 def metrics_catalog() -> dict:
     with httpx.Client(timeout=10.0) as client:
         response = client.get(
-            DASHBOARD_URL, headers={"x-gateway-claims": claims_header()}
+            DASHBOARD_URL, headers=gateway_claims_headers()
         )
         response.raise_for_status()
         return response.json()
