@@ -3,38 +3,23 @@ use axum::{
     routing::{get, post},
 };
 use env_logger::Env;
-use log::{error, info};
+use log::info;
 use std::env;
 use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
 
 use dashboard::{api, infra, state::AppState, tunnel};
 
 async fn shutdown_signal() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install Ctrl+C handler");
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install signal handler")
-            .recv()
-            .await;
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
+    let mut terminate = signal(SignalKind::terminate()).expect("SIGTERM handler is installable");
     tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
+        _ = tokio::signal::ctrl_c() => {}
+        _ = terminate.recv() => {}
     }
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(Env::default().default_filter_or("info")).init();
 
     let mongo_uri =
@@ -82,15 +67,10 @@ async fn main() {
         .with_state(state);
 
     let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
-    if let Ok(listener) = TcpListener::bind(format!("0.0.0.0:{port}")).await {
-        info!("Contracts Service started on port {port}");
-        if let Err(e) = axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown_signal())
-            .await
-        {
-            error!("Failed to serve: {e}");
-        }
-    } else {
-        error!("Failed to bind to port {port}");
-    }
+    let listener = TcpListener::bind(format!("0.0.0.0:{port}")).await?;
+    info!("dashboard listening on port {port}");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+    Ok(())
 }

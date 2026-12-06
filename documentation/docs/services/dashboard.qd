@@ -179,20 +179,17 @@ The router. `.with_state(state)` hands the shared `AppState` to every handler th
 
 ```rust
 let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
-if let Ok(listener) = TcpListener::bind(format!("0.0.0.0:{port}")).await {
-    info!("Contracts Service started on port {port}");
-    if let Err(e) = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-    {
-        error!("Failed to serve: {e}");
-    }
-} else {
-    error!("Failed to bind to port {port}");
-}
+let listener = TcpListener::bind(format!("0.0.0.0:{port}")).await?;
+info!("dashboard listening on port {port}");
+axum::serve(listener, app)
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
+Ok(())
 ```
 
-Listen on all interfaces. `with_graceful_shutdown` waits for `Ctrl+C` or `SIGTERM` (`shutdown_signal`) and lets running requests finish. (The log line still says "Contracts Service": the service used to have that name.)
+Listen on all interfaces. `with_graceful_shutdown` waits for `Ctrl+C` or `SIGTERM` (`shutdown_signal`) and lets running requests finish. `main` returns `anyhow::Result`, so a port already taken or a server that stops on an error ends the process with exit code `1` and the reason, not a clean `0`.
+
+**Example.** An old `cargo run` still holds port 3000. The new `dashboard` prints `Error: Address already in use (os error 98)` and exits `1`, so compose and Kubernetes show a failure, not a stop.
 
 .mermaid
     sequenceDiagram
@@ -221,7 +218,7 @@ Listen on all interfaces. `with_graceful_shutdown` waits for `Ctrl+C` or `SIGTER
 | 1 to 3 | MongoDB down, index refused | Panic: `Failed to connect to MongoDB`. The pod restarts |
 | 5 to 7 | Read fails | Panic: `Failed to load preferences from MongoDB` |
 | 11 | Redis down | Logged, and retried every second. HTTP starts anyway; ticks flow once Redis answers |
-| 12 | Port taken | Logged: `Failed to bind to port` |
+| 12 | Port taken | Exit `1`: `Error: Address already in use` |
 
 - The `DashMap` is full before the first request arrives. After a restart, it shows what MongoDB holds, nothing more.
 - The tunnel reconnects. A Redis restart stops the live feed for about a second, plus the time Redis takes to come back.
