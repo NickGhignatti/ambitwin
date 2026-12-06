@@ -1,26 +1,6 @@
-"""
-LD-4 — live dashboard freshness under sustained load. Baseline for issue #340.
+"""LD-4: 50 readings/s for 12 s are all accepted and all reach an open dashboard.
 
-The sibling test_performance.py measures p99 over 100 one-shot round trips at
-20-way concurrency. That is a latency figure and says nothing about
-throughput: how many readings a second the ingestion path sustains, and
-whether any are lost on the way to a dashboard once they start queueing.
-
-This test drives a fixed offered rate for a fixed duration against one
-building's rooms, then reports the achieved accept rate, the ingest-latency
-p99, and the delivered/sent ratio.
-
-What is asserted is loss, not speed. A rate floor would bake whichever
-machine runs CI into the assertion and start failing for reasons that have
-nothing to do with the code. The measured numbers are printed instead — the
-suite runs pytest with `-s` — and belong in the issue, where a later change
-can be compared against them.
-
-Measurement note: the latency recorded per request is the POST round trip to
-`/ingest` (accepted, i.e. persisted and fanned out), not ingestion-to-
-dashboard. The end-to-end figure is test_performance.py's job; separating
-them is deliberate, since under sustained load an end-to-end sample would
-mostly measure the test's own receive queue.
+Asserts loss, not speed: a rate floor would fail on a slow CI machine. Numbers are printed.
 """
 
 import time
@@ -38,8 +18,7 @@ TARGET_RATE_HZ = 50
 DURATION_SECONDS = 12
 TOTAL_READINGS = TARGET_RATE_HZ * DURATION_SECONDS
 ROOMS = 10
-# Enough threads that the pacer, not the pool, is what limits the offered
-# rate: at 50Hz this only saturates if a single POST takes over 400ms.
+# the pacer limits the rate, not the pool: 20 threads saturate only past 400 ms a POST
 WORKERS = 20
 DRAIN_IDLE_SECONDS = 5.0
 

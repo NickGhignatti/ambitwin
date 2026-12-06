@@ -1,9 +1,6 @@
-"""
-AL-8: a staff member connects or removes sensors, in a room or outside every room.
+"""AL-8: a staff member connects or removes sensors, in a room or outside every room.
 
-Runs against the deployed telemetry image, so the migration that made sensor ids
-server-generated and room_id nullable is exercised on a real boot, not only in
-telemetry's own throwaway-database tests.
+Runs the real telemetry image, so its migrations run on a real boot.
 """
 
 import httpx

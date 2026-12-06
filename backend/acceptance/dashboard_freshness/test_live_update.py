@@ -1,13 +1,4 @@
-"""
-LD-4 — live dashboard freshness (part 1 of 2 functional scenarios)
-
-Given a room shown on an open dashboard, when a new reading is ingested for
-it, then the value updates on screen without a manual refresh.
-
-Proves the wire-level claim: an ingested reading reaches an open dashboard
-connection. Doesn't drive an actual browser DOM — the render step itself is
-client-side Vue reactivity, not a backend concern.
-"""
+"""LD-4: an ingested reading reaches an open dashboard connection without a refresh."""
 
 import httpx
 

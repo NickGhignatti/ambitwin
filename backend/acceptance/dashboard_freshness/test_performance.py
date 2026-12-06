@@ -1,23 +1,6 @@
-"""
-LD-4 — live dashboard freshness (performance). Target owned by QA-P-01.
+"""LD-4 (QA-P-01): p99 from ingest accepted to socket event is under 1 s.
 
-Given the ingestion-to-dashboard path under normal load, when a reading is
-ingested, then the 99th percentile of the time from ingestion-accepted to
-the update leaving socket is at most 1 second, and the 99th
-percentile end-to-end to the value being rendered is at most 5 seconds.
-
-Measurement note: socket has no server-side timing or
-correlation-id instrumentation on this path today (checked
-handlers/telemetry.ts and config/registry.ts — only a bare relay counter
-exists; it never reads the `ingestedAt` field telemetry already stamps
-onto every event). Both checkpoints below are therefore measured the same
-way: wall-clock time between this test's own ingest call returning 202 and
-its own socket client receiving the `telemetry` event. That's a reasonable
-proxy for "leaves socket" (the test client is the very next hop)
-and a safe superset of "rendered" (Vue's re-render + paint after a socket
-event is single-digit milliseconds against a 5-second budget) — but it is
-not a true production instrumentation measurement. Add real timing in
-socket if this ever needs to be tighter than this test can prove.
+Timed at this test's own socket client: socket does not time the path itself.
 """
 
 import time
@@ -58,9 +41,7 @@ def test_ingestion_to_socket_p99_is_under_one_second():
 
     observed = p99(latencies)
 
-    # Printed, not just asserted: the budget below says whether we are inside
-    # the SLA, never how much room is left. Issue #340 needs the number itself
-    # to tell an improvement from a no-op.
+    # the assert says pass or fail, never how much room is left
     print(
         f"\n[#340 baseline] ingestion-to-dashboard p99:  {observed * 1000:.0f}ms"
         f"\n[#340 baseline] ingestion-to-dashboard mean: "

@@ -1,16 +1,4 @@
-"""
-Migrated from the former backend/acceptance/metrics.test.ts (Node/Jest). Verifies
-dashboard's metrics catalog. Not one of the LD-4 acceptance criteria
-— kept in its own folder since it predates LD-4 and covers a different
-concern (metric catalog shape, not dashboard freshness).
-
-The catalog endpoint is actually GET / (get_metric_catalog in
-api/dashboard.rs), not GET /contracts — that route doesn't exist on
-dashboard at all (grepped main.rs's route table directly to
-confirm: /health, /, /preferences/{id}, /preferences/init/{id}, /metrics).
-The old JS test's URL was already stale; this is the corrected version, same
-response shape ({"metrics": [...]}, camelCase fields per telemetry_schema).
-"""
+"""Dashboard's metric catalog (GET /): every registered sensor kind, each with a source."""
 
 import httpx
 import pytest
@@ -30,9 +18,7 @@ def metrics_catalog() -> dict:
 
 
 def test_contains_every_registered_sensor_metric(metrics_catalog: dict):
-    """The only place the frontend asks what columns exist: a metric missing here is
-    ingested, stored, retained -- and unreachable.
-    """
+    """The frontend learns its columns only here: a missing metric is stored but unreachable."""
     keys = {metric["kind"] for metric in metrics_catalog["metrics"]}
     assert {
         "temperature",
