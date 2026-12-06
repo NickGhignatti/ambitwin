@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 pub static FANOUT_LATENCY_MS: LazyLock<Histogram> = LazyLock::new(|| {
     register_histogram!(
         "telemetry_fanout_latency_ms",
-        "Latency from sensor ingestion to contracts fan-out (ms)",
+        "Latency from sensor ingestion to dashboard fan-out (ms)",
         vec![5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0]
     )
     .expect("metric can be created")
@@ -29,7 +29,7 @@ pub static EVENTS_PUBLISHED: LazyLock<IntCounter> = LazyLock::new(|| {
     .expect("metric can be created")
 });
 
-/// GET /metrics for Prometheus metrics.
+/// `GET /metrics`: every registered metric, in Prometheus text format.
 pub async fn metrics_handler() -> impl IntoResponse {
     let encoder = TextEncoder::new();
     let mut buffer = Vec::new();
@@ -40,7 +40,6 @@ pub async fn metrics_handler() -> impl IntoResponse {
     ([(axum::http::header::CONTENT_TYPE, content_type)], buffer)
 }
 
-/// GET /health
 pub async fn health() -> impl IntoResponse {
     StatusCode::OK
 }
@@ -50,7 +49,6 @@ mod tests {
     use super::*;
     use axum::body::to_bytes;
 
-    /// Renders the handler's response body to a string.
     async fn rendered_body() -> String {
         let response = metrics_handler().await.into_response();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
@@ -59,8 +57,7 @@ mod tests {
 
     #[tokio::test]
     async fn exposes_the_telemetry_counters() {
-        // Touch the lazy statics so they register in the default registry; we
-        // assert only on presence (not values), so this is order-independent.
+        // touch the statics so they register; only presence is checked
         EVENTS_RECEIVED.inc();
         EVENTS_PUBLISHED.inc();
 
@@ -70,10 +67,7 @@ mod tests {
         assert!(text.contains("telemetry_events_published_total"));
     }
 
-    /// FANOUT_LATENCY_MS is only ever touched by the tunnel, so its registration
-    /// ran nowhere under test. `register_histogram!` panics on a duplicate or
-    /// malformed metric name, and that panic would first appear in the hot path
-    /// on the first tick after a deploy.
+    // registration panics on a bad name: catch it here, not on the first tick in prod
     #[tokio::test]
     async fn registers_the_fanout_latency_histogram() {
         FANOUT_LATENCY_MS.observe(12.0);

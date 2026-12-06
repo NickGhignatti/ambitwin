@@ -27,7 +27,7 @@ keep it a compile error.
 env var whose key ends in `_METRICS_URL`. Adding a source is a compose/k8s change, not a code
 change. Duplicates across services are collapsed by `push_unique_metric`.
 
-**Preferences are DashMap-first, Mongo-second.** `AppState.building_preferences` is seeded
+**Preferences are DashMap-first, Mongo-second.** `AppState.building_columns` is seeded
 once at startup by `load_all`; a write updates the DashMap and returns 200, then upserts to
 Mongo in a spawned task whose failure is only logged (`api/data.rs`). So the response does
 not mean it was persisted, and a restart replays whatever Mongo actually holds. Deliberate,
@@ -37,7 +37,7 @@ from.
 **Columns and cards share one document, saved apart.** Each save is a `$set` of its own field
 (`infra/db.rs`), never a replace: a replace would wipe the other list. Cards live in their own
 `DashMap` (`building_cards`), absent = nobody chose, so the client shows its default; the tunnel
-reads only `building_preferences`. `PUT .../cards` refuses a bad list (`api/cards.rs`) before
+reads only `building_columns`. `PUT .../cards` refuses a bad list (`api/cards.rs`) before
 storing anything.
 
 **Reading a building's columns or cards needs Cedar `Read`, saving needs `Edit`** (`infra/authz.rs`).

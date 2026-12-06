@@ -118,7 +118,7 @@ Every call a tick goes through, from the sensor batch to the browser. Names are 
         end
         F->>R: PUBLISH telemetry:raw, envelope text
         R->>D: message on telemetry:raw
-        D->>D: listen_and_fanout: from_str into TelemetryEnvelope
+        D->>D: relay: from_str into TelemetryEnvelope
         D->>D: task::spawn(process_and_publish)
         D->>D: resolve_channel: has preferences? then envelope.channel()
         D->>R: PUBLISH telemetry:filtered:b1, same text
@@ -170,7 +170,7 @@ Fan-out latency for this tick: `dashboard` reads the clock right after step 10, 
     flowchart TD
         M["message on telemetry:raw"] --> P{"parses as TelemetryEnvelope?"}
         P -- no --> X1["log, skip"]
-        P -- yes --> K{"building in building_preferences?"}
+        P -- yes --> K{"building in building_columns?"}
         K -- no --> X2["log, drop"]
         K -- yes --> C["channel = telemetry:filtered:{buildingId}"]
         C --> O["PUBLISH original text"]
@@ -346,7 +346,7 @@ Every `telemetry` plugin must declare one: `MetricDescriptor.aggregation` is not
         participant T as telemetry<br/>controllers::contracts
         participant Tw as digital-twin<br/>contracts
         B->>D: GET /dashboard/
-        D->>D: get_dashboard_tables: discover_services reads *_METRICS_URL
+        D->>D: get_metric_catalog: discover_services reads *_METRICS_URL
         D->>D: collect_metrics: one HTTP client, 2 s timeout
         par at the same time
             D->>T: fetch_service_metrics: GET /contracts
@@ -361,7 +361,7 @@ Every `telemetry` plugin must declare one: `MetricDescriptor.aggregation` is not
 
 `push_unique_metric` skips a metric when one already in the list has the same `kind`, `interface` **and** `source`. The same `kind` from two sources stays twice, once per source.
 
-**Example.** `telemetry` answers 8 metrics; `digital-twin` times out after 2 s. The browser gets those 8 after about 2 s, and `dashboard` logs `Failed to reach …`. The answer is still `200`.
+**Example.** `telemetry` answers 8 metrics; `digital-twin` times out after 2 s. The browser gets those 8 after about 2 s, and `dashboard` logs `cannot read metrics from …`. The answer is still `200`.
 
 ### How `dashboard` reads a catalog
 

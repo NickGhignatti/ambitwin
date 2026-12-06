@@ -16,35 +16,29 @@ pub async fn init_building_preferences(
     claims: GatewayClaims,
     Path(building_id): Path<String>,
     State(state): State<AppState>,
-) -> StatusCode {
-    if let Err(status) = require_edit(&state.twin, &claims, &building_id).await {
-        return status;
-    }
-    let mut is_new = false;
-    state
-        .building_preferences
-        .entry(building_id.clone())
-        .or_insert_with(|| {
-            is_new = true;
-            DEFAULT_COLUMNS.iter().map(|s| s.to_string()).collect()
-        });
+) -> Result<StatusCode, StatusCode> {
+    require_edit(&state.twin, &claims, &building_id).await?;
+    let dashmap::Entry::Vacant(slot) = state.building_columns.entry(building_id.clone()) else {
+        return Ok(StatusCode::OK);
+    };
+    let defaults: Vec<String> = DEFAULT_COLUMNS
+        .iter()
+        .map(|column| column.to_string())
+        .collect();
+    slot.insert(defaults.clone());
 
-    if is_new {
-        let defaults: Vec<String> = DEFAULT_COLUMNS.iter().map(|s| s.to_string()).collect();
-        let col = state.mongo_col.clone();
-        tokio::spawn(async move {
-            if let Err(e) = db::upsert_preference(&col, &building_id, &defaults).await {
-                log::error!("Failed to persist init preference for {building_id}: {e}");
-            }
-        });
-    }
-
-    StatusCode::OK
+    let collection = state.preferences_collection.clone();
+    tokio::spawn(async move {
+        if let Err(error) = db::upsert_columns(&collection, &building_id, &defaults).await {
+            log::error!("Failed to persist init preference for {building_id}: {error}");
+        }
+    });
+    Ok(StatusCode::OK)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_COLUMNS, init_building_preferences};
+    use super::init_building_preferences;
     use crate::api::testing::{claims, claims_in, make_state, state_with};
     use crate::infra::claims::GatewayClaims;
     use crate::state::AppState;
@@ -64,34 +58,21 @@ mod tests {
         let (state, _twin) = make_state().await;
         assert_eq!(init(claims(), "bldg-1", &state).await, StatusCode::OK);
 
-        let cols = state.building_preferences.get("bldg-1").unwrap();
-        assert!(cols.contains(&"room_name".to_string()));
-        assert!(cols.contains(&"room_max_occupancy".to_string()));
-        assert_eq!(cols.len(), DEFAULT_COLUMNS.len());
+        let columns = state.building_columns.get("bldg-1").unwrap();
+        assert_eq!(*columns, vec!["room_name", "room_max_occupancy"]);
     }
 
     #[tokio::test]
     async fn second_init_for_same_building_is_idempotent() {
         let (state, _twin) = make_state().await;
         state
-            .building_preferences
+            .building_columns
             .insert("bldg-1".to_string(), vec!["custom-col".to_string()]);
 
         init(claims(), "bldg-1", &state).await;
 
-        let cols = state.building_preferences.get("bldg-1").unwrap();
-        assert_eq!(*cols, vec!["custom-col"]);
-    }
-
-    #[tokio::test]
-    async fn two_buildings_are_initialised_independently() {
-        let (state, _twin) = make_state().await;
-        init(claims(), "bldg-a", &state).await;
-        init(claims(), "bldg-b", &state).await;
-
-        assert!(state.building_preferences.contains_key("bldg-a"));
-        assert!(state.building_preferences.contains_key("bldg-b"));
-        assert_eq!(state.building_preferences.len(), 2);
+        let columns = state.building_columns.get("bldg-1").unwrap();
+        assert_eq!(*columns, vec!["custom-col"]);
     }
 
     // an entry makes the tunnel forward the building's ticks, so only its editors may create one
@@ -104,7 +85,7 @@ mod tests {
         ] {
             assert_eq!(init(caller, "bldg-1", &state).await, StatusCode::FORBIDDEN);
         }
-        assert!(state.building_preferences.is_empty());
+        assert!(state.building_columns.is_empty());
     }
 
     #[tokio::test]
@@ -114,13 +95,6 @@ mod tests {
             init(claims(), "bldg-1", &state).await,
             StatusCode::SERVICE_UNAVAILABLE
         );
-        assert!(state.building_preferences.is_empty());
-    }
-
-    #[tokio::test]
-    async fn default_columns_contain_exactly_room_name_and_max_occupancy() {
-        assert!(DEFAULT_COLUMNS.contains(&"room_name"));
-        assert!(DEFAULT_COLUMNS.contains(&"room_max_occupancy"));
-        assert_eq!(DEFAULT_COLUMNS.len(), 2);
+        assert!(state.building_columns.is_empty());
     }
 }

@@ -2,7 +2,6 @@ use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
-    response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
 
@@ -26,17 +25,14 @@ pub async fn get_cards(
     claims: GatewayClaims,
     Path(building_id): Path<String>,
     State(state): State<AppState>,
-) -> Response {
-    if let Err(status) = require_read(&state.twin, &claims, &building_id).await {
-        return status.into_response();
-    }
-    match state.building_cards.get(&building_id) {
-        Some(cards) => Json(CardsBody {
-            cards: cards.clone(),
-        })
-        .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
+) -> Result<Json<CardsBody>, StatusCode> {
+    require_read(&state.twin, &claims, &building_id).await?;
+    let cards = state
+        .building_cards
+        .get(&building_id)
+        .ok_or(StatusCode::NOT_FOUND)?
+        .clone();
+    Ok(Json(CardsBody { cards }))
 }
 
 /// `PUT /preferences/{building_id}/cards`: replaces the building's cards for every viewer.
@@ -47,24 +43,24 @@ pub async fn put_cards(
     State(state): State<AppState>,
     Path(building_id): Path<String>,
     Json(body): Json<CardsBody>,
-) -> Response {
-    if let Err(status) = require_edit(&state.twin, &claims, &building_id).await {
-        return status.into_response();
-    }
+) -> Result<StatusCode, (StatusCode, String)> {
+    require_edit(&state.twin, &claims, &building_id)
+        .await
+        .map_err(|status| (status, String::new()))?;
     if let Some(problem) = find_problem(&body.cards) {
-        return (StatusCode::BAD_REQUEST, problem).into_response();
+        return Err((StatusCode::BAD_REQUEST, problem));
     }
     state
         .building_cards
         .insert(building_id.clone(), body.cards.clone());
 
-    let collection = state.mongo_col.clone();
+    let collection = state.preferences_collection.clone();
     tokio::spawn(async move {
         if let Err(error) = db::upsert_cards(&collection, &building_id, &body.cards).await {
             log::error!("Failed to persist cards for {building_id}: {error}");
         }
     });
-    StatusCode::NO_CONTENT.into_response()
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn find_problem(cards: &[String]) -> Option<String> {
@@ -93,6 +89,7 @@ mod tests {
     use axum::Json;
     use axum::extract::{Path, State};
     use axum::http::StatusCode;
+    use axum::response::IntoResponse;
 
     async fn put_as(caller: GatewayClaims, state: &AppState, cards: &[&str]) -> StatusCode {
         let body = CardsBody {
@@ -105,6 +102,7 @@ mod tests {
             Json(body),
         )
         .await
+        .into_response()
         .status()
     }
 
@@ -115,7 +113,9 @@ mod tests {
     #[tokio::test]
     async fn a_building_nobody_customised_has_no_cards_so_the_client_shows_its_default() {
         let (state, _twin) = make_state().await;
-        let response = get_cards(claims(), Path("b1".to_string()), State(state)).await;
+        let response = get_cards(claims(), Path("b1".to_string()), State(state))
+            .await
+            .into_response();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
@@ -156,7 +156,8 @@ mod tests {
             Path("b1".to_string()),
             State(state.clone()),
         )
-        .await;
+        .await
+        .into_response();
         let customer_save = put_as(claims_in("eng", "standard_customer"), &state, &["co2"]).await;
 
         assert_eq!(outsider_read.status(), StatusCode::FORBIDDEN);

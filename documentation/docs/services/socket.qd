@@ -458,7 +458,7 @@ async fn connect_pubsub(url: &str) -> redis::RedisResult<redis::aio::PubSub> {
 }
 ```
 
-An endless loop. Connect and subscribe to the three sources. `subscribe` takes one exact channel (`notifications`). `psubscribe` takes a **pattern**: `telemetry:filtered:*` means every building's channel. When the stream ends (Redis dropped it) or connecting fails, wait 1 second and start over. This is the opposite of `dashboard`'s tunnel, which never reconnects.
+An endless loop. Connect and subscribe to the three sources. `subscribe` takes one exact channel (`notifications`). `psubscribe` takes a **pattern**: `telemetry:filtered:*` means every building's channel. When the stream ends (Redis dropped it) or connecting fails, wait 1 second and start over. `dashboard`'s tunnel does the same.
 
 ### Routing one message
 

@@ -8,7 +8,7 @@ services:
   dashboard-redis:
     image: redis:8.10.3-alpine
 
-  # tunnel.rs needs both -- it resolves a channel from Mongo, then fans out on Redis.
+  # tests/db.rs needs Mongo, tests/tunnel*.rs need Redis
   dashboard-test:
     build:
       context: ../..

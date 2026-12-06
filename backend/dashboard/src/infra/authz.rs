@@ -35,7 +35,7 @@ pub async fn require_read(
     claims: &GatewayClaims,
     building_id: &str,
 ) -> Result<(), StatusCode> {
-    require(twin, claims, building_id, can_read).await
+    require(twin, claims, building_id, "Read").await
 }
 
 /// `Ok` when the caller may change the building's view: Cedar `Edit` on one of its domains.
@@ -45,14 +45,14 @@ pub async fn require_edit(
     claims: &GatewayClaims,
     building_id: &str,
 ) -> Result<(), StatusCode> {
-    require(twin, claims, building_id, can_edit).await
+    require(twin, claims, building_id, "Edit").await
 }
 
 async fn require(
     twin: &TwinDirectory,
     claims: &GatewayClaims,
     building_id: &str,
-    is_allowed: fn(&ClaimsPayload, &[String]) -> bool,
+    action: &str,
 ) -> Result<(), StatusCode> {
     let domains = twin
         .domains_of(building_id, &claims.raw)
@@ -61,70 +61,57 @@ async fn require(
             log::error!("cannot read the domains of {building_id}: {error}");
             StatusCode::SERVICE_UNAVAILABLE
         })?;
-    if is_allowed(&claims.payload, &domains) {
+    if is_allowed(&claims.payload, action, &domains) {
         Ok(())
     } else {
         Err(StatusCode::FORBIDDEN)
     }
 }
 
-/// Whether the caller may see a building's view: Cedar `Read` on any of its domains.
-pub fn can_read(claims: &ClaimsPayload, building_domains: &[String]) -> bool {
+/// Whether Cedar allows `action` on any of the building's domains.
+/// An unknown building has no domains, so nobody may do anything to it.
+fn is_allowed(claims: &ClaimsPayload, action: &str, building_domains: &[String]) -> bool {
     building_domains
         .iter()
-        .any(|domain| authorize(claims, "Read", domain))
+        .any(|domain| authorize(claims, action, domain))
 }
 
-/// Whether the caller may change a building's view: Cedar `Edit` on any of its domains.
-/// An unknown building has no domains, so nobody may edit it.
-pub fn can_edit(claims: &ClaimsPayload, building_domains: &[String]) -> bool {
-    building_domains
-        .iter()
-        .any(|domain| authorize(claims, "Edit", domain))
-}
-
+/// One Cedar decision; a request that cannot be built is a deny.
 fn authorize(claims: &ClaimsPayload, action: &str, domain: &str) -> bool {
-    let principal_uid = euid("Account", "caller");
-    let resource_uid = euid("Resource", domain);
-    let entities = Entities::from_entities(
-        [
-            account_entity(principal_uid.clone(), claims),
-            resource_entity(resource_uid.clone(), domain),
-        ],
-        Some(&SCHEMA),
-    );
-    let request = Request::new(
-        principal_uid,
-        euid("Action", action),
-        resource_uid,
-        Context::empty(),
-        Some(&SCHEMA),
-    );
-    match (entities, request) {
-        (Ok(entities), Ok(request)) => {
-            Authorizer::new()
-                .is_authorized(&request, &POLICIES, &entities)
-                .decision()
-                == Decision::Allow
-        }
-        (Err(error), _) => deny(&error),
-        (_, Err(error)) => deny(&error),
-    }
+    let decide = || -> anyhow::Result<bool> {
+        let principal = entity_uid("Account", "caller");
+        let resource = entity_uid("Resource", domain);
+        let entities = Entities::from_entities(
+            [
+                account_entity(principal.clone(), claims),
+                resource_entity(resource.clone(), domain),
+            ],
+            Some(&SCHEMA),
+        )?;
+        let request = Request::new(
+            principal,
+            entity_uid("Action", action),
+            resource,
+            Context::empty(),
+            Some(&SCHEMA),
+        )?;
+        let decision = Authorizer::new().is_authorized(&request, &POLICIES, &entities);
+        Ok(decision.decision() == Decision::Allow)
+    };
+    decide().unwrap_or_else(|error| {
+        log::error!("cedar request build failed: {error}");
+        false
+    })
 }
 
-fn deny(error: &dyn std::fmt::Display) -> bool {
-    log::error!("cedar request build failed: {error}");
-    false
-}
-
-fn euid(type_name: &str, id: &str) -> EntityUid {
+fn entity_uid(type_name: &str, id: &str) -> EntityUid {
     EntityUid::from_type_name_and_id(
         EntityTypeName::from_str(type_name).expect("static entity type name is valid"),
         EntityId::new(id),
     )
 }
 
-fn set_expr(values: HashSet<String>) -> RestrictedExpression {
+fn string_set(values: HashSet<String>) -> RestrictedExpression {
     RestrictedExpression::new_set(values.into_iter().map(RestrictedExpression::new_string))
 }
 
@@ -158,7 +145,7 @@ fn account_entity(uid: EntityUid, claims: &ClaimsPayload) -> Entity {
     let mut attributes: HashMap<String, RestrictedExpression> = tiers
         .iter()
         .zip(domains_by_tier)
-        .map(|((name, _), domains)| (name.to_string(), set_expr(domains)))
+        .map(|((name, _), domains)| (name.to_string(), string_set(domains)))
         .collect();
     attributes.insert(
         "maxRoleWeight".to_string(),
@@ -177,7 +164,7 @@ fn resource_entity(uid: EntityUid, domain: &str) -> Entity {
 
 #[cfg(test)]
 mod tests {
-    use super::{can_edit, can_read};
+    use super::is_allowed;
     use claims_schema::{ClaimsPayload, Membership};
     use serde::Deserialize;
 
@@ -233,18 +220,14 @@ mod tests {
         assert!(cases.iter().any(|case| case.action == "Read"));
         assert!(cases.iter().any(|case| case.action == "Edit"));
         for case in cases {
-            let decide = if case.action == "Read" {
-                can_read
-            } else {
-                can_edit
-            };
             let memberships: Vec<(&str, &str)> = case
                 .memberships
                 .iter()
                 .map(|membership| (membership.domain.as_str(), membership.role.as_str()))
                 .collect();
-            let allowed = decide(
+            let allowed = is_allowed(
                 &claims_with(&memberships),
+                &case.action,
                 std::slice::from_ref(&case.domain),
             );
             assert_eq!(
@@ -259,11 +242,19 @@ mod tests {
     #[test]
     fn staff_of_any_one_of_the_buildings_domains_may_edit() {
         let staff = claims_with(&[("eng", "business_staff")]);
-        assert!(can_edit(&staff, &["sales".to_string(), "eng".to_string()]));
+        assert!(is_allowed(
+            &staff,
+            "Edit",
+            &["sales".to_string(), "eng".to_string()]
+        ));
     }
 
     #[test]
     fn nobody_may_edit_a_building_with_no_domains() {
-        assert!(!can_edit(&claims_with(&[("eng", "business_admin")]), &[]));
+        assert!(!is_allowed(
+            &claims_with(&[("eng", "business_admin")]),
+            "Edit",
+            &[]
+        ));
     }
 }

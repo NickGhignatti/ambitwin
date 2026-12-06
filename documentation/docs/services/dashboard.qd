@@ -59,13 +59,13 @@ The layout is flat on purpose. There are no domain rules worth layers, so there 
 |---|---|
 | `src/main.rs` | Start-up: connect MongoDB, fill the `DashMap`, start the tunnel, serve HTTP |
 | `src/state.rs` | `AppState`: the shared `DashMap` and the MongoDB collection |
-| `src/models.rs` | `PreferenceDocument`. Re-exports `MetricContract` and `MetricsDiscoveryResponse` from `telemetry-schema` |
+| `src/models.rs` | `PreferenceDocument` |
 | `src/api/dashboard.rs` | `GET /`: the catalog |
 | `src/api/data.rs` | `GET` and `POST /preferences/{building_id}` |
 | `src/api/cards.rs` | `GET` and `PUT /preferences/{building_id}/cards` |
 | `src/api/init.rs` | `POST /preferences/init/{building_id}`: the starting columns |
-| `src/tunnel.rs` | `start_telemetry_tunnel`, `listen_and_fanout`, `resolve_channel`, `process_and_publish` |
-| `src/infra/db.rs` | `connect`, `load_all`, `upsert_preference`, `upsert_cards` |
+| `src/tunnel.rs` | `start_telemetry_tunnel`, `relay`, `resolve_channel`, `process_and_publish` |
+| `src/infra/db.rs` | `connect`, `load_all`, `upsert_columns`, `upsert_cards` |
 | `src/infra/discovery.rs` | `discover_services`: reads every `*_METRICS_URL` |
 | `src/infra/claims.rs` | The `GatewayClaims` extractor |
 | `src/infra/authz.rs` | `require_read`, `require_edit`: Cedar `Read` / `Edit` on a building's domains |
@@ -79,18 +79,18 @@ The layout is flat on purpose. There are no domain rules worth layers, so there 
 ```rust
 #[derive(Clone)]
 pub struct AppState {
-    pub building_preferences: Arc<DashMap<String, Vec<String>>>,
+    pub building_columns: Arc<DashMap<String, Vec<String>>>,
     pub building_cards: Arc<DashMap<String, Vec<String>>>,
-    pub mongo_col: Collection<PreferenceDocument>,
+    pub preferences_collection: Collection<PreferenceDocument>,
     pub twin: TwinDirectory,
 }
 ```
 
 `AppState` is what every handler and the tunnel share.
 
-- `building_preferences` maps a building id to its column names, for example `"b1" -> ["room_name", "temperature"]`. `DashMap` lets many requests read and write at once. `Arc` lets all of them hold the same one.
-- `building_cards` maps a building id to its cards, in order. A building nobody customised is simply missing. It is a second map, not a field of the first, because the tunnel only reads `building_preferences`.
-- `mongo_col` is the handle to the MongoDB collection.
+- `building_columns` maps a building id to its column names, for example `"b1" -> ["room_name", "temperature"]`. `DashMap` lets many requests read and write at once. `Arc` lets all of them hold the same one.
+- `building_cards` maps a building id to its cards, in order. A building nobody customised is simply missing. It is a second map, not a field of the first, because the tunnel only reads `building_columns`.
+- `preferences_collection` is the handle to the MongoDB collection.
 - `twin` asks `digital-twin` who owns a building, before a save.
 - `#[derive(Clone)]` means copying an `AppState` is cheap: the `Arc` just adds one more owner, it does **not** copy the map. A test confirms it: a clone sees what the original inserts.
 
@@ -110,10 +110,11 @@ pub struct PreferenceDocument {
 One MongoDB document per building, holding both lists. `cards` is an `Option`: `None` means "nobody chose", which is not the same as an empty strip. `#[serde(default)]` on both lists lets a document that only ever had the other one still load. MongoDB wants the key `_id`, so `rename` maps the Rust field `id` to it. `skip_serializing_if = "Option::is_none"` means "when `id` is `None`, leave `_id` out", so MongoDB makes one itself when it first stores the document.
 
 ```rust
-pub use telemetry_schema::{MetricContract, MetricsDiscoveryResponse};
+// src/api/dashboard.rs
+use telemetry_schema::{MetricContract, MetricsDiscoveryResponse};
 ```
 
-The catalog types are **not** defined here. They come from the shared `telemetry-schema` crate, the same one `telemetry` uses to build its `/contracts` answer. This is on purpose: once, the field names in two copies drifted apart and the catalog came back empty at runtime. With one shared definition, drift is a compile error.
+The catalog types are **not** defined here, and the catalog code imports them straight from their crate, so a reader sees where they live. They come from the shared `telemetry-schema` crate, the same one `telemetry` uses to build its `/contracts` answer. This is on purpose: once, the field names in two copies drifted apart and the catalog came back empty at runtime. With one shared definition, drift is a compile error.
 
 ---
 
@@ -123,7 +124,7 @@ The catalog types are **not** defined here. They come from the shared `telemetry
 let mongo_uri =
     env::var("MONGO_URI").unwrap_or_else(|_| "mongodb://localhost:27017".to_string());
 
-let col = infra::db::connect(&mongo_uri)
+let collection = infra::db::connect(&mongo_uri)
     .await
     .expect("Failed to connect to MongoDB");
 ```
@@ -131,8 +132,8 @@ let col = infra::db::connect(&mongo_uri)
 Read the address (with a local default) and connect. `expect` means "crash with this message if it fails". A service that cannot reach its database should not pretend to run.
 
 ```rust
-let state = AppState::new(col.clone());
-for doc in infra::db::load_all(&col)
+let state = AppState::new(collection.clone(), twin_url);
+for doc in infra::db::load_all(&collection)
     .await
     .expect("Failed to load preferences from MongoDB")
 {
@@ -140,7 +141,7 @@ for doc in infra::db::load_all(&col)
         state.building_cards.insert(doc.building_id.clone(), cards);
     }
     state
-        .building_preferences
+        .building_columns
         .insert(doc.building_id, doc.allowed_columns);
 }
 ```
@@ -150,16 +151,15 @@ Make the empty maps, then read **every** saved document from MongoDB and put eac
 ```rust
 let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1/".to_string());
 
-// Start the background telemetry tunnel
-tunnel::start_telemetry_tunnel(&redis_url, state.clone()).await;
+tunnel::start_telemetry_tunnel(redis_url, state.clone());
 ```
 
-Start the tunnel. It receives its own clone of the state, so it sees the same notebook as the HTTP handlers.
+Start the tunnel. It receives its own clone of the state, so it sees the same notebook as the HTTP handlers. It returns at once: Redis being down does not hold up start-up.
 
 ```rust
 let app = Router::new()
     .route("/health", get(infra::metrics::health))
-    .route("/", get(api::dashboard::get_dashboard_tables))
+    .route("/", get(api::dashboard::get_metric_catalog))
     .route(
         "/preferences/{building_id}",
         get(api::data::get_preferences).post(api::data::update_preferences),
@@ -180,20 +180,17 @@ The router. `.with_state(state)` hands the shared `AppState` to every handler th
 
 ```rust
 let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
-if let Ok(listener) = TcpListener::bind(format!("0.0.0.0:{port}")).await {
-    info!("Contracts Service started on port {port}");
-    if let Err(e) = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-    {
-        error!("Failed to serve: {e}");
-    }
-} else {
-    error!("Failed to bind to port {port}");
-}
+let listener = TcpListener::bind(format!("0.0.0.0:{port}")).await?;
+info!("dashboard listening on port {port}");
+axum::serve(listener, app)
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
+Ok(())
 ```
 
-Listen on all interfaces. `with_graceful_shutdown` waits for `Ctrl+C` or `SIGTERM` (`shutdown_signal`) and lets running requests finish. (The log line still says "Contracts Service": the service used to have that name.)
+Listen on all interfaces. `with_graceful_shutdown` waits for `Ctrl+C` or `SIGTERM` (`shutdown_signal`) and lets running requests finish. `main` returns `anyhow::Result`, so a port already taken or a server that stops on an error ends the process with exit code `1` and the reason, not a clean `0`.
+
+**Example.** An old `cargo run` still holds port 3000. The new `dashboard` prints `Error: Address already in use (os error 98)` and exits `1`, so compose and Kubernetes show a failure, not a stop.
 
 .mermaid
     sequenceDiagram
@@ -213,19 +210,19 @@ Listen on all interfaces. `with_graceful_shutdown` waits for `Ctrl+C` or `SIGTER
         Mo-->>M: one document per building
         M->>S: insert building_id and allowed_columns for each
         M->>T: start_telemetry_tunnel(REDIS_URL, state)
+        T->>T: tokio::spawn(loop around relay)
         T->>R: open a pub/sub connection and a publish connection
-        T->>T: tokio::spawn(listen_and_fanout)
         M->>M: bind 0.0.0.0:PORT, axum::serve with graceful shutdown
 
 | Step | If it fails | Result |
 |---|---|---|
 | 1 to 3 | MongoDB down, index refused | Panic: `Failed to connect to MongoDB`. The pod restarts |
 | 5 to 7 | Read fails | Panic: `Failed to load preferences from MongoDB` |
-| 9 to 10 | Redis down | Logged, and the tunnel function returns. HTTP still starts, but **no tick is forwarded** until a restart |
-| 12 | Port taken | Logged: `Failed to bind to port` |
+| 11 | Redis down | Logged, and retried every second. HTTP starts anyway; ticks flow once Redis answers |
+| 12 | Port taken | Exit `1`: `Error: Address already in use` |
 
 - The `DashMap` is full before the first request arrives. After a restart, it shows what MongoDB holds, nothing more.
-- The tunnel never reconnects. A Redis restart after start-up stops the live feed until `dashboard` restarts.
+- The tunnel reconnects. A Redis restart stops the live feed for about a second, plus the time Redis takes to come back.
 
 ---
 
@@ -233,20 +230,20 @@ Listen on all interfaces. `with_graceful_shutdown` waits for `Ctrl+C` or `SIGTER
 
 ```rust
 pub async fn connect(uri: &str) -> anyhow::Result<Collection<PreferenceDocument>> {
-    let opts = ClientOptions::parse(uri).await?;
-    let client = Client::with_options(opts)?;
-    let col = client
+    let options = ClientOptions::parse(uri).await?;
+    let client = Client::with_options(options)?;
+    let collection = client
         .database("ambitwin")
         .collection::<PreferenceDocument>("preferences");
 
-    // Unique index: enforces one document per building at the database level.
+    // one document per building: the `$set` upserts rely on it
     let index = IndexModel::builder()
         .keys(doc! { "building_id": 1 })
         .options(IndexOptions::builder().unique(true).build())
         .build();
-    col.create_index(index).await?;
+    collection.create_index(index).await?;
 
-    Ok(col)
+    Ok(collection)
 }
 ```
 
@@ -254,9 +251,9 @@ The database name `ambitwin` and the collection name `preferences` are **fixed i
 
 ```rust
 pub async fn load_all(
-    col: &Collection<PreferenceDocument>,
+    collection: &Collection<PreferenceDocument>,
 ) -> anyhow::Result<Vec<PreferenceDocument>> {
-    let cursor = col.find(doc! {}).await?;
+    let cursor = collection.find(doc! {}).await?;
     Ok(cursor.try_collect().await?)
 }
 ```
@@ -264,20 +261,20 @@ pub async fn load_all(
 `find(doc! {})` is "match everything". `try_collect` drains the cursor into a `Vec`. An empty collection gives an empty `Vec`, not an error.
 
 ```rust
-pub async fn upsert_preference(
-    col: &Collection<PreferenceDocument>,
+pub async fn upsert_columns(
+    collection: &Collection<PreferenceDocument>,
     building_id: &str,
     allowed_columns: &[String],
 ) -> anyhow::Result<()> {
-    set_field(col, building_id, doc! { "allowed_columns": allowed_columns }).await
+    set_field(collection, building_id, doc! { "allowed_columns": allowed_columns }).await
 }
 
 pub async fn upsert_cards(/* same arguments */ cards: &[String]) -> anyhow::Result<()> {
-    set_field(col, building_id, doc! { "cards": cards }).await
+    set_field(collection, building_id, doc! { "cards": cards }).await
 }
 
-async fn set_field(col: &Collection<PreferenceDocument>, building_id: &str, field: Document) -> anyhow::Result<()> {
-    col.update_one(doc! { "building_id": building_id }, doc! { "$set": field })
+async fn set_field(collection: &Collection<PreferenceDocument>, building_id: &str, field: Document) -> anyhow::Result<()> {
+    collection.update_one(doc! { "building_id": building_id }, doc! { "$set": field })
         .upsert(true)
         .await?;
     Ok(())
@@ -334,27 +331,25 @@ pub async fn get_preferences(
     claims: GatewayClaims,
     Path(building_id): Path<String>,
     State(state): State<AppState>,
-) -> Response {
-    if let Err(status) = require_read(&state.twin, &claims, &building_id).await {
-        return status.into_response();
-    }
-    match state.building_preferences.get(&building_id) {
-        Some(columns) => (
-            StatusCode::OK,
-            Json(GetPreferencesResponse {
-                building_id,
-                allowed_columns: columns.clone(),
-            }),
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
+) -> Result<Json<GetPreferencesResponse>, StatusCode> {
+    require_read(&state.twin, &claims, &building_id).await?;
+    let allowed_columns = state
+        .building_columns
+        .get(&building_id)
+        .ok_or(StatusCode::NOT_FOUND)?
+        .clone();
+    Ok(Json(GetPreferencesResponse {
+        building_id,
+        allowed_columns,
+    }))
 }
 ```
 
 The handler's arguments are its inputs, and Axum fills them in order. `claims` is the check from above. `Path` is the `{building_id}` from the URL. `State` is the shared notebook.
 
 First `require_read`: may this caller see this building? No: `403`. `digital-twin` cannot say: `503` (see *Who may read and save*). Then look the building up in memory. Found: `200` with the columns. Not found: `404`. MongoDB is never asked.
+
+The `?` after `require_read` and after `ok_or` means "on an error, stop here and answer with that status". Axum turns the `Result` into the reply: `Ok(Json(...))` is `200` with the body, `Err(status)` is that status with no body.
 
 ### Saving
 
@@ -364,31 +359,28 @@ pub async fn update_preferences(
     State(state): State<AppState>,
     Path(building_id): Path<String>,
     Json(payload): Json<UpdatePreferencesRequest>,
-) -> Response {
-    if let Err(status) = require_edit(&state.twin, &claims, &building_id).await {
-        return status.into_response();
-    }
+) -> Result<Json<UpdatePreferencesResponse>, StatusCode> {
+    require_edit(&state.twin, &claims, &building_id).await?;
     let column_count = payload.allowed_columns.len();
 
     state
-        .building_preferences
+        .building_columns
         .insert(building_id.clone(), payload.allowed_columns.clone());
-
-    let col = state.mongo_col.clone();
-    let bid = building_id.clone();
-    tokio::spawn(async move {
-        if let Err(e) = db::upsert_preference(&col, &bid, &payload.allowed_columns).await {
-            log::error!("Failed to persist preference for {bid}: {e}");
-        }
-    });
 
     let response = UpdatePreferencesResponse {
         status: "success".to_string(),
-        building_id,
+        building_id: building_id.clone(),
         active_columns: column_count,
     };
-
-    (StatusCode::OK, Json(response)).into_response()
+    let collection = state.preferences_collection.clone();
+    tokio::spawn(async move {
+        if let Err(error) =
+            db::upsert_columns(&collection, &building_id, &payload.allowed_columns).await
+        {
+            log::error!("Failed to persist preference for {building_id}: {error}");
+        }
+    });
+    Ok(Json(response))
 }
 ```
 
@@ -413,7 +405,7 @@ In order:
         A->>A: GatewayClaims, then update_preferences
         A->>A: require_edit: ask digital-twin for b1's domains, run Cedar Edit
         A->>S: insert b1 with the 3 columns
-        A->>A: tokio::spawn(upsert_preference)
+        A->>A: tokio::spawn(upsert_columns)
         A-->>C: 200 {"status":"success","building_id":"b1","active_columns":3}
         A->>Mo: find_one_and_replace building_id b1, upsert
         Note over A,Mo: a failure here is only logged
@@ -450,21 +442,21 @@ A building's columns and cards are part of that building, so the same rules guar
 `dashboard` knows who is asking (the claims), but not which domains a building belongs to. Only `digital-twin` knows that, so `dashboard` asks it on every read and save, with the caller's own claims header:
 
 ```rust
-pub async fn require_read(twin, claims, building_id) -> Result<(), StatusCode> { require(twin, claims, building_id, can_read).await }
-pub async fn require_edit(twin, claims, building_id) -> Result<(), StatusCode> { require(twin, claims, building_id, can_edit).await }
+pub async fn require_read(twin, claims, building_id) -> Result<(), StatusCode> { require(twin, claims, building_id, "Read").await }
+pub async fn require_edit(twin, claims, building_id) -> Result<(), StatusCode> { require(twin, claims, building_id, "Edit").await }
 
-async fn require(twin: &TwinDirectory, claims: &GatewayClaims, building_id: &str, is_allowed: fn(&ClaimsPayload, &[String]) -> bool) -> Result<(), StatusCode> {
+async fn require(twin: &TwinDirectory, claims: &GatewayClaims, building_id: &str, action: &str) -> Result<(), StatusCode> {
     let domains = twin
         .domains_of(building_id, &claims.raw)
         .await
         .map_err(|error| { /* logged */ StatusCode::SERVICE_UNAVAILABLE })?;
-    if is_allowed(&claims.payload, &domains) { Ok(()) } else { Err(StatusCode::FORBIDDEN) }
+    if is_allowed(&claims.payload, action, &domains) { Ok(()) } else { Err(StatusCode::FORBIDDEN) }
 }
 ```
 
 1. `TwinDirectory::domains_of` (`infra/twin.rs`) sends `GET {DIGITAL_TWIN_URL}/domain/{building}`, the same lookup `telemetry`, `notification` and `socket` use. 2 s timeout: a hung `digital-twin` raises no error, and the save would hang with it.
 2. `digital-twin` down, slow or answering an error: `503`. Never allow on doubt.
-3. `can_read` / `can_edit` (`infra/authz.rs`) run the shared Cedar bundle from `backend/libs/auth-policy` once per domain. Any one allowed is enough.
+3. `is_allowed` (`infra/authz.rs`) runs the shared Cedar bundle from `backend/libs/auth-policy` once per domain, with the action `Read` or `Edit`. Any one allowed is enough. A Cedar request that cannot be built is logged and counts as a deny.
 4. An unknown building has no domains, so nobody may read or edit it: `403`, not `404`.
 
 | Caller | `b1` belongs to | Answer |
@@ -489,37 +481,31 @@ pub async fn init_building_preferences(
     claims: GatewayClaims,
     Path(building_id): Path<String>,
     State(state): State<AppState>,
-) -> StatusCode {
-    if let Err(status) = require_edit(&state.twin, &claims, &building_id).await {
-        return status;
-    }
-    let mut is_new = false;
-    state
-        .building_preferences
-        .entry(building_id.clone())
-        .or_insert_with(|| {
-            is_new = true;
-            DEFAULT_COLUMNS.iter().map(|s| s.to_string()).collect()
-        });
+) -> Result<StatusCode, StatusCode> {
+    require_edit(&state.twin, &claims, &building_id).await?;
+    let dashmap::Entry::Vacant(slot) = state.building_columns.entry(building_id.clone()) else {
+        return Ok(StatusCode::OK);
+    };
+    let defaults: Vec<String> = DEFAULT_COLUMNS
+        .iter()
+        .map(|column| column.to_string())
+        .collect();
+    slot.insert(defaults.clone());
 
-    if is_new {
-        let defaults: Vec<String> = DEFAULT_COLUMNS.iter().map(|s| s.to_string()).collect();
-        let col = state.mongo_col.clone();
-        tokio::spawn(async move {
-            if let Err(e) = db::upsert_preference(&col, &building_id, &defaults).await {
-                log::error!("Failed to persist init preference for {building_id}: {e}");
-            }
-        });
-    }
-
-    StatusCode::OK
+    let collection = state.preferences_collection.clone();
+    tokio::spawn(async move {
+        if let Err(error) = db::upsert_columns(&collection, &building_id, &defaults).await {
+            log::error!("Failed to persist init preference for {building_id}: {error}");
+        }
+    });
+    Ok(StatusCode::OK)
 }
 ```
 
 1. `require_edit`, as for a save: an entry makes the tunnel forward the building's ticks, so only someone who may edit the building can create one. `digital-twin` calls with the creator's claims, and the creator already had to be an editor to register the building. Refused: `403`, `digital-twin` cannot say: `503`, and nothing is stored.
-2. `entry(…).or_insert_with(…)` is one atomic step: "if this building has no entry, run the closure and store what it returns". The closure runs **only** when the key is missing, and sets `is_new = true` on the way.
-3. A new building gets `room_name` and `room_max_occupancy`, and the same fire-and-forget MongoDB write as a save.
-4. A building that already had columns is left alone, and nothing is written.
+2. `entry(…)` locks the building's slot and says whether it was there: `Occupied` or `Vacant`. Checking and filling are one step, so two calls at the same moment cannot both fill it.
+3. `Occupied`: the building already had columns. Leave them alone, write nothing, answer `200`.
+4. `Vacant`: build the default list **once**, `room_name` and `room_max_occupancy`. The same list goes into the slot and to the fire-and-forget MongoDB write, as for a save.
 
 Calling it twice is safe: the second call finds the entry and does nothing.
 
@@ -533,9 +519,10 @@ Calling it twice is safe: the second call finds the entry and does nothing.
         Tw->>I: POST /preferences/init/b1, creator's claims
         I->>Tw: GET /domain/b1, creator's claims
         Tw-->>I: ["eng"], creator is an editor there
-        I->>S: entry(b1), or_insert_with(DEFAULT_COLUMNS)
+        I->>S: entry(b1): Vacant or Occupied?
         alt b1 was not there
-            I->>I: tokio::spawn(upsert_preference)
+            I->>S: insert DEFAULT_COLUMNS
+            I->>I: tokio::spawn(upsert_columns)
             I->>Mo: upsert ["room_name","room_max_occupancy"]
         else b1 already had columns
             I->>I: keep them, write nothing
@@ -555,30 +542,24 @@ The strip of summary cards above the table: rooms, average temperature, occupanc
 
 ```rust
 // GET /preferences/{building_id}/cards
-pub async fn get_cards(claims: GatewayClaims, Path(building_id): Path<String>, State(state): State<AppState>) -> Response {
-    if let Err(status) = require_read(&state.twin, &claims, &building_id).await {
-        return status.into_response();
-    }
-    match state.building_cards.get(&building_id) {
-        Some(cards) => Json(CardsBody { cards: cards.clone() }).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
+pub async fn get_cards(claims: GatewayClaims, Path(building_id): Path<String>, State(state): State<AppState>) -> Result<Json<CardsBody>, StatusCode> {
+    require_read(&state.twin, &claims, &building_id).await?;
+    let cards = state.building_cards.get(&building_id).ok_or(StatusCode::NOT_FOUND)?.clone();
+    Ok(Json(CardsBody { cards }))
 }
 ```
 
 `404` here is not an error: it means nobody chose cards for this building yet. The browser then shows its default: `rooms`, every catalog metric the building has readings for, then `alerts`. The default is computed, never saved, so a new sensor shows up by itself until someone customises the strip.
 
 ```rust
-// PUT /preferences/{building_id}/cards
-if let Err(status) = require_edit(&state.twin, &claims, &building_id).await {
-    return status.into_response();
-}
+// PUT /preferences/{building_id}/cards, answers Result<StatusCode, (StatusCode, String)>
+require_edit(&state.twin, &claims, &building_id).await.map_err(|status| (status, String::new()))?;
 if let Some(problem) = find_problem(&body.cards) {
-    return (StatusCode::BAD_REQUEST, problem).into_response();
+    return Err((StatusCode::BAD_REQUEST, problem));
 }
 state.building_cards.insert(building_id.clone(), body.cards.clone());
 tokio::spawn(async move { db::upsert_cards(&collection, &building_id, &body.cards).await /* error logged */ });
-StatusCode::NO_CONTENT.into_response()
+Ok(StatusCode::NO_CONTENT)
 ```
 
 Same shape as saving columns: `Read` to see them, `Edit` to change them (see *Who may read and save*), memory first, MongoDB in the background, so `204` does not promise the write survived. One difference: the list **is** checked before anything is stored.
@@ -624,97 +605,74 @@ A catalog entry with no `aggregation` (`room_name`, `room_max_occupancy` from `d
 The column picker needs to know which metrics exist. `dashboard` does not know: it asks the services that do.
 
 ```rust
-pub fn discover_services() -> Vec<String> {
-    let mut services = vec![];
-    for (key, value) in std::env::vars() {
-        if !key.ends_with("_METRICS_URL") {
-            continue;
-        }
-        services.push(value);
-    }
-    services
+pub fn discover_services(variables: impl Iterator<Item = (String, String)>) -> Vec<String> {
+    variables
+        .filter(|(name, _)| name.ends_with("_METRICS_URL"))
+        .map(|(_, url)| url)
+        .collect()
 }
 ```
+
+The handler calls it as `discover_services(std::env::vars())`. The variables come in as an argument so a test can hand in its own list. Writing the real environment from a test is unsafe: `cargo test` runs tests on parallel threads, and one thread writing the environment while another reads it can crash the process.
 
 Look at every environment variable. Each one whose **name** ends in `_METRICS_URL` is a source, and its **value** is the address. Today: `SENSOR_METRICS_URL=http://telemetry:3000` and `TWIN_METRICS_URL=http://digital-twin:3000`, in both compose and Kubernetes. A new source is a new variable, not a code change.
 
 ```rust
-async fn collect_metrics(services: Vec<String>) -> Vec<MetricContract> {
-    let client = match reqwest::Client::builder()
+// one pool for every request; a hung source cannot stall the catalog past 2 s
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            error!("Failed to build HTTP client: {e}");
+        .expect("reqwest client builds")
+});
+
+/// One source's `/contracts`, with `source` filled when missing; empty when it cannot be read.
+async fn fetch_service_metrics(service_url: &str) -> Vec<MetricContract> {
+    let url = format!("{service_url}/contracts");
+    let answer: reqwest::Result<MetricsDiscoveryResponse> =
+        async { CLIENT.get(&url).send().await?.json().await }.await;
+    let (metrics, default_source) = match answer {
+        Ok(MetricsDiscoveryResponse::ServiceContract(contract)) => {
+            (contract.metrics, contract.service)
+        }
+        Ok(MetricsDiscoveryResponse::Metrics(metrics)) => (metrics, service_url.to_string()),
+        Err(error) => {
+            error!("cannot read metrics from {url}: {error}");
             return Vec::new();
         }
     };
-
-    let fetches = services.into_iter().map(|service| {
-        let client = client.clone(); // cheap: Arc clone, shares the pool
-        async move { fetch_service_metrics(&client, &service).await }
-    });
-    let per_service: Vec<Vec<MetricContract>> = join_all(fetches).await;
-
-    let mut possible_metrics: Vec<MetricContract> = Vec::new();
-    for metrics in per_service {
-        for metric in metrics {
-            push_unique_metric(&mut possible_metrics, metric);
-        }
-    }
-    possible_metrics
+    metrics
+        .into_iter()
+        .map(|mut metric| {
+            metric.source.get_or_insert_with(|| default_source.clone());
+            metric
+        })
+        .collect()
 }
 ```
 
-1. One HTTP client with a hard **2 second timeout** per request. Without a timeout, a hung service would hang the whole page, with no error.
-2. `join_all` runs all the fetches **at the same time**. The total wait is about the slowest one, not the sum.
-3. Merge the answers one after another (the merge depends on order), skipping duplicates.
+1. One HTTP client for the whole process, made on first use (`LazyLock`). Its connections stay open between requests, so ten people opening the dashboard reuse the same two connections instead of making twenty.
+2. A hard **2 second timeout** per request. Without a timeout, a hung service would hang the whole page, with no error.
+3. One source, three outcomes. Unreachable, slow or not parseable: log `cannot read metrics from …` and return an empty list. Parseable, in one of **two accepted shapes**:
+    - An object `{"service": "telemetry", "metrics": [...]}`: any metric without a `source` gets the service name.
+    - A bare list `[...]`: any metric without a `source` gets the URL.
+
+Either way every metric ends up with a `source`, so the picker can say where it comes from. A metric that already names its `source` keeps it.
 
 ```rust
-async fn fetch_service_metrics(client: &reqwest::Client, service: &str) -> Vec<MetricContract> {
-    let url = format!("{service}/contracts");
-    let res = match client.get(&url).send().await {
-        Ok(res) => res,
-        Err(e) => {
-            error!("Failed to reach {url}: {e}");
-            return Vec::new();
-        }
-    };
-    match res.json::<MetricsDiscoveryResponse>().await {
-        Ok(MetricsDiscoveryResponse::ServiceContract(sc)) => sc
-            .metrics
-            .into_iter()
-            .map(|mut m| {
-                if m.source.is_none() {
-                    m.source = Some(sc.service.clone());
-                }
-                m
-            })
-            .collect(),
-        Ok(MetricsDiscoveryResponse::Metrics(metrics)) => metrics
-            .into_iter()
-            .map(|mut m| {
-                if m.source.is_none() {
-                    m.source = Some(service.to_string());
-                }
-                m
-            })
-            .collect(),
-        Err(e) => {
-            error!("Failed to deserialize metrics from {url}: {e}");
-            Vec::new()
-        }
+async fn collect_metrics(service_urls: Vec<String>) -> Vec<MetricContract> {
+    let per_service = join_all(service_urls.iter().map(|url| fetch_service_metrics(url))).await;
+    // merged in source order: the first copy of a duplicate wins
+    let mut catalog = Vec::new();
+    for metric in per_service.into_iter().flatten() {
+        push_unique_metric(&mut catalog, metric);
     }
+    catalog
 }
 ```
 
-One source, three outcomes. Unreachable or slow: log it, return an empty list. Not parseable: log it, return an empty list. Parseable, in one of **two accepted shapes**:
-
-- An object `{"service": "telemetry", "metrics": [...]}`: any metric without a `source` gets the service name.
-- A bare list `[...]`: any metric without a `source` gets the URL.
-
-Either way every metric ends up with a `source`, so the picker can say where it comes from.
+1. `join_all` runs all the fetches **at the same time**. The total wait is about the slowest one, not the sum.
+2. Merge the answers one after another (the merge depends on order), skipping duplicates.
 
 ```rust
 fn push_unique_metric(possible_metrics: &mut Vec<MetricContract>, metric: MetricContract) {
@@ -735,9 +693,9 @@ Two metrics are "the same" when `kind`, `interface` **and** `source` all match. 
 .mermaid
     flowchart TD
         U["one source URL"] --> G{"GET /contracts answers in 2 s?"}
-        G -- no --> L1["log Failed to reach, empty list"]
+        G -- no --> L1["log cannot read metrics, empty list"]
         G -- yes --> P{"body parses as MetricsDiscoveryResponse?"}
-        P -- no --> L2["log Failed to deserialize, empty list"]
+        P -- no --> L2["log cannot read metrics, empty list"]
         P -- "object {service, metrics}" --> S1["source = service, when missing"]
         P -- "bare list" --> S2["source = the URL, when missing"]
         S1 --> D{"same kind, interface and source already in the list?"}
@@ -748,7 +706,7 @@ Two metrics are "the same" when `kind`, `interface` **and** `source` all match. 
 - The catalog is fetched on **every** request. Nothing is cached.
 - A failed source never fails the request: the answer is `200` with fewer metrics. The only trace is the log line.
 
-**Example.** `digital-twin` hangs. After 2 seconds its fetch gives up. The client gets `200` with the metrics of `telemetry` only, and the log says `Failed to reach http://digital-twin:3000/contracts`.
+**Example.** `digital-twin` hangs. After 2 seconds its fetch gives up. The client gets `200` with the metrics of `telemetry` only, and the log says `cannot read metrics from http://digital-twin:3000/contracts: …`.
 
 For the shapes and parsing rules, see [Telemetry Schema, the metric catalog](../packages/telemetry-schema.qd).
 
@@ -758,86 +716,66 @@ For the shapes and parsing rules, see [Telemetry Schema, the metric catalog](../
 
 The core of the second job. It starts as a background task and then lives forever.
 
-### Opening the connections
+### Staying connected
 
 ```rust
-pub async fn start_telemetry_tunnel(redis_url: &str, state: AppState) {
-    let client = match redis::Client::open(redis_url) {
-        Ok(c) => c,
-        Err(e) => {
-            info!("Failed to create Redis client: {}", e);
-            return;
-        }
-    };
+const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
-    // Connection for Subscribing
-    let pubsub_conn = match client.get_async_pubsub().await {
-        // … on error: log and return
-    };
-
-    // Connection for Publishing
-    let publish_conn = match client.get_multiplexed_async_connection().await {
-        // … on error: log and return
-    };
-
+pub fn start_telemetry_tunnel(redis_url: String, state: AppState) {
     tokio::spawn(async move {
-        listen_and_fanout(pubsub_conn, publish_conn, state).await;
+        loop {
+            if let Err(error) = relay(&redis_url, &state).await {
+                error!("telemetry tunnel: {error}");
+            }
+            tokio::time::sleep(RECONNECT_DELAY).await;
+        }
     });
 }
 ```
 
-**Two** connections, on purpose. In Redis, a connection that has subscribed to a channel can do nothing else. So one connection only listens, and a second one publishes. The publishing one is *multiplexed*: many tasks can use clones of it at the same time.
+The function starts a background task and returns at once, so `main` does not wait for Redis. The task is an endless loop around `relay`. Whatever stops `relay` — Redis not up yet at start-up, a refused connection, Redis restarting and closing the subscription — the loop logs it, waits 1 second, and starts again.
 
-If any step fails, the function logs it and returns. It does not panic and it does not retry.
+**Example.** Redis restarts at 10:00:00. The subscription closes, `relay` returns, and the log says `telemetry subscription ended, reconnecting`. At 10:00:01 the loop tries again. If Redis is back, ticks flow again; if not, `relay` fails, the log says `telemetry tunnel: …`, and the loop tries at 10:00:02. Ticks published while the tunnel was away are lost: Redis pub/sub keeps nothing for a listener that is not there.
 
 ### The hot loop
 
 ```rust
-async fn listen_and_fanout(
-    mut pubsub: redis::aio::PubSub,
-    publish_conn: MultiplexedConnection,
-    state: AppState,
-) {
-    if let Err(e) = pubsub.subscribe(RAW_CHANNEL).await {
-        info!("Failed to subscribe to {}: {}", RAW_CHANNEL, e);
-        return;
-    }
+async fn relay(redis_url: &str, state: &AppState) -> redis::RedisResult<()> {
+    let client = redis::Client::open(redis_url)?;
+    let mut publish_connection = client.get_multiplexed_async_connection().await?;
+    let mut pubsub = client.get_async_pubsub().await?;
+    pubsub.subscribe(RAW_CHANNEL).await?;
     let mut stream = pubsub.on_message();
 
-    // Hot loop: Awaits raw telemetry
-    while let Some(msg) = stream.next().await {
-        let payload: String = match msg.get_payload() {
-            Ok(p) => p,
-            Err(_) => {
-                continue;
-            }
+    while let Some(message) = stream.next().await {
+        let Ok(payload) = message.get_payload::<String>() else {
+            continue;
         };
 
         let envelope: TelemetryEnvelope = match serde_json::from_str(&payload) {
             Ok(envelope) => envelope,
-            Err(e) => {
-                info!("Raw telemetry is not a tick envelope, skipping: {e}");
+            Err(error) => {
+                info!("Raw telemetry is not a tick envelope, skipping: {error}");
                 continue;
             }
         };
 
-        let state_clone = state.clone();
-        let pub_conn_clone = publish_conn.clone();
-
-        // Spawn a Tokio task for the fan-out.
-        // This ensures the ingestion stream is NEVER blocked by processing time.
-        task::spawn(async move {
-            process_and_publish(envelope, payload, state_clone, pub_conn_clone).await;
-        });
+        // in line, not spawned: one building's ticks keep their order
+        process_and_publish(&envelope, payload, state, &mut publish_connection).await?;
     }
+    warn!("telemetry subscription ended, reconnecting");
+    Ok(())
 }
 ```
 
-1. Subscribe to `RAW_CHANNEL` (the name comes from `telemetry-schema`, never typed twice).
+**Two** connections, on purpose. In Redis, a connection that has subscribed to a channel can do nothing else. So one connection only listens, and a second one publishes. Each `?` hands a failure back to the loop above, which opens both connections again.
+
+1. Open both connections and subscribe to `RAW_CHANNEL` (the name comes from `telemetry-schema`, never typed twice).
 2. For each message, in the loop:
 3. Read it as text. Not text: skip **silently**.
 4. Parse it as a `TelemetryEnvelope`. Not a tick: log it and skip.
-5. Hand the work to a **new task** and go straight back to waiting. A slow publish can never hold up the next message.
+5. Publish it, in line, before reading the next message. Ticks of one building leave in the order they came. A refused publish ends `relay` with an error, so a dead publishing connection is replaced too: Redis would never tell the listening one.
+6. The stream ends only when Redis closes the subscription. Return, and let the loop above reconnect.
 
 Notice what is passed on: the parsed `envelope` (to decide where it goes) **and** the original `payload` text (to send).
 
@@ -846,9 +784,9 @@ Notice what is passed on: the parsed `envelope` (to decide where it goes) **and*
 ```rust
 fn resolve_channel(
     envelope: &TelemetryEnvelope,
-    building_preferences: &DashMap<String, Vec<String>>,
+    building_columns: &DashMap<String, Vec<String>>,
 ) -> Option<String> {
-    if !building_preferences.contains_key(&envelope.building_id) {
+    if !building_columns.contains_key(&envelope.building_id) {
         info!(
             "No preferences found for building {}, skipping",
             envelope.building_id
@@ -856,8 +794,7 @@ fn resolve_channel(
         return None;
     }
 
-    // No metric filtering: every sensor metric a known building emits is forwarded;
-    // which columns the dashboard displays is a client concern.
+    // no metric filter: the client picks which columns to show
     Some(envelope.channel())
 }
 ```
@@ -870,25 +807,19 @@ Despite the name of the old design, there is **no metric filter**. Every metric 
 
 ```rust
 async fn process_and_publish(
-    envelope: TelemetryEnvelope,
+    envelope: &TelemetryEnvelope,
     payload: String,
-    state: AppState,
-    mut publish_conn: MultiplexedConnection,
-) {
+    state: &AppState,
+    publish_connection: &mut MultiplexedConnection,
+) -> redis::RedisResult<()> {
     metrics::EVENTS_RECEIVED.inc();
 
-    let Some(channel) = resolve_channel(&envelope, &state.building_preferences) else {
-        return;
+    let Some(channel) = resolve_channel(envelope, &state.building_columns) else {
+        return Ok(());
     };
 
-    // The tick is relayed exactly as telemetry published it: a reading's
-    // fields belong to whichever plugin produced them, and re-serialising here
-    // would put this service in the way of a shape it has no business knowing.
-    let _: redis::RedisResult<()> = redis::cmd("PUBLISH")
-        .arg(&channel)
-        .arg(payload)
-        .query_async(&mut publish_conn)
-        .await;
+    // sent as received: a reading's fields belong to the plugin that made them
+    publish_connection.publish::<_, _, ()>(&channel, payload).await?;
 
     let ingested_at = envelope.ingested_at_ms;
     let now_ms = std::time::SystemTime::now()
@@ -898,26 +829,27 @@ async fn process_and_publish(
     metrics::FANOUT_LATENCY_MS.observe((now_ms - ingested_at).max(0) as f64);
 
     metrics::EVENTS_PUBLISHED.inc();
+    Ok(())
 }
 ```
 
 1. Count one received tick.
 2. Pick the channel. `None`: stop (the tick is counted as received, not as published).
-3. `PUBLISH` the **original text**, byte for byte. The tick is not parsed into readings and written out again. The readings belong to `telemetry`, and `dashboard` has no business knowing their shape. It needs the building id to route, and that is all.
+3. Publish the **original text**, byte for byte. The tick is not parsed into readings and written out again. The readings belong to `telemetry`, and `dashboard` has no business knowing their shape. It needs the building id to route, and that is all.
 4. Measure how long the tick took since `telemetry` stamped it (`ingestedAtMs`), and record it. `.max(0)` stops a clock that runs a little behind from making a negative number.
-5. Count one published tick. The result of `PUBLISH` is **ignored**: a failed publish is not logged, and still counts as published.
+5. Count one published tick. Only a publish Redis accepted gets here: a refused one returns early with the error, so the counter means what its name says.
 
 .mermaid
     sequenceDiagram
         autonumber
         participant R as Redis
-        participant L as listen_and_fanout
+        participant L as relay
         participant P as process_and_publish
         participant S as DashMap
         R->>L: message on telemetry:raw
         L->>L: get_payload as String, skip if not text
         L->>L: serde_json::from_str into TelemetryEnvelope
-        L->>P: task::spawn(envelope, original text)
+        L->>P: envelope, original text (awaited, in order)
         P->>P: EVENTS_RECEIVED + 1
         P->>S: resolve_channel: contains_key(buildingId)?
         P->>R: PUBLISH telemetry:filtered:{buildingId}, original text
@@ -1010,13 +942,14 @@ just test dashboard-integration   # tests/*.rs against throwaway MongoDB and Red
 | `src/tunnel.rs` | `resolve_channel`: own building's channel. Any metric forwarded. Unknown building dropped. Never another building's channel. A non-tick does not parse |
 | `src/api/data.rs`, `init.rs` | Save stores, overwrites, accepts an empty list. Init gives exactly `room_name` and `room_max_occupancy`. A second init keeps the columns. Init by a non-editor: `403`; `digital-twin` down: `503`; nothing stored either way |
 | `src/api/cards.rs` | No saved cards: `404`. Saved cards keep their order. A card named twice, an empty id or too many cards: `400`, nothing stored. An outsider cannot read them, a customer cannot change them: `403` |
-| `src/api/dashboard.rs` | `push_unique_metric` cases. Both catalog shapes fill `source`. An unparseable, unreachable or slow source is skipped while the others stay |
+| `src/api/dashboard.rs` | A duplicate (same kind, interface and source) is dropped; a different interface or source is kept. Both catalog shapes fill `source`. An unparseable, unreachable or slow source is skipped while the others stay |
 | `src/infra/authz.rs` | Every golden `Read` and `Edit` case of the shared Cedar fixture decides the same here. Staff of any one domain may edit. No domains: nobody |
 | `src/infra/twin.rs` | Asks with the caller's claims and an encoded building id. An error answer is an error, not an empty list |
 | `src/api/data.rs` (access) | Save: staff of another domain, or a customer: `403`, nothing stored. Read: any member `200`, an outsider `403`. `digital-twin` down: `503` for both |
 | `src/infra/claims.rs` | Valid claims. Missing, malformed, no `sub`: `401` |
-| `src/infra/discovery.rs` | Only `*_METRICS_URL` keys are read |
+| `src/infra/discovery.rs` | From a made-up list, only the values of `*_METRICS_URL` names are kept, in order |
 | `tests/tunnel.rs` | Real Redis: a tick republished byte for byte. A building with no columns dropped. A non-tick does not stop the loop |
+| `tests/tunnel_reconnect.rs` | Real Redis: after `CLIENT KILL TYPE pubsub` (the listener) and then `CLIENT KILL TYPE normal` (the publisher), ticks flow again. Own binary, because a kill hits every such client on the server |
 | `tests/db.rs` | Real MongoDB: upsert then load. Upsert replaces. An empty collection is empty, not an error. Saving columns keeps the cards and the other way round. A document with only cards loads with no columns |
 
 How can the unit tests of the handlers run without MongoDB? The MongoDB driver connects **lazily**: building a `Collection` handle opens nothing. And the write is fire and forget, so the handler never waits for it. The test sees the in-memory change and ignores the failed background write. `moon.yml` pins `test` to `cargo test --lib`, so `just test all` passes with nothing running.
@@ -1027,5 +960,4 @@ How can the unit tests of the handlers run without MongoDB? The MongoDB driver c
 
 - **A saved column can be lost.** `200` comes before the MongoDB write, and a failure is only logged.
 - **No delete.** A removed building keeps its entry in MongoDB and in memory, and its ticks keep being forwarded.
-- **The tunnel never reconnects** after a Redis restart, and a failed `PUBLISH` is neither logged nor counted as a failure.
 - **Columns are not validated.** An empty list or a name no service reports is stored as sent.

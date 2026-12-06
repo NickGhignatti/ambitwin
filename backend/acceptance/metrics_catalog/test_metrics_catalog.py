@@ -4,12 +4,12 @@ dashboard's metrics catalog. Not one of the LD-4 acceptance criteria
 — kept in its own folder since it predates LD-4 and covers a different
 concern (metric catalog shape, not dashboard freshness).
 
-The catalog endpoint is actually GET / (get_dashboard_tables in
+The catalog endpoint is actually GET / (get_metric_catalog in
 api/dashboard.rs), not GET /contracts — that route doesn't exist on
 dashboard at all (grepped main.rs's route table directly to
 confirm: /health, /, /preferences/{id}, /preferences/init/{id}, /metrics).
 The old JS test's URL was already stale; this is the corrected version, same
-response shape ({"metrics": [...]}, camelCase fields per models.rs).
+response shape ({"metrics": [...]}, camelCase fields per telemetry_schema).
 """
 
 import httpx
