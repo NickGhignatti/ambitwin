@@ -33,7 +33,7 @@ Standard library only: no outside dependency. `registry` and `provisioner` need 
 | `Membership` | `claims-gateway` `tenancyclient`, `tenancy` `MembershipsFor`, `auth-policy` | Carry memberships between services |
 | `RoleWeights` | `claims-gateway` `exchange.go`, `tenancy` service and handler, `auth-policy` `accountEntity` | Pick the strongest role; compare roles |
 | `Can()` | `tenancy` `service/tenancy.go` | "Is this role at least `business_admin`?" |
-| `roles.json`, read as a file | `digital-twin` `service/authz.rs`, `telemetry` `kernel/authz.rs`, `notification` `domain/identity.rs` (`include_str!`); `agent` `app/roles.py` (at start-up) | Same ladder outside Go |
+| `roles.json`, read as a file | `auth-policy-rust` `src/lib.rs`, `notification` `domain/identity.rs` (`include_str!`); `agent` `app/roles.py` (at start-up) | Same ladder outside Go |
 | `SignRequest` | `provisioner` (`signedhttp`), `claims-gateway` `tenancyclient` | Sign an internal call |
 | `SigningSecret` | the config of all four Go services | Refuse a key under 32 bytes |
 | `RequireSignature` | `registry` and `tenancy` `/internal/*` routes | Check an internal call |

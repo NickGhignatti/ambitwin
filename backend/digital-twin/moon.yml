@@ -5,6 +5,12 @@ language: 'rust'
 tasks:
   test:
     command: 'cargo test --lib'
+    inputs:
+      # auth-policy-rust embeds the shared Cedar bundle at compile time
+      - '/backend/libs/auth-policy-rust/src/**/*'
+      - '/backend/libs/auth-policy/policy.cedar'
+      - '/backend/libs/auth-policy/schema.cedarschema'
+      - '/backend/libs/auth-contracts/roles.json'
   test-integration:
     command: 'sh ../../scripts/compose-integration-tests.sh'
     inputs:

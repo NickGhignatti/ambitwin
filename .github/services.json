@@ -61,6 +61,16 @@
     ]
   },
   {
+    "key": "auth-policy-rust",
+    "dir": "backend/libs/auth-policy-rust",
+    "lang": "rust",
+    "depends_on": [
+      "backend/libs/auth-contracts",
+      "backend/libs/auth-policy",
+      "schemas/claims-schema"
+    ]
+  },
+  {
     "key": "claims-gateway",
     "dir": "backend/claims-gateway",
     "lang": "go",
@@ -152,6 +162,9 @@
     "cd_context": ".",
     "dockerfile": "backend/telemetry/Dockerfile",
     "depends_on": [
+      "backend/libs/auth-contracts",
+      "backend/libs/auth-policy",
+      "backend/libs/auth-policy-rust",
       "schemas/claims-schema",
       "schemas/telemetry-schema",
       "schemas/twin-schema",
@@ -186,6 +199,9 @@
     "cd_context": ".",
     "dockerfile": "backend/digital-twin/Dockerfile",
     "depends_on": [
+      "backend/libs/auth-contracts",
+      "backend/libs/auth-policy",
+      "backend/libs/auth-policy-rust",
       "schemas/claims-schema",
       "schemas/telemetry-schema",
       "schemas/twin-schema",
@@ -205,6 +221,7 @@
     "depends_on": [
       "backend/libs/auth-contracts",
       "backend/libs/auth-policy",
+      "backend/libs/auth-policy-rust",
       "schemas/claims-schema",
       "schemas/telemetry-schema"
     ]

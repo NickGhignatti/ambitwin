@@ -468,7 +468,7 @@ async fn require(twin: &TwinDirectory, claims: &GatewayClaims, building_id: &str
 
 Why ask every time instead of keeping a copy of the domains? A copy goes stale when `digital-twin` moves a building to another domain, and then it gives the wrong answer. The page reads the columns once per building it opens, so one extra call each is cheap.
 
-`infra/authz.rs` is `dashboard`'s own copy of the Cedar glue, like `telemetry` and `digital-twin` have theirs. Its test replays every `Read` and `Edit` case of `backend/libs/auth-policy/fixtures/conformance.json`, so its decisions cannot drift from the other services'.
+`infra/authz.rs` asks Cedar through the shared `backend/libs/auth-policy-rust` crate. The crate replays the golden cases of `backend/libs/auth-policy/fixtures/conformance.json`, so every Rust service that uses it decides the same way.
 
 ---
 

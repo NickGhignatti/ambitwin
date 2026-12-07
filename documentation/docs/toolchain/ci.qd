@@ -134,10 +134,12 @@ What the current `depends_on` gives:
 
 | Change in | Legs that also run | Why |
 |---|---|---|
-| `backend/libs/auth-contracts` | `auth-middleware`, `auth-policy`, `claims-gateway`, `provisioner`, `registry`, `tenancy` | They build against its source through a local `replace` |
+| `backend/libs/auth-contracts` | `auth-middleware`, `auth-policy`, `auth-policy-rust`, `claims-gateway`, `provisioner`, `registry`, `tenancy` | They build against its source through a local `replace` |
 | `backend/libs/auth-middleware` | `claims-gateway`, `tenancy` | Local `replace`; its dependency versions must reach their `go.sum` |
 | `backend/libs/auth-policy` | `tenancy` | Local `replace`: the Cedar bundle tenancy evaluates |
-| `schemas/claims-schema` | `chat`, `notification`, `telemetry`, `socket`, `twin`, `dashboard` | Every Rust service parses claims with it |
+| `backend/libs/auth-policy` | `auth-policy-rust` | `include_str!`: the Cedar bundle and golden cases it embeds |
+| `backend/libs/auth-policy-rust` | `dashboard`, `twin`, `telemetry` | Cargo `path`: the Cedar glue it calls |
+| `schemas/claims-schema` | `chat`, `notification`, `telemetry`, `socket`, `twin`, `dashboard`, `auth-policy-rust` | Every Rust service parses claims with it |
 | `schemas/telemetry-schema` | `notification`, `telemetry`, `socket`, `twin`, `dashboard` | They share the tick and alert shapes |
 | `schemas/twin-schema` | `telemetry`, `socket`, `twin` | Registration, Wi-Fi and device shapes |
 | `schemas/fixtures/**`, `schemas/json/**` | Every leg whose tests replay a fixture: `frontend`, `agent`, `ap-collector`, `tenancy`, `auth-contracts`, the four schema crates, `chat`, `notification`, `telemetry`, `socket`, `twin`, and the simulators leg | A fixture change must fail every language that disagrees |

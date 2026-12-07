@@ -7,7 +7,7 @@ edition = "2024"
 anyhow = "1.0.104"
 async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
-cedar-policy = "4"
+auth-policy-rust = { path = "../libs/auth-policy-rust" }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 claims-schema = { path = "../../schemas/claims-schema" }
 dashmap = "6.2.1"

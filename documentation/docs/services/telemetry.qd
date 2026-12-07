@@ -292,7 +292,7 @@ The edge strips `/telemetry`. Three **exact** paths are open at the edge and che
 | `digital-twin` down, slow, or non-2xx | `403`. A failed lookup is never cached |
 | Caller in no owning domain | `403`, `telemetry_authz_denials_total{action}` + 1 |
 
-`edit` uses Cedar with the shared bundle from `backend/libs/auth-policy`. A role Cedar does not know is ignored, never treated as "allow all".
+`edit` uses Cedar with the shared bundle from `backend/libs/auth-policy`, asked through the `auth-policy-rust` crate. A role Cedar does not know is ignored, never treated as "allow all".
 
 ### Error body
 
@@ -1145,7 +1145,6 @@ just test telemetry-integration   # tests/*.rs against throwaway TimescaleDB, Re
 | `tests/fanout.rs` | A tick reaches `telemetry:raw` |
 | `tests/alerts.rs` | A breach reaches `alerts` keyed by building and room, even before anyone subscribes |
 | `tests/registration.rs` | Ready answer. A repeat converges. Failed with reason. A bad message does not stop the consumer. A request sent before start is answered. An unpublished answer is read again |
-| `tests/cedar_conformance.rs` | Cedar decisions match the shared golden cases |
 | `tests/architecture.rs` | The layering rules in the table above |
 
 The fakes live once, in `src/kernel/fakes.rs`. `tests/` reaches them through the `fakes` feature, which `Cargo.toml` turns on for its own dev-dependency on the crate.
