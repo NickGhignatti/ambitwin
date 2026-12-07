@@ -120,7 +120,9 @@ just test telemetry-integration   # tests/*.rs against a throwaway TimescaleDB, 
 ```
 
 `tests/` covers `api`, `persistence`, `fanout`, `alerts`, `registration`, `architecture`.
-Migrations live in `migrations/`.
+Migrations live in `migrations/`. The test Postgres runs with `timescaledb.max_background_workers=0`:
+policy jobs would start in each fresh database mid-migration and deadlock with it, so a test
+that needs the hourly rollup calls `refresh_continuous_aggregate` itself.
 
 **Device keys are derived, never stored.** A building's key is `HMAC(TELEMETRY_DEVICE_MASTER_KEY,
 "{buildingId}:{epoch}")`; `buildings.device_key_epoch` is the only state, bumped by

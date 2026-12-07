@@ -4,7 +4,8 @@ include:
 services:
   telemetry-db:
     image: timescale/timescaledb:2.32.1-pg17
-    command: ["postgres", "-c", "max_connections=400", "-c", "shared_buffers=256MB"]
+    # policy jobs start in each fresh test db mid-migration and deadlock with it; tests refresh by hand
+    command: ["postgres", "-c", "max_connections=400", "-c", "shared_buffers=256MB", "-c", "timescaledb.max_background_workers=0"]
     environment:
       - POSTGRES_PASSWORD=telemetry
       - POSTGRES_DB=telemetrydb
