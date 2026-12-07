@@ -47,6 +47,7 @@ validate:
     kubectl apply --dry-run=client -f infra/k8s/istio-gateway.yml
     kubectl apply --dry-run=client -f infra/k8s/istio-request-authentication.yml
     kubectl apply --dry-run=client -f infra/k8s/istio-agent-authz.yml
+    kubectl apply --dry-run=client -f infra/k8s/istio-rate-limit.yml
     kubectl create configmap prometheus-rules -n ambitwin --from-file=infra/observability/prometheus.rules.yml --dry-run=client -o yaml | kubectl apply --dry-run=client -f -
     kubectl apply --dry-run=client -f infra/k8s/monitoring/
 
@@ -60,6 +61,7 @@ apply:
     kubectl apply -f infra/k8s/istio-gateway.yml
     kubectl apply -f infra/k8s/istio-request-authentication.yml
     kubectl apply -f infra/k8s/istio-agent-authz.yml
+    kubectl apply -f infra/k8s/istio-rate-limit.yml
     kubectl create configmap prometheus-rules -n ambitwin --from-file=infra/observability/prometheus.rules.yml --dry-run=client -o yaml | kubectl apply -f -
     kubectl apply -f infra/k8s/monitoring/
 

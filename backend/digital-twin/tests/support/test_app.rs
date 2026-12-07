@@ -8,7 +8,6 @@ use digital_twin::adapters::driven::persistence::db::{self, MongoBuildings};
 use digital_twin::adapters::driven::persistence::jobs::MongoUploadQueue;
 use digital_twin::adapters::driven::persistence::placements::MongoPlacements;
 use digital_twin::adapters::driving::worker;
-use digital_twin::adapters::ratelimit::RateLimiter;
 use digital_twin::build_router;
 use digital_twin::domain::Building;
 use digital_twin::service::buildings::Buildings;
@@ -81,7 +80,6 @@ pub async fn build(label: &str) -> TestApp {
         buildings: Arc::new(Buildings::new(store.clone(), downstream)),
         placements: Arc::new(Placements::new(store, placements)),
         provisioning: provisioning.clone(),
-        rate_limiter: RateLimiter::new(false),
     });
 
     TestApp {

@@ -24,6 +24,7 @@ infra/k8s/
 ├── istio-peer-authentication.yml     # STRICT mTLS
 ├── istio-request-authentication.yml  # JWT check at the edge
 ├── istio-agent-authz.yml             # who may call agent
+├── istio-rate-limit.yml              # request limit per client IP at the gateway
 ├── configmaps/common.yml             # shared settings that are not secret
 ├── k8s-secrets.sh                    # secrets from .env, run by just k8s secrets
 ├── deployments/                      # 12 stateless services
@@ -98,11 +99,28 @@ Application images use `IfNotPresent`, so `just k8s load` works on k3d without a
 
 ---
 
+## Request limit at the edge
+
+Only the gateway counts requests. No service limits on its own.
+
+| What | Value |
+|---|---|
+| Routes | `/twin`, `/chat`, `/notification`. Every other route has no limit |
+| Limit | 300 requests per 60 s, per client IP, shared by the three routes |
+| Over the limit | `429`, before the JWT check |
+| How | Envoy local rate limit on `ambitwin-gateway`, one bucket per IP |
+
+- **The gateway sees the real IP** because its Service has `externalTrafficPolicy: Local`. Without it every client lands in one bucket.
+- **Compose has no limit.** Stock Caddy has no rate limit, and a laptop has one client.
+
+---
+
 ## Known gaps
 
 - **One replica everywhere.** No autoscaler, no `PodDisruptionBudget`. Losing a pod is an outage.
 - **Databases are single instances** with no backup defined here.
 - **`:latest` tags** mean a rollout may not pick up new code.
+- **The request limit is per gateway pod.** Two gateway replicas allow 600 per minute.
 
 ---
 

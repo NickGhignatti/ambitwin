@@ -66,13 +66,8 @@ fn protected_routes() -> Router<AppState> {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let rate_limiter = state.rate_limiter.clone();
     public_routes()
         .merge(protected_routes())
-        .layer(axum::middleware::from_fn_with_state(
-            rate_limiter,
-            adapters::ratelimit::rate_limit,
-        ))
         .layer(axum::middleware::from_fn(adapters::metrics::track_metrics))
         .with_state(state)
 }

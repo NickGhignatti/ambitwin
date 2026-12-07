@@ -9,7 +9,6 @@ async-trait = "0.1.91"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
 bytes = "1"
 claims-schema = { path = "../../schemas/claims-schema" }
-dashmap = "6.2.1"
 env_logger = { version = "0.11.10", default-features = false, features = ["humantime"] }
 futures = "0.3.32"
 log = "0.4.32"

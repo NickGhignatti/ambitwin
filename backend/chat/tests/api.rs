@@ -13,7 +13,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use chat::adapters::driven::agent::AgentService;
 use chat::adapters::driven::persistence::conversations::MongoConversations;
 use chat::adapters::driven::persistence::db;
-use chat::adapters::ratelimit::RateLimiter;
 use chat::build_router;
 use chat::service::conversations::Conversations;
 use chat::state::AppState;
@@ -75,10 +74,7 @@ async fn app_with_agent(response: ResponseTemplate) -> TestApp {
     ));
 
     TestApp {
-        router: build_router(AppState {
-            conversations,
-            rate_limiter: RateLimiter::new(false),
-        }),
+        router: build_router(AppState { conversations }),
         agent,
     }
 }

@@ -173,6 +173,7 @@ real port/adapter split only on the outbound side.
 `/socket.io`, `/agent` (ungated), `/` → frontend. `/telemetry/ingest`, `/telemetry/collector` and
 `/telemetry/observations` are ungated at the edge and HMAC-verified in-service — exact paths, so a sub-path would 401.
 `registry` and `provisioner` have no external route; both edges refuse `/tenancy/internal*` with 403, before auth.
+Request limit (300/60 s per client IP on `/twin`, `/chat`, `/notification`) lives only on the Istio gateway (`infra/k8s/istio-rate-limit.yml`); compose has none, and no service limits on its own.
 
 ## Golden rules
 

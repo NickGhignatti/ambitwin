@@ -1,7 +1,6 @@
 use env_logger::Env;
 use log::{error, info};
 use std::env;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -12,7 +11,6 @@ use notification::adapters::driven::push::WebPushSender;
 use notification::adapters::driven::redis_bus::RedisBus;
 use notification::adapters::driven::twin::TwinDirectory;
 use notification::adapters::driving::alert_listener;
-use notification::adapters::ratelimit::RateLimiter;
 use notification::build_router;
 use notification::service::alerts::Alerts;
 use notification::service::ports::SystemClock;
@@ -91,7 +89,6 @@ async fn main() {
     let state = AppState {
         preferences,
         vapid_public_key,
-        rate_limiter: RateLimiter::new(true),
     };
 
     let app = build_router(state);
@@ -100,11 +97,8 @@ async fn main() {
         .await
         .unwrap_or_else(|error| panic!("Failed to bind to port {port}: {error}"));
     info!("Notification Service started on port {port}");
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await
-    .expect("Failed to serve");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("Failed to serve");
 }
