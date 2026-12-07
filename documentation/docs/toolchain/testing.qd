@@ -85,12 +85,12 @@ One fixture, read by each language's own parser. A rename that one language miss
 |---|---|
 | `standard-claims.json` | `claims-schema`, `auth-contracts/conformance_test.go`, `agent` `test_claims_conformance.py` |
 | `internal-signature.json` | `telemetry` ingest check, `ap-collector` `tests/test_ingest.py` |
-| auth-policy cases | `auth-policy/conformance_test.go`, `auth-policy-rust/src/lib.rs`, `telemetry` `tests/cedar_conformance.rs`, `agent` `test_cedar_conformance.py` |
+| auth-policy cases | `auth-policy/conformance_test.go`, `auth-policy-rust/src/lib.rs`, `agent` `test_cedar_conformance.py` |
 | `telemetry-envelope.json` | `telemetry-schema`, `telemetry` fan-out, `frontend` `telemetry.spec.ts` |
 | `building.json` | `digital-twin` `tests/building_conformance.rs`, `frontend` `building.spec.ts` |
 | `ingest-batch.json`, `simulation-start.json` | `telemetry`, `aq-simulator`, `ap-simulator`, `sensor-simulator` |
 
-**Trap.** A Rust conformance test in `tests/` is an integration test target. `telemetry:test` runs only `--lib --test architecture`, so `tests/cedar_conformance.rs` runs with `just test telemetry-integration` and in CI, not with `just test telemetry`.
+**Trap.** A Rust conformance test in `tests/` is an integration test target. `telemetry:test` runs only `--lib --test architecture`, so a conformance test there runs with `just test telemetry-integration` and in CI, not with `just test telemetry`.
 
 ---
 

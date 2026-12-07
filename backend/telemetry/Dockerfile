@@ -5,6 +5,7 @@ WORKDIR /app/backend/telemetry
 FROM chef AS planner
 COPY schemas/telemetry-schema /app/schemas/telemetry-schema
 COPY schemas/claims-schema /app/schemas/claims-schema
+COPY backend/libs/auth-policy-rust /app/backend/libs/auth-policy-rust
 COPY schemas/twin-schema /app/schemas/twin-schema
 COPY backend/telemetry .
 RUN cargo chef prepare --recipe-path recipe.json
@@ -13,6 +14,7 @@ FROM chef AS dev
 COPY --from=planner /app/backend/telemetry/recipe.json recipe.json
 COPY schemas/telemetry-schema /app/schemas/telemetry-schema
 COPY schemas/claims-schema /app/schemas/claims-schema
+COPY backend/libs/auth-policy-rust /app/backend/libs/auth-policy-rust
 COPY schemas/twin-schema /app/schemas/twin-schema
 RUN --mount=type=cache,target=/sccache,sharing=shared \
     RUSTC_WRAPPER=sccache SCCACHE_DIR=/sccache CARGO_INCREMENTAL=0 \
@@ -30,6 +32,7 @@ FROM chef AS builder
 COPY --from=planner /app/backend/telemetry/recipe.json recipe.json
 COPY schemas/telemetry-schema /app/schemas/telemetry-schema
 COPY schemas/claims-schema /app/schemas/claims-schema
+COPY backend/libs/auth-policy-rust /app/backend/libs/auth-policy-rust
 COPY schemas/twin-schema /app/schemas/twin-schema
 RUN cargo chef cook --release --recipe-path recipe.json
 COPY backend/libs/auth-policy /app/backend/libs/auth-policy

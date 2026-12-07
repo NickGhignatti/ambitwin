@@ -3,7 +3,15 @@ language: "rust"
 tasks:
   test:
     command: "cargo test --lib --test architecture"
-    inputs: ["src/**/*", "tests/architecture.rs", "Cargo.toml"]
+    inputs:
+      - "src/**/*"
+      - "tests/architecture.rs"
+      - "Cargo.toml"
+      # auth-policy-rust embeds the shared Cedar bundle at compile time
+      - "/backend/libs/auth-policy-rust/src/**/*"
+      - "/backend/libs/auth-policy/policy.cedar"
+      - "/backend/libs/auth-policy/schema.cedarschema"
+      - "/backend/libs/auth-contracts/roles.json"
     options:
       mergeArgs: "replace"
   test-integration:

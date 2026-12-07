@@ -34,7 +34,7 @@ The role ladder comes from `../auth-contracts/roles.json` (see [Auth Contracts](
 |---|---|---|---|
 | `tenancy` | Go, `cedar-go` | Go module, `//go:embed` | `CanManageDomain` |
 | `digital-twin` | Rust, `cedar-policy` | `auth-policy-rust` crate, called from `service/authz.rs` | `is_member_of`, `require_read`, `require_edit`, `can_edit_every`, `filter_readable_domains_from_memberships` |
-| `telemetry` | Rust, `cedar-policy` | `include_str!` at build, `kernel/authz.rs` | `is_member_of`, `can_edit_domains`, `authorize` (also replayed by `tests/cedar_conformance.rs`) |
+| `telemetry` | Rust, `cedar-policy` | `auth-policy-rust` crate, called from `kernel/authz.rs` | `is_member_of`, `can_edit_domains` |
 | `dashboard` | Rust, `cedar-policy` | `auth-policy-rust` crate, called from `infra/authz.rs` | `require_read`, `require_edit` |
 | `agent` | Python, `cedarpy` | `read_text()` at import, `app/cedar_authz.py` | `can_access_domain`, `accessible_domains`, `can_override_model`, `can_ingest_documents` |
 
@@ -179,12 +179,10 @@ Removing **oneself** never reaches Cedar: it is a comparison of two ids, not a r
 |---|---|
 | `conformance_test.go` | The real `authorize`, with the action named in each case; an action missing from `schema.cedarschema` fails the test |
 | `auth-policy-rust/src/lib.rs` | The crate's `authorize`, every case without `context` |
-| `telemetry/tests/cedar_conformance.rs` | The real Rust entry point |
 | `agent/tests/unit/test_cedar_conformance.py` | Its **own** copy of the expansion, not `app/cedar_authz.py` |
 
 ```bash
 mise exec -- go test ./...                 # backend/libs/auth-policy
-mise exec -- cargo test cedar              # backend/telemetry
 mise exec -- cargo test                    # backend/libs/auth-policy-rust
 just test agent
 ```
