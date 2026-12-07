@@ -1,7 +1,6 @@
 use env_logger::Env;
 use log::info;
 use std::env;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -9,7 +8,6 @@ use tokio::signal::unix::{SignalKind, signal};
 use chat::adapters::driven::agent::AgentService;
 use chat::adapters::driven::persistence::conversations::MongoConversations;
 use chat::adapters::driven::persistence::db;
-use chat::adapters::ratelimit::RateLimiter;
 use chat::build_router;
 use chat::service::conversations::Conversations;
 use chat::state::AppState;
@@ -54,20 +52,14 @@ async fn main() -> anyhow::Result<()> {
         history_max_messages(),
     ));
 
-    let state = AppState {
-        conversations,
-        rate_limiter: RateLimiter::new(true),
-    };
+    let state = AppState { conversations };
 
     let app = build_router(state);
     let port = env::var("PORT").unwrap_or_else(|_| "3000".to_string());
     let listener = TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     info!("Chat Service started on port {port}");
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
 }

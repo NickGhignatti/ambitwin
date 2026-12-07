@@ -134,7 +134,6 @@ mod tests {
     use serde_json::Value;
     use tower::ServiceExt;
 
-    use crate::adapters::ratelimit::RateLimiter;
     use crate::domain::CLAIMS_HEADER;
     use crate::service::fakes::{InMemoryPreferences, InMemorySubscriptions};
     use crate::service::preferences::Preferences;
@@ -155,7 +154,6 @@ mod tests {
             state: AppState {
                 preferences,
                 vapid_public_key: "BPublicKey".to_string(),
-                rate_limiter: RateLimiter::new(false),
             },
             subscriptions,
             stored,

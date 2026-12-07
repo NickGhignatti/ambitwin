@@ -1,21 +1,17 @@
 use env_logger::Env;
 use log::info;
 use std::env;
-use std::net::SocketAddr;
 use tokio::net::TcpListener;
 
 use std::sync::Arc;
 
 use digital_twin::adapters::driven::kafka_producer::KafkaEventProducer;
+use digital_twin::adapters::driven::outbound::{OutboundConfig, client};
 use digital_twin::adapters::driven::persistence::db::{self, MongoBuildings};
 use digital_twin::adapters::driven::persistence::jobs::MongoUploadQueue;
 use digital_twin::adapters::driven::persistence::placements::MongoPlacements;
 use digital_twin::adapters::driven::redis_devices::RedisDevicesFeed;
 use digital_twin::adapters::driving::{kafka_consumer, wifi_consumer, worker};
-use digital_twin::adapters::{
-    driven::outbound::{OutboundConfig, client},
-    ratelimit::RateLimiter,
-};
 use digital_twin::build_router;
 use digital_twin::service::buildings::Buildings;
 use digital_twin::service::placements::Placements;
@@ -103,7 +99,6 @@ async fn main() {
         buildings: Arc::new(Buildings::new(store.clone(), downstream)),
         placements: Arc::new(Placements::new(store, placements)),
         provisioning,
-        rate_limiter: RateLimiter::new(true),
     };
 
     let app = build_router(state);
@@ -112,13 +107,10 @@ async fn main() {
         .await
         .expect("port is free");
     info!("Twin Service started on port {port}");
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await
-    .expect("server runs");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("server runs");
 }
 
 fn env_or(name: &str, default: &str) -> String {

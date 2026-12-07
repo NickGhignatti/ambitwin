@@ -63,7 +63,6 @@ Ports and adapters. `tests/architecture_fitness.rs` fails the build when a rule 
 | `src/adapters/driving/http_api/` | The claims extractor, the handlers, the SSE frames, the error mapping | `crate::adapters::driven` |
 | `src/adapters/driven/persistence/` | The MongoDB store. The only file that knows `ObjectId` | |
 | `src/adapters/driven/agent.rs` | `AgentService`: calls `agent` `/ask` and reads its SSE stream | |
-| `src/adapters/ratelimit.rs` | 300 requests per minute per client IP | |
 
 "Driving" means the outside world drives the service (HTTP comes in). "Driven" means the service drives the outside world (it calls MongoDB and `agent`).
 
@@ -664,7 +663,7 @@ All behind the edge at `/chat/*`. The edge must not buffer: Caddy needs `flush_i
 | `DELETE` | `/conversations/{id}` | Owner | Delete | `204` |
 | `POST` | `/conversations/{id}/messages` | Owner | Ask. The answer streams back | SSE |
 
-Every request goes through two layers: a **rate limiter** and a metrics layer. The limiter allows 300 requests per minute per client IP, then answers `429`. The IP is the **rightmost** value of `x-forwarded-for`, the one the edge appended, not one the client could write. A sweep once per minute drops the clients that were idle. (The same file is copied into `chat`, `digital-twin` and `notification`: no shared Rust library holds middleware, so a fix in one copy must be made in all three.)
+Every request goes through a metrics layer. The service has no rate limit: the gateway answers `429` before a request gets here ([Deployment](../architecture/deployment.qd)).
 
 ### Who is the owner
 
@@ -921,8 +920,7 @@ fn history_max_messages() -> usize {
 
 Read **once at start**. The old Node service re-read and re-checked it on every request, so a bad value only showed up as a `500` on the first message. Now the same mistake is a container that refuses to start. Not set: 10. Set to `0`, to a negative number or to text: panic.
 
-`main` then connects to MongoDB (panic if it cannot), builds `Conversations` from the Mongo store and the `agent` client, builds the router, and serves on `0.0.0.0:{PORT}` with a graceful shutdown on `Ctrl+C` or `SIGTERM`. A port it cannot bind, or a server that stops with an error, ends the process with exit code 1 (`Error: Address already in use (os error 98)`), so the container restarts instead of looking like a clean stop. The connection info is passed (`into_make_service_with_connect_info`) so the rate limiter can fall back to the peer address.
-
+`main` then connects to MongoDB (panic if it cannot), builds `Conversations` from the Mongo store and the `agent` client, builds the router, and serves on `0.0.0.0:{PORT}` with a graceful shutdown on `Ctrl+C` or `SIGTERM`. A port it cannot bind, or a server that stops with an error, ends the process with exit code 1 (`Error: Address already in use (os error 98)`), so the container restarts instead of looking like a clean stop.
 | Variable | Default | What it is |
 |---|---|---|
 | `MONGO_URI` | `mongodb://localhost:27017/chatdb` | The database. The name comes from the URI path, else `chatdb` |
@@ -940,7 +938,6 @@ Fixed in code:
 | `DEFAULT_TITLE` | `New chat` | A conversation created without `title` |
 | Agent connect timeout | 5 s | Opening the connection to `agent` |
 | Agent read timeout | 60 s | Each wait for the next bytes of the stream |
-| Rate limit | 300 per minute | Requests per client IP |
 
 There is no total timeout on the `agent` call: a long answer may take minutes. The read timeout still ends a stream that stops sending.
 
@@ -972,5 +969,4 @@ The service tests use `service/fakes.rs`, in-memory stand-ins for both ports. Th
 
 - **Sends to one conversation are not serialised.** Two questions sent at the same moment each read the same history and both get stored. Only the frontend, which waits for one answer before the next, prevents it.
 - **The cap is checked before the answer, not at the write.** Two sends at 98 messages can both pass and leave 102.
-- **Rate limiting counts every request.** `/health` and `/metrics` go through the same 300 per minute per IP, and many people behind one address share one counter.
 - **A closed tab loses the answer.** Nothing is saved until `done`, and `agent` has already done the work.

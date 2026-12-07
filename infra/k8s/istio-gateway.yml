@@ -7,6 +7,11 @@ metadata:
   namespace: ambitwin
 spec:
   gatewayClassName: istio
+  infrastructure:
+    parametersRef:
+      group: ""
+      kind: ConfigMap
+      name: ambitwin-gateway-options
   listeners:
     - name: http
       port: 80

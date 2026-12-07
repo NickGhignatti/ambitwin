@@ -157,4 +157,3 @@ Each tick says which routers hear which phone, and how loud.
 
 - **Code vs domain: rooms cannot be edited.** The domain says staff edit rooms. The code fixes them at upload.
 - **Code vs domain: starting Focus is a direct call** to `dashboard`, best effort, not a reaction to "Building Ready". If it fails, the building gets no live feed until someone saves its columns.
-- **The request rate limit lives in memory.** Two copies of the service would each allow the full rate.

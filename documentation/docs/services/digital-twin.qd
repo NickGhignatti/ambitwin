@@ -72,7 +72,7 @@ Ports and adapters. Arrows point inward: only `main.rs` knows the store is Mongo
 | `src/service/` | The use cases `buildings`, `provisioning`, `placements`, `tracking`, `tracks`, `estimator`. `authz` (Cedar). `ports.rs`. `fakes.rs` (test doubles) | `axum`, `mongodb`, `crate::adapters` |
 | `src/adapters/driving/` | `http_api/` (handlers, claims extractor, error mapping), `worker.rs`, `kafka_consumer.rs`, `wifi_consumer.rs` | `crate::adapters::driven` |
 | `src/adapters/driven/` | `persistence/` (`db.rs`, `jobs.rs`, `placements.rs`), `kafka_producer.rs`, `redis_devices.rs`, `outbound.rs` | |
-| `src/adapters/` | `metrics.rs`, `ratelimit.rs`, `topics.rs`: shared by every route | |
+| `src/adapters/` | `metrics.rs`, `topics.rs`: shared by every route | |
 | `src/lib.rs` | `build_router`, and `/contracts` | |
 | `src/main.rs` | Reads env, builds adapters, starts everything | |
 
@@ -151,7 +151,7 @@ wifi_consumer::spawn(&kafka_brokers, Arc::new(Tracking::new(store.clone(), place
 5. Start the **worker** loop.
 6. Start the **registration consumer** (`building-registration-completed`).
 7. Build the Redis feed (it connects only on its first publish) and start the **Wi-Fi consumer**.
-8. Build the router with the rate limiter on, and serve on `PORT` until `SIGTERM` or `Ctrl+C`.
+8. Build the router, and serve on `PORT` until `SIGTERM` or `Ctrl+C`.
 
 A failure in steps 1 to 4, or a port it cannot bind, stops the process with a non-zero exit (`expect`): the service never runs half wired, and the orchestrator sees a crash, not a clean stop. The three background loops are started with `spawn` and are never waited on.
 
@@ -884,28 +884,20 @@ Any failure while building the Cedar request is logged and answers **false**: de
     sequenceDiagram
         autonumber
         participant E as Edge
-        participant RL as ratelimit::rate_limit
         participant M as metrics::track_metrics
         participant X as GatewayClaims extractor
         participant H as handler
         participant U as use case
         participant Er as DomainError into_response
         E->>M: request
-        M->>RL: request
-        RL->>RL: client_ip: last x-forwarded-for entry, else peer
-        RL->>RL: count for this IP in a 60 s window
-        alt over 300
-            RL-->>E: 429
-        else
-            RL->>X: request
-            X->>X: header present, base64, JSON, has a user id?
-            X->>H: GatewayClaims
-            H->>H: wire input into domain types
-            H->>U: call
-            U-->>H: Ok or DomainError
-            H-->>Er: on error
-            Er-->>E: status and {type, message}
-        end
+        M->>X: request
+        X->>X: header present, base64, JSON, has a user id?
+        X->>H: GatewayClaims
+        H->>H: wire input into domain types
+        H->>U: call
+        U-->>H: Ok or DomainError
+        H-->>Er: on error
+        Er-->>E: status and {type, message}
 
 Every field and status code: [Twin API](../api/index.html?spec=twin.yaml) (OpenAPI).
 
@@ -953,7 +945,7 @@ The claims extractor, same as in the other Rust services. The raw header is kept
 | `NotFound` | 404 | `Not Found Error` |
 | `Internal` | 500 | `Internal Server Error`. A generic text, the cause only logged |
 
-**Rate limit.** 300 requests per IP per 60 s, counted in memory. The IP is the **last** `x-forwarded-for` entry, the one the edge added, so a client writing its own value does not get a fresh counter. Idle IPs are dropped once per window.
+**Rate limit.** None in the service. The gateway answers `429` before a request gets here: [Deployment](../architecture/deployment.qd).
 
 ---
 
@@ -1276,7 +1268,6 @@ just test twin-integration   # tests/*.rs against a throwaway MongoDB
 | `src/service/*.rs` | Every use case against the fakes in `fakes.rs`: no database, no network |
 | `src/adapters/driving/kafka_consumer.rs` | `ready`, `failed` with and without `error`, malformed, repeat, retry on store error, unknown building |
 | `src/adapters/driving/wifi_consumer.rs` | Every fixture tick accepted, every rejected one dropped, a stale tick dropped |
-| `src/adapters/ratelimit.rs` | The limit, per-IP counts, forged addresses, window reset |
 | `src/service/tracks.rs` | Walking speed, the 3-tick forget, shared bursts, passers. A replay of `tests/data/wifi-recording.jsonl` |
 | `tests/api.rs`, `tests/api/*.rs` | Routes through the real router: auth, buildings, update, placements, registration, rooms, tenant scoping |
 | `tests/persistence_*.rs` | The MongoDB adapters |
@@ -1294,6 +1285,5 @@ just test twin-integration   # tests/*.rs against a throwaway MongoDB
 - **`PATCH` saves before `telemetry` answers.** When the limit sync fails, the caller gets `500` but the new name and domains are already stored.
 - **No retry limit.** A job `telemetry` never answers is republished every 30 s for ever.
 - **Status and ownership lookup need only a signed-in caller.** Any user can learn a building's domains, or an upload's status, from its id or name.
-- **The rate limit lives in memory.** Two copies of the service each allow 300 per minute.
 - **Placements outlive their building.** A failed upload deletes the building, never its `placements` document.
 - **A blank building name at registration becomes `Building`, not the id.** The id is only used later, when `normalize` repairs a stored blank name.
