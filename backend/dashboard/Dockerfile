@@ -3,6 +3,7 @@ WORKDIR /app/backend/dashboard
 COPY schemas/telemetry-schema /app/schemas/telemetry-schema
 COPY schemas/claims-schema /app/schemas/claims-schema
 COPY backend/libs/auth-policy /app/backend/libs/auth-policy
+COPY backend/libs/auth-policy-rust /app/backend/libs/auth-policy-rust
 COPY backend/libs/auth-contracts /app/backend/libs/auth-contracts
 
 FROM chef AS planner

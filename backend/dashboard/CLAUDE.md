@@ -44,8 +44,8 @@ storing anything.
 Only digital-twin knows a building's domains, so `require_read` / `require_edit` ask
 `GET /domain/{id}` with the caller's raw claims on every call: `403` when denied or unknown, `503`
 when twin cannot answer — never allow on doubt. No cached copy: it would go stale when a building
-changes domain. The Cedar glue is dashboard's own copy; its test replays every golden `Read` and
-`Edit` case of `libs/auth-policy/fixtures/conformance.json`.
+changes domain. The Cedar glue is the shared `libs/auth-policy-rust` crate, which replays the golden
+cases; `infra/authz.rs` only adds the any-of-the-building's-domains rule.
 
 **Initialising a building is idempotent and needs `Edit`**: a second init keeps the existing
 columns; a new building gets exactly `room_name` and `room_max_occupancy`. Gated like a save,

@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+auth-policy-rust = { path = "../libs/auth-policy-rust" }
 claims-schema = { path = "../../schemas/claims-schema" }
 dashmap = "6.2.1"
 env_logger = { version = "0.11.10", default-features = false, features = ["humantime"] }
@@ -19,7 +20,6 @@ serde_json = "1.0.150"
 telemetry-schema = { path = "../../schemas/telemetry-schema" }
 tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
 prometheus = { version = "0.14", default-features = false }
-cedar-policy = "4"
 urlencoding = "2"
 
 [dev-dependencies]

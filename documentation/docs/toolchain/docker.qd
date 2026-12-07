@@ -37,6 +37,7 @@ Why the repo root is the context for most of them: a service reads files that li
 |---|---|---|
 | Rust services | `schemas/*-schema` | Path dependencies in `Cargo.toml`, like `telemetry-schema = { path = "../../schemas/telemetry-schema" }` |
 | `telemetry`, `digital-twin` | `backend/libs/auth-policy`, `backend/libs/auth-contracts` | The Cedar bundle and `roles.json`, read when compiling |
+| `dashboard` | `backend/libs/auth-policy-rust`, `backend/libs/auth-policy`, `backend/libs/auth-contracts` | The Cedar glue crate, and the bundle it reads when compiling |
 | Go services | `backend/libs/*` | Go modules replaced by local paths |
 | `agent` | `backend/libs/auth-policy`, `backend/libs/auth-contracts` | `app/cedar_authz.py` reads the policy files at run time, by a path relative to itself |
 

@@ -9,7 +9,8 @@ tasks:
       - 'src/**/*'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      # infra/authz.rs embeds the shared Cedar bundle and replays its golden cases
+      # auth-policy-rust embeds the shared Cedar bundle at compile time
+      - '/backend/libs/auth-policy-rust/src/**/*'
       - '/backend/libs/auth-policy/policy.cedar'
       - '/backend/libs/auth-policy/schema.cedarschema'
       - '/backend/libs/auth-policy/fixtures/conformance.json'

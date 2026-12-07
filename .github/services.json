@@ -215,6 +215,7 @@
     "depends_on": [
       "backend/libs/auth-contracts",
       "backend/libs/auth-policy",
+      "backend/libs/auth-policy-rust",
       "schemas/claims-schema",
       "schemas/telemetry-schema"
     ]
