@@ -61,6 +61,16 @@
     ]
   },
   {
+    "key": "auth-policy-rust",
+    "dir": "backend/libs/auth-policy-rust",
+    "lang": "rust",
+    "depends_on": [
+      "backend/libs/auth-contracts",
+      "backend/libs/auth-policy",
+      "schemas/claims-schema"
+    ]
+  },
+  {
     "key": "claims-gateway",
     "dir": "backend/claims-gateway",
     "lang": "go",
