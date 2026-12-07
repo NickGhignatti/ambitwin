@@ -6,7 +6,7 @@ services:
     image: mongo:8.3.17
 
   dashboard-redis:
-    image: redis:8.12.0-alpine
+    image: redis:8.12.1-alpine
 
   # tests/db.rs needs Mongo, tests/tunnel*.rs need Redis
   dashboard-test:
