@@ -2,6 +2,8 @@ FROM rust-base AS chef
 WORKDIR /app/backend/digital-twin
 COPY schemas/claims-schema /app/schemas/claims-schema
 COPY backend/libs/auth-policy-rust /app/backend/libs/auth-policy-rust
+COPY backend/libs/auth-policy /app/backend/libs/auth-policy
+COPY backend/libs/auth-contracts /app/backend/libs/auth-contracts
 COPY schemas/twin-schema /app/schemas/twin-schema
 COPY schemas/telemetry-schema /app/schemas/telemetry-schema
 
@@ -15,8 +17,6 @@ COPY --from=planner /app/backend/digital-twin/recipe.json recipe.json
 RUN --mount=type=cache,target=/sccache,sharing=shared \
     RUSTC_WRAPPER=sccache SCCACHE_DIR=/sccache CARGO_INCREMENTAL=0 \
     cargo chef cook --recipe-path recipe.json
-COPY backend/libs/auth-policy /app/backend/libs/auth-policy
-COPY backend/libs/auth-contracts /app/backend/libs/auth-contracts
 COPY schemas/fixtures /app/schemas/fixtures
 COPY schemas/json /app/schemas/json
 COPY scripts/rust-integration-tests.sh /app/scripts/rust-integration-tests.sh
@@ -28,8 +28,6 @@ CMD ["cargo", "watch", "-x", "run"]
 FROM chef AS builder
 COPY --from=planner /app/backend/digital-twin/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json
-COPY backend/libs/auth-policy /app/backend/libs/auth-policy
-COPY backend/libs/auth-contracts /app/backend/libs/auth-contracts
 COPY backend/digital-twin .
 RUN cargo build --release
 
