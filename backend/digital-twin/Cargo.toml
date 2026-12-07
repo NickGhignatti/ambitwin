@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
-cedar-policy = "4"
+auth-policy-rust = { path = "../libs/auth-policy-rust" }
 claims-schema = { path = "../../schemas/claims-schema" }
 env_logger = { version = "0.11.10", default-features = false, features = ["humantime"] }
 futures = "0.3.32"

@@ -1,137 +1,7 @@
-use cedar_policy::{
-    Authorizer, Context, Decision, Entities, Entity, EntityId, EntityTypeName, EntityUid,
-    PolicySet, Request, RestrictedExpression, Schema,
-};
-use std::collections::{HashMap, HashSet};
-use std::str::FromStr;
-use std::sync::LazyLock;
+use auth_policy_rust::authorize;
 
 use crate::domain::identity::GatewayClaims;
 use crate::domain::{Building, DomainError};
-
-static ROLE_WEIGHTS: LazyLock<HashMap<String, i64>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../libs/auth-contracts/roles.json"))
-        .expect("roles.json parses")
-});
-
-static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
-    let (schema, _warnings) =
-        Schema::from_cedarschema_str(include_str!("../../../libs/auth-policy/schema.cedarschema"))
-            .expect("cedar schema parses");
-    schema
-});
-
-static POLICIES: LazyLock<PolicySet> = LazyLock::new(|| {
-    PolicySet::from_str(include_str!("../../../libs/auth-policy/policy.cedar"))
-        .expect("cedar policy parses")
-});
-
-fn euid(type_name: &str, id: &str) -> EntityUid {
-    EntityUid::from_type_name_and_id(
-        EntityTypeName::from_str(type_name).expect("static entity type name is valid"),
-        EntityId::new(id),
-    )
-}
-
-fn set_expr(values: HashSet<String>) -> RestrictedExpression {
-    RestrictedExpression::new_set(values.into_iter().map(RestrictedExpression::new_string))
-}
-
-/// Returns a new [`Entity`] representing an account with the given [`EntityUid`] and [`GatewayClaims`].
-fn account_entity(uid: EntityUid, claims: &GatewayClaims) -> Entity {
-    let mut standard_customer = HashSet::new();
-    let mut business_staff = HashSet::new();
-    let mut business_admin = HashSet::new();
-    let mut max_weight: i64 = 0;
-
-    let staff_weight = *ROLE_WEIGHTS.get("business_staff").unwrap_or(&i64::MAX);
-    let business_admin_weight = *ROLE_WEIGHTS.get("business_admin").unwrap_or(&i64::MAX);
-
-    for m in &claims.payload.memberships {
-        let Some(role) = &m.role else { continue };
-        let Some(&weight) = ROLE_WEIGHTS.get(role) else {
-            continue;
-        };
-        if weight > max_weight {
-            max_weight = weight;
-        }
-        standard_customer.insert(m.domain.clone());
-        if weight >= staff_weight {
-            business_staff.insert(m.domain.clone());
-        }
-        if weight >= business_admin_weight {
-            business_admin.insert(m.domain.clone());
-        }
-    }
-
-    let attrs = HashMap::from([
-        (
-            "domainsAsStandardCustomer".to_string(),
-            set_expr(standard_customer),
-        ),
-        (
-            "domainsAsBusinessStaff".to_string(),
-            set_expr(business_staff),
-        ),
-        (
-            "domainsAsBusinessAdmin".to_string(),
-            set_expr(business_admin),
-        ),
-        (
-            "maxRoleWeight".to_string(),
-            RestrictedExpression::new_long(max_weight),
-        ),
-    ]);
-
-    Entity::new(uid, attrs, HashSet::new()).expect("account entity attrs match schema")
-}
-
-/// Returns a new [`Entity`] representing a resource with the given [`EntityUid`] and domain.
-fn resource_entity(uid: EntityUid, domain: &str) -> Entity {
-    let attrs = HashMap::from([(
-        "domain".to_string(),
-        RestrictedExpression::new_string(domain.to_string()),
-    )]);
-    Entity::new(uid, attrs, HashSet::new()).expect("resource entity attrs match schema")
-}
-
-/// Whether Cedar allows `action` on `domain` for the caller; `required_weight` goes in as context.
-/// A request Cedar cannot build is logged and denied.
-pub fn authorize(
-    claims: &GatewayClaims,
-    action: &str,
-    domain: &str,
-    required_weight: Option<i64>,
-) -> bool {
-    let principal_uid = euid("Account", "caller");
-    let resource_uid = euid("Resource", domain);
-    let principal = account_entity(principal_uid.clone(), claims);
-    let resource = resource_entity(resource_uid.clone(), domain);
-
-    let decision = || -> anyhow::Result<bool> {
-        let context = match required_weight {
-            Some(weight) => Context::from_pairs([(
-                "requiredWeight".to_string(),
-                RestrictedExpression::new_long(weight),
-            )])?,
-            None => Context::empty(),
-        };
-        let entities = Entities::from_entities([principal, resource], Some(&SCHEMA))?;
-        let request = Request::new(
-            principal_uid,
-            euid("Action", action),
-            resource_uid,
-            context,
-            Some(&SCHEMA),
-        )?;
-        let response = Authorizer::new().is_authorized(&request, &POLICIES, &entities);
-        Ok(response.decision() == Decision::Allow)
-    };
-    decision().unwrap_or_else(|error| {
-        log::error!("cedar request not built: {error}");
-        false
-    })
-}
 
 fn is_subject_in(claims: &GatewayClaims, subjects: &[&str]) -> bool {
     claims
@@ -156,7 +26,7 @@ pub fn reads_any_geometry(claims: &GatewayClaims) -> bool {
 }
 
 pub fn is_member_of(claims: &GatewayClaims, domain: &str) -> bool {
-    authorize(claims, "Read", domain, None)
+    authorize(&claims.payload, "Read", domain)
 }
 
 /// Forbidden unless the caller is a member of one of the building's domains, or reads all geometry.
@@ -176,7 +46,7 @@ pub fn require_edit(claims: &GatewayClaims, building: &Building) -> Result<(), D
     let allowed = building
         .domains
         .iter()
-        .any(|domain| authorize(claims, "Edit", domain, None));
+        .any(|domain| authorize(&claims.payload, "Edit", domain));
     allowed.then_some(()).ok_or_else(|| {
         DomainError::Forbidden(
             "Requires an editing role in one of this building's domains".to_string(),
@@ -189,7 +59,7 @@ pub fn can_edit_every(claims: &GatewayClaims, domains: &[String]) -> bool {
     !domains.is_empty()
         && domains
             .iter()
-            .all(|domain| authorize(claims, "Edit", domain, None))
+            .all(|domain| authorize(&claims.payload, "Edit", domain))
 }
 
 pub fn filter_readable_domains_from_memberships(
@@ -198,7 +68,7 @@ pub fn filter_readable_domains_from_memberships(
 ) -> Vec<String> {
     requested
         .iter()
-        .filter(|domain| authorize(claims, "Read", domain, None))
+        .filter(|domain| authorize(&claims.payload, "Read", domain))
         .cloned()
         .collect()
 }

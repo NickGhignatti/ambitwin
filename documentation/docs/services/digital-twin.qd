@@ -836,31 +836,15 @@ Only the **position** lives here. The sensor itself (type, room, name) belongs t
 
 ## Access rules: `authz.rs`
 
-Cedar runs **in process**, with the shared bundle from `backend/libs/auth-policy` embedded at build time (`include_str!`).
+Cedar runs **in process**, through the shared `backend/libs/auth-policy-rust` crate. The crate embeds the bundle from `backend/libs/auth-policy` and the role ladder from `roles.json` at build time (`include_str!`), and exposes one call:
 
 ```rust
-static ROLE_WEIGHTS: LazyLock<HashMap<String, i64>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../libs/auth-contracts/roles.json")).expect("roles.json parses")
-});
+authorize(&claims.payload, "Edit", domain)   // true or false
 ```
-
-`LazyLock` builds the value the first time it is used. The role ladder comes from the same `roles.json` as every other service.
 
 ### From claims to a Cedar caller
 
-```rust
-for m in &claims.payload.memberships {
-    let Some(role) = &m.role else { continue };
-    let Some(&weight) = ROLE_WEIGHTS.get(role) else { continue };   // unknown role: skipped
-    if weight > max_weight { max_weight = weight; }
-    standard_customer.insert(m.domain.clone());
-    if weight >= staff_weight { business_staff.insert(m.domain.clone()); }
-    if weight >= business_admin_weight { business_admin.insert(m.domain.clone()); }
-    if weight >= admin_weight { admin.insert(m.domain.clone()); }
-}
-```
-
-For each membership, the domain is put in **every set the role's weight reaches**: `domainsAsStandardCustomer`, `domainsAsBusinessStaff`, `domainsAsBusinessAdmin`. A `business_admin` in `eng` is in all three; a `business_staff` in the first two. A role the ladder does not know is **skipped**, never treated as a wildcard.
+Inside the crate, each membership's domain goes in **every set the role's weight reaches**: `domainsAsStandardCustomer`, `domainsAsBusinessStaff`, `domainsAsBusinessAdmin`. A `business_admin` in `eng` is in all three; a `business_staff` in the first two. A role the ladder does not know is **skipped**, never treated as a wildcard.
 
 The resource is the domain being asked about. Cedar then decides `Allow` or not:
 
@@ -1273,7 +1257,6 @@ just test twin-integration   # tests/*.rs against a throwaway MongoDB
 | `tests/persistence_*.rs` | The MongoDB adapters |
 | `tests/architecture_fitness.rs` | Layer imports |
 | `tests/building_conformance.rs` | `schemas/fixtures/building.json` round trip |
-| `tests/cedar_conformance.rs` | The 24 golden cases of `auth-policy/fixtures/conformance.json` |
 | `tests/cucumber.rs`, `tests/features/` | A malformed upload refused. Prompt completion. A repeated `ready`. Scoping to one organization |
 
 `tests/data/wifi-recording.jsonl` is a recorded run with where every phone **really** stood. The test passes only if the dots place people better than counting each phone in its router's room. Regenerate it with `tests/data/record_wifi.py`.

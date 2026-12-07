@@ -138,7 +138,7 @@ What the current `depends_on` gives:
 | `backend/libs/auth-middleware` | `claims-gateway`, `tenancy` | Local `replace`; its dependency versions must reach their `go.sum` |
 | `backend/libs/auth-policy` | `tenancy` | Local `replace`: the Cedar bundle tenancy evaluates |
 | `backend/libs/auth-policy` | `auth-policy-rust` | `include_str!`: the Cedar bundle and golden cases it embeds |
-| `backend/libs/auth-policy-rust` | `dashboard` | Cargo `path`: the Cedar glue it calls |
+| `backend/libs/auth-policy-rust` | `dashboard`, `twin` | Cargo `path`: the Cedar glue it calls |
 | `schemas/claims-schema` | `chat`, `notification`, `telemetry`, `socket`, `twin`, `dashboard`, `auth-policy-rust` | Every Rust service parses claims with it |
 | `schemas/telemetry-schema` | `notification`, `telemetry`, `socket`, `twin`, `dashboard` | They share the tick and alert shapes |
 | `schemas/twin-schema` | `telemetry`, `socket`, `twin` | Registration, Wi-Fi and device shapes |
