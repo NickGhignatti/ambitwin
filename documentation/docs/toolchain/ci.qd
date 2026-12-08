@@ -86,10 +86,11 @@ One entry per buildable part. Every workflow reads it, so a new service is one e
         par only the changed areas
             L->>L: tpl-rust-ci, tpl-go-ci, tpl-python-ci or ci-frontend
         and
-            X->>X: k8s, infra, simulators, acceptance, docs, dependency-review, workflows-lint
+            X->>X: k8s, infra, simulators, docs, dependency-review, workflows-lint
+        and
+            K->>K: build image, Trivy scan, push pr-HEADSHA tag
         end
-        L-->>K: legs done, none failed
-        K->>K: build image, Trivy scan, push pr-HEADSHA tag
+        K-->>X: acceptance runs on the pushed pr-HEADSHA images
         L-->>P: success, failure or skipped
         X-->>P: success, failure or skipped
         K-->>P: success, failure or skipped
@@ -105,7 +106,8 @@ One entry per buildable part. Every workflow reads it, so a new service is one e
 | 5 | Changed keys with an `image` and no `ci: false`, for example `{"include":[{"image":"ambitwin-telemetry","lang":"rust","context":".","dockerfile":"backend/telemetry/Dockerfile"}]}` |
 | 7 | One job per language, `go`, `rust`, `python`, each a matrix of the changed keys with that `lang` and no `ci: false`, for example `rust_matrix` = `[{"key":"telemetry","dir":"backend/telemetry"}]`. Libraries and schema crates are entries too. An empty matrix skips the job: a reusable workflow given `[]` would fail the run |
 | 8 | Each extra area has its own leg, see below |
-| 10 | `ci-docker.yml`, one matrix entry per image, see "Images on a pull request" |
+| 9 | `ci-docker.yml`, one matrix entry per image, see "Images on a pull request". It needs only `changes`, so images build beside the test legs instead of after them |
+| 10 | `acceptance` needs `docker`, not the test legs |
 | 14 | A shell loop over `needs.*.result` |
 | 15 | The only required check in the `master` ruleset is **CI Passed** |
 
@@ -186,7 +188,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 | Step | Detail |
 |---|---|
 | 3 | `start-test-infra` action, shared with `tpl-rust-coverage.yml`. Starts from `infra/docker/ci-test-infra/compose.yml`, ports published on the runner. `--wait` holds until each healthcheck passes; on failure the step prints the logs. Renovate bumps its tags like any compose file |
-| 4 | Version from the `rust = "…"` line of `.mise.toml`. `Swatinem/rust-cache`, key `rust-ci-telemetry` |
+| 4 | Version from the `rust = "…"` line of `.mise.toml`. `Swatinem/rust-cache` v2.9.3, key `v1-rust-rust-ci-telemetry-…` |
 | 7 | Ignores `RUSTSEC-2023-0071` and `RUSTSEC-2026-0387`: both reach `notification` through `web-push` and have no usable fix. Ignores `RUSTSEC-2026-0459` too: `libsqlite3-sys` is in `Cargo.lock` for sqlx's sqlite driver, which no service compiles |
 | 8 | `--lib` fails on a crate with no `lib.rs`, so `dashboard` runs `--bins` |
 | 9 | Runs each `tests/*.rs` by name, so unit tests are not run twice. Env: `MONGO_URI=mongodb://localhost:27017`, `REDIS_URL`, `DATABASE_URL=postgres://postgres:telemetry@localhost:5432/telemetrydb`, `KAFKA_BROKERS=localhost:9092` |
@@ -310,7 +312,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 | What | How |
 |---|---|
 | Skip unchanged parts | Path filters per service; `ci-passed` treats `skipped` as fine |
-| Rust | `Swatinem/rust-cache`, one key per service |
+| Rust | `Swatinem/rust-cache`, one key per service, prefix `v1-rust`. Before v2.9.2 its cleanup misread cargo's new build-dir layout (`target/debug/build/<crate>/<hash>/`) and dropped every crate with a `-` in its name, so each job recompiled 130 to 180 crates: clippy 80 to 110 s instead of 2 to 10 s. The old `v0-rust` entries hold those broken caches |
 | Go | `actions/setup-go` cache keyed on `go.sum` |
 | Python | `setup-uv` cache keyed on `uv.lock` |
 | Node | `actions/setup-node` npm cache keyed on `package-lock.json` |
