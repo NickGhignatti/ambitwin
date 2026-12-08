@@ -155,13 +155,9 @@ jobs:
       working_directory: ${{ matrix.dir }}
 
   docker:
-    needs:
-      - changes
-      - frontend
-      - go
-      - rust
-      - python
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.changes.outputs.has_images == 'true' }}
+    # beside the test legs, not after them: ci-passed still needs both
+    needs: changes
+    if: needs.changes.outputs.has_images == 'true'
     permissions:
       contents: read
       packages: write

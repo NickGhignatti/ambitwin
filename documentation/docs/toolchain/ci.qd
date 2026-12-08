@@ -156,7 +156,7 @@ What the current `depends_on` gives:
 | Every other result must be `success` or `skipped` | A list of good results, not of bad ones: `cancelled` or any new value fails too |
 | Only **CI Passed** is required | The ruleset names one check, so adding or removing a leg never touches GitHub settings |
 
-- No service is named in `ci-gate.yml`. The `go`, `rust` and `python` jobs read `services.json`, and `docker` and `ci-passed` wait on those three jobs. A new service is one entry in `services.json`.
+- No service is named in `ci-gate.yml`. The `go`, `rust` and `python` jobs read `services.json`, and `ci-passed` waits on those three jobs. A new service is one entry in `services.json`.
 - A matrix job's result is `failure` when any of its entries fails, so `ci-passed` still catches one broken service.
 
 ---
@@ -218,7 +218,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 
 ## Images on a pull request
 
-`ci-docker.yml` runs after the legs, once per changed image, when no leg failed.
+`ci-docker.yml` runs beside the legs, once per changed image. Images build even when a leg fails; `ci-passed` still fails the PR.
 
 .mermaid
     sequenceDiagram
@@ -241,7 +241,6 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 
 - Every image builds from its own `Dockerfile`, with the same context `cd-registry` uses: `cd_context` and `dockerfile` from `services.json`, else the service folder and its `Dockerfile`.
 - The `rust-base` job runs only when a Rust image is in the matrix. The build job runs when it succeeded or was skipped.
-- `if: !cancelled() && !contains(needs.*.result, 'failure')` on the gate's `docker` job: a skipped leg in `needs` would otherwise skip it too, and some leg is skipped on nearly every PR.
 - Every image except Go and Rust builds with `no-cache`, so the `apk upgrade` / `apt upgrade` in its Dockerfile runs every time instead of reusing an old layer. Go and Rust ship distroless, with no upgrade step.
 
 ---
