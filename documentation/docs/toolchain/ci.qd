@@ -42,7 +42,7 @@ Each file name starts with its kind.
 | `cd-coverage.yml` | Every push to `master`, by hand | Measures coverage, publishes it on branch `coverage-data` |
 | `cd-documentation.yml` | Push to `master` touching the docs | Builds this site, publishes it to GitHub Pages |
 | `maint-renovate.yml` | Monday 02:00, by hand | Opens dependency update PRs |
-| `maint-cleanup.yml` | Sunday 02:00, by hand | Deletes old image versions from GHCR, keeps 3 and `latest` |
+| `maint-cleanup.yml` | Sunday 02:00, by hand | Deletes old image versions from GHCR, keeps 3, `latest` and `buildcache` |
 
 ---
 
@@ -231,7 +231,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
         G->>B: matrix holds a rust image
         B->>R: ambitwin-rust-base RUSTPIN-HASH exists? push it if not
         G->>W: matrix entry ambitwin-telemetry, backend/telemetry/Dockerfile, context .
-        W->>W: buildx build with rust-base, load locally, gha cache scope ambitwin-telemetry
+        W->>W: buildx build with rust-base, load locally, cache from ghcr ambitwin-telemetry:buildcache
         W->>T: scan OS packages, HIGH and CRITICAL with a fix
         alt finding
             T-->>W: exit 1, the leg fails, nothing is pushed
@@ -315,7 +315,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 | Go | `actions/setup-go` cache keyed on `go.sum` |
 | Python | `setup-uv` cache keyed on `uv.lock` |
 | Node | `actions/setup-node` npm cache keyed on `package-lock.json` |
-| Docker | `type=gha` layer cache, one scope per image, same scope on PRs and `master`, so a PR reuses `master`'s layers |
+| Docker | `type=registry` layer cache, tag `<image>:buildcache` on GHCR, `mode=max`. Read and written by every PR and by `master`. Not `type=gha`: that cache is per branch (a PR sees only its own and `master`'s) and shares a 10 GB cap with everything else, so a new PR started from cold (telemetry `chef cook` 4 min, export 3 min) |
 | No double build | `cd-registry` promotes the PR image instead of rebuilding it |
 | Stop stale runs | `cancel-in-progress` on the gate and on CodeQL |
 

@@ -66,7 +66,14 @@ jobs:
           OWNER_LOWERCASE=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           echo "IMAGE_PREFIX=ghcr.io/$OWNER_LOWERCASE" >> "$GITHUB_ENV"
 
-      # Same Dockerfile, context and cache scope as cd-registry.yml, which promotes
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Same Dockerfile, context and cache as cd-registry.yml, which promotes
       # this image on merge: one recipe, whichever path publishes it.
       - name: Build ${{ matrix.image }}
         uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf
@@ -79,8 +86,8 @@ jobs:
           push: false
           load: true
           tags: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}:pr-${{ github.event.pull_request.head.sha }}
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          cache-from: type=registry,ref=${{ env.IMAGE_PREFIX }}/${{ matrix.image }}:buildcache
+          cache-to: type=registry,ref=${{ env.IMAGE_PREFIX }}/${{ matrix.image }}:buildcache,mode=max
 
       # Same gate cd-registry.yml applies at merge time, run here instead so the
       # image below is already vetted before it ever reaches GHCR — cd-registry.yml
@@ -95,13 +102,6 @@ jobs:
           ignore-unfixed: true
           trivyignores: .github/.trivyignore
           vuln-type: os
-
-      - name: Log in to GHCR
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       # Pushed under a pr-<head-sha> tag only — never :latest. cd-registry.yml
       # promotes this exact image on merge instead of rebuilding it from scratch.
