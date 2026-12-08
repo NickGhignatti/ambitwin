@@ -31,6 +31,8 @@ REGISTRY = Path(".github") / "services.json"
 GO_LOCAL_REPLACE = re.compile(r"=>\s*(\.{1,2}/\S*)")
 CARGO_PATH = re.compile(r"""\bpath\s*=\s*["']([^"']+)["']""")
 MANIFESTS = {"go.mod": GO_LOCAL_REPLACE, "Cargo.toml": CARGO_PATH}
+# READMEs and agent notes: no build reads them, so a change to them alone rebuilds nothing
+MARKDOWN_EXCLUDED = "!**/*.md"
 
 
 def _registry(repo_root: Path) -> list[dict]:
@@ -109,11 +111,15 @@ def problems(repo_root: Path) -> list[str]:
 
 
 def render(filters: dict[str, list[str]]) -> str:
-    """The rules as paths-filter YAML: one named filter per service, one glob per folder."""
+    """The rules as paths-filter YAML: one named filter per service, one glob per folder, markdown excluded.
+
+    The exclusion needs paths-filter's `predicate-quantifier: some-with-excludes`.
+    """
     lines: list[str] = []
     for service, folders in filters.items():
         lines.append(f"{service}:")
         lines.extend(f'  - "{folder}/**"' for folder in folders)
+        lines.append(f'  - "{MARKDOWN_EXCLUDED}"')
     return "\n".join(lines) + "\n"
 
 

@@ -86,6 +86,7 @@ jobs:
               # thing that catches a drifted metric key.
               - 'devices/ap-collector/**'
               - '.github/workflows/ci-acceptance.yml'
+              - '!**/*.md'
             docs:
               - 'documentation/**'
               - 'schemas/openapi/**'
