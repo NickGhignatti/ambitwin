@@ -119,7 +119,6 @@ jobs:
     uses: ./.github/workflows/ci-frontend.yml
 
   go:
-    name: go (${{ matrix.key }})
     needs: changes
     if: needs.changes.outputs.go_matrix != '[]'
     strategy:
@@ -132,7 +131,6 @@ jobs:
       working_directory: ${{ matrix.dir }}
 
   rust:
-    name: rust (${{ matrix.key }})
     needs: changes
     if: needs.changes.outputs.rust_matrix != '[]'
     strategy:
@@ -145,7 +143,6 @@ jobs:
       working_directory: ${{ matrix.dir }}
 
   python:
-    name: python (${{ matrix.key }})
     needs: changes
     if: needs.changes.outputs.python_matrix != '[]'
     strategy:
