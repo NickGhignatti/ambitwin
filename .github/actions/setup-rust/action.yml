@@ -29,9 +29,11 @@ runs:
         cache: false
 
     - name: Cache cargo registry + build artifacts
-      uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ inputs.working_directory }}
+        # v0 caches miss every hyphenated crate: rust-cache before 2.9.2 misread cargo's new build-dir layout
+        prefix-key: v1-rust
         # the runner image in the key: librdkafka objects built against a newer glibc
         # restored on an older runner fail to link (undefined __isoc23_strtol)
         shared-key: "rust-ci-${{ inputs.service_key }}-${{ steps.toolchain.outputs.image }}"
