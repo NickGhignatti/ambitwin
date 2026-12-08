@@ -262,7 +262,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
         C->>B: any image selected
         B->>R: ambitwin-rust-base RUSTPIN-HASH exists?
         alt missing
-            B->>R: build infra/rust-base and push it
+            B->>R: build infra/docker/rust and push it
         end
         C->>P: one job per image
         P->>P: gh api commits/SHA/pulls gives the PR head SHA
@@ -280,7 +280,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 | Step | Detail |
 |---|---|
 | 3 | `workflow_dispatch` with `service: all` or a list such as `twin,frontend`. A change to `services.json` or `cd-registry.yml` selects every image |
-| 5 | Tag = `rust` pin from `.mise.toml` + first 12 characters of the sha256 of `infra/rust-base/Dockerfile`. An unchanged base is never rebuilt |
+| 5 | Tag = `rust` pin from `.mise.toml` + first 12 characters of the sha256 of `infra/docker/rust/Dockerfile`. An unchanged base is never rebuilt |
 | 8 | A squash merge makes a new commit, so the PR's head SHA is looked up through the API |
 | 10 | Same Trivy settings as on the PR; the result also goes to the Security tab |
 | 11 | A carbon copy: `latest`, the SHA and `pr-HEADSHA` end up on one registry version, the very image scanned on the PR |
