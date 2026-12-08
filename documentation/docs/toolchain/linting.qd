@@ -20,7 +20,7 @@ Every language has a linter and a formatter. `just lint` runs them through moon;
 
 | Language | Projects | Lint (`just lint`) | Fix (`just lint fix`) | CI template |
 |---|---|---|---|---|
-| Rust | 6 services, 4 `*-schema` crates | `cargo clippy -- -D warnings` | nothing | `tpl-rust-ci.yml`: `cargo fmt --check`, then `cargo clippy --release --all-targets -- -D warnings` |
+| Rust | 6 services, 4 `*-schema` crates | `cargo clippy -- -D warnings` | nothing | `tpl-rust-ci.yml`: `cargo fmt --check`, then `cargo clippy --all-targets -- -D warnings` |
 | Go | 4 services, 3 `backend/libs` modules | `gofmt -l .` must print nothing, then `go vet ./...` | nothing | `tpl-go-ci.yml`: same two checks |
 | Python, `agent` | `backend/agent` | `npm run lint`: `ruff check`, `ruff format --check`, `pyright` | `ruff check --fix`, `ruff format` | `tpl-python-ci.yml`: same three |
 | Python, collector | `devices/ap-collector` | `uv run` of `ruff check`, `ruff format --check`, `pyright` | `ruff check --fix`, `ruff format` | `tpl-python-ci.yml` |
@@ -97,7 +97,6 @@ Every language has a linter and a formatter. `just lint` runs them through moon;
 |---|---|---|
 | Formatting | **not checked** | `cargo fmt --check` |
 | Targets | library and binaries | `--all-targets`: tests and examples too |
-| Profile | debug | `--release` |
 
 **Trap.** `just lint` passes on code that CI refuses for two reasons:
 

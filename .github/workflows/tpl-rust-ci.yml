@@ -62,7 +62,7 @@ jobs:
         run: cargo fmt --check
 
       - name: Run Clippy
-        run: cargo clippy --release --all-targets -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Install cargo-audit
         uses: taiki-e/install-action@75a348306ce8f67c0b06fc62c32a8546140ba955
@@ -92,9 +92,9 @@ jobs:
       - name: Run Unit Tests
         run: |
           if [ -f src/lib.rs ]; then
-            cargo test --release --lib
+            cargo test --lib
           else
-            cargo test --release --bins
+            cargo test --bins
           fi
 
       # Same variables the services' docker-compose.test.yml sets, pointed at
@@ -106,4 +106,4 @@ jobs:
           MONGO_URI: mongodb://localhost:27017
           DATABASE_URL: postgres://postgres:telemetry@localhost:5432/telemetrydb
           KAFKA_BROKERS: localhost:9092
-        run: bash "$GITHUB_WORKSPACE/scripts/rust-integration-tests.sh" --release
+        run: bash "$GITHUB_WORKSPACE/scripts/rust-integration-tests.sh"

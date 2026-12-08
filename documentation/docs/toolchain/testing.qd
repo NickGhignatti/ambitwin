@@ -131,7 +131,7 @@ One fixture, read by each language's own parser. A rename that one language miss
 | 9 | One `--test` per file, so unit tests do not run again | `cargo test --test alerts --test api --test architecture …` |
 | 12 | `--volumes` deletes the data: the next run starts empty | |
 
-The same `scripts/rust-integration-tests.sh` runs in CI. There, `tpl-rust-ci.yml` starts the infra as job services on `localhost`, sets `MONGO_URI`, `REDIS_URL`, `DATABASE_URL`, `KAFKA_BROKERS`, and passes `--release`.
+The same `scripts/rust-integration-tests.sh` runs in CI. There, `tpl-rust-ci.yml` starts the infra as job services on `localhost`, sets `MONGO_URI`, `REDIS_URL`, `DATABASE_URL`, `KAFKA_BROKERS`. Tests build in debug: 2.5× faster to compile than release (telemetry from cold, 137 s vs 345 s) and they run just as fast. The release binary is built by each `Dockerfile`, not here.
 
 | Service | Throwaway infra |
 |---|---|

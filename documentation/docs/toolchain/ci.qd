@@ -178,10 +178,10 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
         T->>I: setup-redis, setup-postgres, setup-kafka
         T->>T: setup-rust: toolchain from the mise pins, rust-cache per service
         T->>T: cargo fmt --check
-        T->>T: cargo clippy --release --all-targets -- -D warnings
+        T->>T: cargo clippy --all-targets -- -D warnings
         T->>T: cargo audit, two advisories ignored
-        T->>T: cargo test --release --lib, or --bins with no lib.rs
-        T->>T: scripts/rust-integration-tests.sh --release
+        T->>T: cargo test --lib, or --bins with no lib.rs
+        T->>T: scripts/rust-integration-tests.sh
 
 | Step | Detail |
 |---|---|
