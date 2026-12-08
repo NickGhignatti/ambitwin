@@ -28,6 +28,7 @@ Locally the whole platform runs under Docker Compose. No single file lists every
 | `backend/<svc>/docker-compose.test.yml` | A throwaway stack for that service's integration tests | `telemetry-test` |
 | `backend/acceptance/docker-compose.*.yml` | The cross-service acceptance stack | `integration-tests` |
 | `infra/docker/rust/docker-compose.yml` | The Rust build image, `scale: 0` | `rust-base` |
+| `infra/docker/ci-test-infra/compose.yml` | Databases and Kafka the Rust CI legs start on the runner, ports published | `mongo`, `kafka` |
 | `devices/simulators/*/`, `devices/ap-collector/`, `frontend/` | Same base + dev pair | `client` |
 
 - **Why per service.** A service is added or removed without touching a central file, and its compose file moves with it.

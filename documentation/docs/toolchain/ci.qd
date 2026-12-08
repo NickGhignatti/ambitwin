@@ -61,7 +61,7 @@ One entry per buildable part. Every workflow reads it, so a new service is one e
 | `depends_on` | Folders it builds or tests from; their changes select it too. Must cover every local `replace` and Cargo `path` | `tenancy`: `backend/libs/auth-middleware`, `schemas/fixtures` |
 | `ci` | `false`: no gate leg and no PR image | the three simulators |
 
-**Example.** `telemetry` has `needs_redis`, `needs_postgres`, `needs_kafka`. Its gate leg starts Redis, TimescaleDB and Kafka before the integration tests. `socket` has only `needs_redis`, so its leg starts Redis only.
+**Example.** `telemetry` has `needs_redis`, `needs_postgres`, `needs_kafka`. Its gate leg starts the `redis`, `postgres` and `kafka` services of `infra/docker/ci-test-infra/compose.yml` before the integration tests. `socket` has only `needs_redis`, so its leg starts Redis only.
 
 ---
 
@@ -175,7 +175,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
         participant I as Containers
         G->>T: service_key telemetry, working_directory backend/telemetry
         T->>T: jq reads needs_* for telemetry in services.json
-        T->>I: setup-redis, setup-postgres, setup-kafka
+        T->>I: docker compose up --wait redis postgres kafka
         T->>T: setup-rust: toolchain from the mise pins, rust-cache per service
         T->>T: cargo fmt --check
         T->>T: cargo clippy --all-targets -- -D warnings
@@ -185,7 +185,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 
 | Step | Detail |
 |---|---|
-| 3 | `setup-mongo` runs `mongo:8.3.9`, `setup-redis` runs `redis:8.10.1-alpine`, each waits until it answers |
+| 3 | `infra/docker/ci-test-infra/compose.yml`, ports published on the runner. `--wait` holds until each healthcheck passes; on failure the step prints the logs. Renovate bumps its tags like any compose file |
 | 4 | Version from the `rust = "…"` line of `.mise.toml`. `Swatinem/rust-cache`, key `rust-ci-telemetry` |
 | 7 | Ignores `RUSTSEC-2023-0071` and `RUSTSEC-2026-0387`: both reach `notification` through `web-push` and have no usable fix. Ignores `RUSTSEC-2026-0459` too: `libsqlite3-sys` is in `Cargo.lock` for sqlx's sqlite driver, which no service compiles |
 | 8 | `--lib` fails on a crate with no `lib.rs`, so `dashboard` runs `--bins` |
