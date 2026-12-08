@@ -64,12 +64,11 @@ jobs:
             echo "$lang=$matrix" >> "$GITHUB_OUTPUT"
           done
 
+  # an empty matrix on a reusable workflow errors the run instead of skipping the job,
+  # so each language job below runs only on a non-empty matrix
   node:
     name: coverage (node)
     needs: load-registry
-    # An empty matrix on a reusable-workflow call errors the run instead of
-    # skipping the job, so a push touching only some languages fails CD Coverage
-    # with no failing job to point at. Gate on the matrix being non-empty.
     if: ${{ needs.load-registry.outputs.node != '[]' }}
     strategy:
       fail-fast: false
@@ -83,9 +82,6 @@ jobs:
   python:
     name: coverage (python)
     needs: load-registry
-    # An empty matrix on a reusable-workflow call errors the run instead of
-    # skipping the job, so a push touching only some languages fails CD Coverage
-    # with no failing job to point at. Gate on the matrix being non-empty.
     if: ${{ needs.load-registry.outputs.python != '[]' }}
     strategy:
       fail-fast: false
@@ -100,9 +96,6 @@ jobs:
   rust:
     name: coverage (rust)
     needs: load-registry
-    # An empty matrix on a reusable-workflow call errors the run instead of
-    # skipping the job, so a push touching only some languages fails CD Coverage
-    # with no failing job to point at. Gate on the matrix being non-empty.
     if: ${{ needs.load-registry.outputs.rust != '[]' }}
     strategy:
       fail-fast: false
@@ -117,9 +110,6 @@ jobs:
   go:
     name: coverage (go)
     needs: load-registry
-    # An empty matrix on a reusable-workflow call errors the run instead of
-    # skipping the job, so a push touching only some languages fails CD Coverage
-    # with no failing job to point at. Gate on the matrix being non-empty.
     if: ${{ needs.load-registry.outputs.go != '[]' }}
     strategy:
       fail-fast: false

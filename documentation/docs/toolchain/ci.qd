@@ -185,7 +185,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 
 | Step | Detail |
 |---|---|
-| 3 | `infra/docker/ci-test-infra/compose.yml`, ports published on the runner. `--wait` holds until each healthcheck passes; on failure the step prints the logs. Renovate bumps its tags like any compose file |
+| 3 | `start-test-infra` action, shared with `tpl-rust-coverage.yml`. Starts from `infra/docker/ci-test-infra/compose.yml`, ports published on the runner. `--wait` holds until each healthcheck passes; on failure the step prints the logs. Renovate bumps its tags like any compose file |
 | 4 | Version from the `rust = "…"` line of `.mise.toml`. `Swatinem/rust-cache`, key `rust-ci-telemetry` |
 | 7 | Ignores `RUSTSEC-2023-0071` and `RUSTSEC-2026-0387`: both reach `notification` through `web-push` and have no usable fix. Ignores `RUSTSEC-2026-0459` too: `libsqlite3-sys` is in `Cargo.lock` for sqlx's sqlite driver, which no service compiles |
 | 8 | `--lib` fails on a crate with no `lib.rs`, so `dashboard` runs `--bins` |

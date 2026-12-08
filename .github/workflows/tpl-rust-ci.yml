@@ -23,18 +23,9 @@ jobs:
           persist-credentials: false
 
       - name: Start test infra
-        env:
-          SERVICE_KEY: ${{ inputs.service_key }}
-        run: |
-          containers=$(jq -r --arg k "$SERVICE_KEY" '.[] | select(.key == $k)
-            | [if .needs_mongo then "mongo" else empty end, if .needs_redis then "redis" else empty end,
-               if .needs_postgres then "postgres" else empty end, if .needs_kafka then "kafka" else empty end]
-            | join(" ")' .github/services.json)
-          [ -z "$containers" ] && exit 0
-          compose="docker compose -f infra/docker/ci-test-infra/compose.yml"
-          # an unhealthy container fails --wait without saying why
-          $compose up -d --wait $containers || { $compose ps -a; $compose logs; exit 1; }
-        working-directory: ${{ github.workspace }}
+        uses: ./.github/actions/start-test-infra
+        with:
+          service_key: ${{ inputs.service_key }}
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
