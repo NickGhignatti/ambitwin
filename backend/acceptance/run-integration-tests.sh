@@ -52,6 +52,9 @@ echo
 "${COMPOSE[@]}" up "$BUILD_FLAG" --exit-code-from integration-tests --abort-on-container-exit
 exit_code=$?
 
-"${COMPOSE[@]}" down --remove-orphans --volumes
+# a github-hosted runner is a fresh vm, thrown away after the job
+if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
+  "${COMPOSE[@]}" down --remove-orphans --volumes
+fi
 
 exit "$exit_code"

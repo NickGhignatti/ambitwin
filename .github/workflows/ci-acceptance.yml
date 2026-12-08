@@ -54,12 +54,10 @@ jobs:
             fi
             echo "  $service: { image: \"$prefix/ambitwin-$service:$tag\", pull_policy: always }" >> "$images_file"
           done
+          # build-only image: with --no-build there is nothing to pull
+          echo "  rust-base: { pull_policy: never }" >> "$images_file"
           cat "$images_file"
           echo "ACCEPTANCE_IMAGES_FILE=$images_file" >> "$GITHUB_ENV"
 
       - name: Run acceptance suite
         run: bash backend/acceptance/run-integration-tests.sh
-
-      - name: Tear down stragglers
-        if: always()
-        run: docker compose -p ambitwin-integration-tests down --remove-orphans --volumes || true
