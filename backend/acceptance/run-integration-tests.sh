@@ -34,6 +34,12 @@ include:
 EOF
 
 COMPOSE=(docker compose -p "$PROJECT_NAME" -f "$RUNTIME_FILE")
+BUILD_FLAG=--build
+# ci hands over the images ci-docker already built and scanned, so nothing compiles twice
+if [ -n "${ACCEPTANCE_IMAGES_FILE:-}" ]; then
+  COMPOSE+=(-f "$ACCEPTANCE_IMAGES_FILE")
+  BUILD_FLAG=--no-build
+fi
 
 # socket's fixed container_name is shared with the dev stack: remove only a stopped one
 if [ "$(docker inspect -f '{{.State.Running}}' ambitwin-socket 2>/dev/null)" = "false" ]; then
@@ -43,7 +49,7 @@ fi
 echo "Generated $RUNTIME_FILE"
 echo
 
-"${COMPOSE[@]}" up --build --exit-code-from integration-tests --abort-on-container-exit
+"${COMPOSE[@]}" up "$BUILD_FLAG" --exit-code-from integration-tests --abort-on-container-exit
 exit_code=$?
 
 "${COMPOSE[@]}" down --remove-orphans --volumes

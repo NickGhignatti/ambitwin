@@ -169,10 +169,20 @@ The same `scripts/rust-integration-tests.sh` runs in CI. There, `tpl-rust-ci.yml
 2. Read `RUST_VERSION` from `.mise.toml`.
 3. Write `compose.integration-tests.runtime.yml`, which `include:`s only what the suite touches: `rust-base`, the suite's Redis and Kafka, `telemetry`, `socket`, `dashboard`, and the test runner.
 4. Remove a stopped leftover `ambitwin-socket`, never a running one: it may belong to `just stack dev`.
-5. `up --build --exit-code-from integration-tests`, under project `ambitwin-integration-tests`, so it never collides with the dev stack.
+5. `up --build --exit-code-from integration-tests`, under project `ambitwin-integration-tests`, so it never collides with the dev stack. In CI, `ACCEPTANCE_IMAGES_FILE` names one more `-f` file that sets `image:` on `telemetry`, `socket` and `dashboard`, and the flag becomes `--no-build`.
 6. `down --remove-orphans --volumes`, then exit with the tests' code.
 
-`include:` rather than several `-f` flags: each fragment's relative `build.context` must resolve from its own folder, and chained `-f` does not do that reliably.
+`include:` rather than several `-f` flags: each fragment's relative `build.context` must resolve from its own folder, and chained `-f` does not do that reliably. The CI image file has no `build:`, so `-f` is safe for it.
+
+In CI (`ci-acceptance.yml`) nothing compiles. The job waits for `docker`, then picks each image:
+
+| Service changed in the PR? | Image |
+|---|---|
+| yes | `ghcr.io/<owner>/ambitwin-<service>:pr-<head-sha>`, the one `ci-docker` built, scanned and pushed |
+| no | `ghcr.io/<owner>/ambitwin-<service>:latest`, master's, built from the same code |
+
+- Example: a PR that changes only `backend/acceptance/` pulls three `:latest` images instead of compiling three Rust services in release.
+- A changed service whose `pr-` image is missing (Trivy failed, `docker` skipped) fails the pull: the suite never falls back to `:latest` for code that changed.
 
 | Folder | Covers |
 |---|---|

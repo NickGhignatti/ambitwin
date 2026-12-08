@@ -2,6 +2,12 @@ name: CI Acceptance
 
 on:
   workflow_call:
+    inputs:
+      images:
+        description: >-
+          JSON matrix (include-form) of the images ci-docker built and pushed as pr-<head-sha>.
+        required: true
+        type: string
 
 jobs:
   edge-and-acceptance:
@@ -9,30 +15,51 @@ jobs:
     # mongo 8 refuses to start on kernels 6.19 to 7.0.13 (SERVER-121912); 24.04 and 26.04 ship 7.0.0
     # TODO: back to ubuntu-latest once its kernel is 7.0.14 or newer; 22.04 is unsupported from 2027-04-17
     runs-on: ubuntu-22.04
-    # Composes redis, kafka, timescale, mongo, caddy and two nginx stubs, and
-    # builds telemetry/socket/dashboard from source. Slower than any other leg,
-    # which is why ci-gate path-filters it rather than running it on every PR.
     timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           persist-credentials: false
 
-      # run-integration-tests.sh generates TELEMETRY_INGEST_SECRET into .env via
-      # `mise exec -- sh scripts/env/ingest-key.sh`; telemetry refuses to boot
-      # without it and the test client signs with the same value.
       - name: Install mise
         uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c
         with:
           install: true
           cache: true
 
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Point services at built images
+        env:
+          IMAGES: ${{ inputs.images }}
+          OWNER: ${{ github.repository_owner }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          prefix="ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          images_file="$RUNNER_TEMP/acceptance-images.yml"
+          echo "services:" > "$images_file"
+          for service in telemetry socket dashboard; do
+            tag=latest
+            if jq -e --arg image "ambitwin-$service" '.include | any(.image == $image)' <<< "$IMAGES" > /dev/null; then
+              tag="pr-$PR_SHA"
+            fi
+            echo "  $service: { image: \"$prefix/ambitwin-$service:$tag\", pull_policy: always }" >> "$images_file"
+          done
+          cat "$images_file"
+          echo "ACCEPTANCE_IMAGES_FILE=$images_file" >> "$GITHUB_ENV"
+
       - name: Run acceptance suite
         run: bash backend/acceptance/run-integration-tests.sh
 
-      # The script tears its own project down on the way out, but a build that
-      # dies before that leaves containers holding the runner's disk.
       - name: Tear down stragglers
         if: always()
         run: docker compose -p ambitwin-integration-tests down --remove-orphans --volumes || true

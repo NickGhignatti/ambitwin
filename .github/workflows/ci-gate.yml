@@ -361,9 +361,14 @@ jobs:
     uses: ./.github/workflows/ci-simulators.yml
 
   acceptance:
-    needs: changes
-    if: needs.changes.outputs.acceptance == 'true'
+    needs: [changes, docker]
+    if: ${{ !cancelled() && needs.changes.outputs.acceptance == 'true' && needs.docker.result != 'failure' }}
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/ci-acceptance.yml
+    with:
+      images: ${{ needs.changes.outputs.docker_matrix }}
 
   dependency-review:
     needs: changes
