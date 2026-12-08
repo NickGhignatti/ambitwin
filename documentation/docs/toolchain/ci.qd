@@ -103,7 +103,7 @@ One entry per buildable part. Every workflow reads it, so a new service is one e
 | 3 | `.github/actions/filter-services` runs `.github/scripts/service-filters.py`: one filter per entry, its `dir` plus its `depends_on`, for example `telemetry:` + `- "backend/telemetry/**"`, `- "schemas/claims-schema/**"`, `- "schemas/fixtures/**"`, …, `- "!**/*.md"`. Markdown is excluded (`predicate-quantifier: some-with-excludes`): a README or `CLAUDE.md` change alone starts no service job. The script fails the job first if `depends_on` disagrees with the code. Then the action adds the gate's own filters: `k8s`, `ci`, `infra`, `simulators`, `acceptance`, `docs`, `deps` |
 | 4 | Output `changes`, a JSON list, for example `["telemetry","deps"]` |
 | 5 | Changed keys with an `image` and no `ci: false`, for example `{"include":[{"image":"ambitwin-telemetry","lang":"rust","context":".","dockerfile":"backend/telemetry/Dockerfile"}]}` |
-| 7 | One job per changed service. Libraries and schema crates also have legs |
+| 7 | One job per language, `go`, `rust`, `python`, each a matrix of the changed keys with that `lang` and no `ci: false`, for example `rust_matrix` = `[{"key":"telemetry","dir":"backend/telemetry"}]`. Libraries and schema crates are entries too. An empty matrix skips the job: a reusable workflow given `[]` would fail the run |
 | 8 | Each extra area has its own leg, see below |
 | 10 | `ci-docker.yml`, one matrix entry per image, see "Images on a pull request" |
 | 14 | A shell loop over `needs.*.result` |
@@ -156,8 +156,8 @@ What the current `depends_on` gives:
 | Every other result must be `success` or `skipped` | A list of good results, not of bad ones: `cancelled` or any new value fails too |
 | Only **CI Passed** is required | The ruleset names one check, so adding or removing a leg never touches GitHub settings |
 
-.box {A leg nobody waits for passes silently} type:{warning}
-    `needs:` cannot be computed, so every service job is written three times in `ci-gate.yml`: as a job, in `docker.needs`, in `ci-passed.needs`. A job missing from a list still runs, but the gate goes green without it. `scripts/check-workflow-registry.py`, run by the `workflows-lint` leg and by `just lint workflows` (also before `just lint all` and `just lint affected`), compares the three lists with `services.json` and fails on any gap.
+- No service is named in `ci-gate.yml`. The `go`, `rust` and `python` jobs read `services.json`, and `docker` and `ci-passed` wait on those three jobs. A new service is one entry in `services.json`.
+- A matrix job's result is `failure` when any of its entries fails, so `ci-passed` still catches one broken service.
 
 ---
 
@@ -212,7 +212,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 | `acceptance` (`ci-acceptance.yml`) | `backend/acceptance/**`, `infra/Caddyfile`, `infra/k8s/istio-request-authentication.yml`, `telemetry`, `socket`, `dashboard`, `devices/ap-collector` | `backend/acceptance/run-integration-tests.sh`: a composed stack with a real Caddy edge. Runs after `docker` and pulls its `pr-<head-sha>` images, `:latest` for unchanged services, so nothing is compiled twice. 45 min limit |
 | `docs` (`ci-docs.yml`) | `documentation/**`, `schemas/openapi/**`, the docs recipe, `.mise.toml` | `just docs build`, with the Quarkdown version read from `.mise.toml` |
 | `dependency-review` | Any manifest or lockfile | See [Dependencies & Security](dependencies.qd) |
-| `workflows-lint` | `.github/**` | `actionlint` (shellcheck off), `zizmor --min-severity medium`, `check-workflow-registry.py` |
+| `workflows-lint` | `.github/**` | `actionlint` (shellcheck off), `zizmor --min-severity medium`, `check-workflow-registry.py` (no `needs:`/`uses:` pointing at nothing, no filter named twice) |
 
 ---
 

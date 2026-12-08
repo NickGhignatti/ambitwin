@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Fail when the workflows and .github/services.json disagree, or when a job waits on nothing.
+"""Fail when a workflow names a job or file that does not exist, or when ci-gate.yml's filters clash.
 
-`needs:` cannot be an expression in GitHub Actions, so ci-gate.yml has to spell out
-every service job by name three times: once as the job, once in `docker.needs`, and
-once in `ci-passed.needs`. A service missing from either list still gets its own job,
-but nothing waits for it — the gate goes green while that service is untested. This
-checks the three lists against the registry instead of trusting them to stay in sync.
+ci-gate.yml builds its service jobs from .github/services.json, so no service is listed by
+hand. What can still break is structural: a dangling `needs:`/`uses:` makes GitHub reject
+the whole workflow before any job starts, and a filter named twice makes `changes` fail.
 """
 
 from __future__ import annotations
@@ -87,38 +85,16 @@ def dangling_needs() -> list[str]:
 
 
 def main() -> int:
-    services = {s["key"] for s in json.loads(REGISTRY.read_text()) if s.get("ci") is not False}
-    gate = yaml.safe_load(GATE.read_text())
-    jobs = gate["jobs"]
-
     problems: list[str] = dangling_needs() + duplicate_filter_keys()
-
-    missing_jobs = sorted(services - set(jobs))
-    if missing_jobs:
-        problems.append(f"{GATE} has no job for: {', '.join(missing_jobs)}")
-
-    for gating_job in ("docker", "ci-passed"):
-        declared = set(jobs[gating_job].get("needs", []))
-        missing = sorted((services & set(jobs)) - declared)
-        if missing:
-            problems.append(f"{GATE} job '{gating_job}' does not wait for: {', '.join(missing)}")
 
     for problem in problems:
         print(f"::error::{problem}", file=sys.stderr)
     if problems:
-        print(
-            f"\n{len(problems)} inconsistency(ies). Every service in {REGISTRY} needs a job in "
-            f"{GATE}, listed in both 'docker.needs' and 'ci-passed.needs', and must not be "
-            f"repeated in that job's 'extra_filters'.",
-            file=sys.stderr,
-        )
+        print(f"\n{len(problems)} problem(s) in {WORKFLOWS}.", file=sys.stderr)
         return 1
 
     workflows = len(list(WORKFLOWS.glob("*.yml")))
-    print(
-        f"ok: {len(services)} services consistent across {REGISTRY} and {GATE}; "
-        f"{workflows} workflows have no dangling needs/uses"
-    )
+    print(f"ok: {workflows} workflows have no dangling needs/uses and no duplicate filters")
     return 0
 
 

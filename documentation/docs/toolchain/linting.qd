@@ -45,7 +45,7 @@ Every language has a linter and a formatter. `just lint` runs them through moon;
         participant P as one project task
         D->>J: just lint affected
         J->>W: recipe workflows runs first
-        W-->>J: services.json and workflows agree
+        W-->>J: no dangling needs/uses, no duplicate filter
         J->>M: mise exec -- moon run :lint --affected
         M->>M: git diff against the base branch
         M->>M: keep projects whose files changed
@@ -154,7 +154,7 @@ Two configs:
 
 ## Workflows
 
-`just lint workflows` runs `scripts/check-workflow-registry.py`. It checks `.github/workflows/*.yml` against `.github/services.json`, and reports any `needs:` or `uses:` that points at nothing. `ci-gate.yml` runs the same script in its `workflows-lint` job.
+`just lint workflows` runs `scripts/check-workflow-registry.py`. It reports any `needs:` or `uses:` in `.github/workflows/*.yml` that points at nothing, and any filter `ci-gate.yml` names twice. `ci-gate.yml` runs the same script in its `workflows-lint` job.
 
 ---
 

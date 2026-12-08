@@ -202,7 +202,7 @@ Each fact has one home. A second copy would drift.
 | Tool versions | `.mise.toml` | `mise`; CI's `setup-rust`, `setup-go` and `setup-python`; `docs.just`; `cd-registry.yml` for the Rust base image |
 | Which projects exist | `.moon/workspace.yml` | `moon` |
 | How a language is built, tested, linted | `.moon/tasks/<language>.yml` | `moon` |
-| Which services exist, their image, their databases | `.github/services.json` | every CI workflow, `scripts/check-workflow-registry.py` |
+| Which services exist, their image, their databases | `.github/services.json` | every CI workflow |
 | Commands a person types | `Justfile`, `just/*.just` | `just` |
 
 .box {One pin lives outside the mise file} type:{warning}
