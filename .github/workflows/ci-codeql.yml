@@ -50,8 +50,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ${{ runner.temp }}/codeql-rust-target
-          key: codeql-rust-v2-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: codeql-rust-v2-
+          key: codeql-rust-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: codeql-rust-
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@dd903d2e4f5405488e5ef1422510ee31c8b32357
@@ -62,8 +62,6 @@ jobs:
 
       - name: Perform CodeQL Analysis
         env:
-          # incremental files only grow the cache: each run starts from a fresh checkout
-          CARGO_INCREMENTAL: "0"
           CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET_DIR: ${{ runner.temp }}/codeql-rust-target
         uses: github/codeql-action/analyze@dd903d2e4f5405488e5ef1422510ee31c8b32357
         with:
