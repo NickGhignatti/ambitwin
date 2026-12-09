@@ -1,5 +1,5 @@
 include:
-  - path: ../../infra/rust-base/docker-compose.yml
+  - path: ../../infra/docker/rust/docker-compose.yml
 
 services:
   twin-db:

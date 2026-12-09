@@ -22,12 +22,13 @@ Locally the whole platform runs under Docker Compose. No single file lists every
 
 | File | Holds | Example |
 |---|---|---|
-| `docker-compose.yml` (root) | Shared parts only: `gateway` (Caddy), `redis`, `kafka`, `keycloak`, `keycloak-db`, `prometheus`, `grafana`; includes `infra/rust-base` | — |
+| `docker-compose.yml` (root) | Shared parts only: `gateway` (Caddy), `redis`, `kafka`, `keycloak`, `keycloak-db`, `prometheus`, `grafana`; includes `infra/docker/rust` | — |
 | `backend/<svc>/docker-compose.yml` | The service and its own database | `telemetry`, `telemetry-db` |
 | `backend/<svc>/docker-compose.dev.yml` | Changes for `just stack dev`: `target: dev`, watch rules, published database ports, database browsers | `telemetry-db-gui` |
 | `backend/<svc>/docker-compose.test.yml` | A throwaway stack for that service's integration tests | `telemetry-test` |
 | `backend/acceptance/docker-compose.*.yml` | The cross-service acceptance stack | `integration-tests` |
-| `infra/rust-base/docker-compose.yml` | The Rust build image, `scale: 0` | `rust-base` |
+| `infra/docker/rust/docker-compose.yml` | The Rust build image, `scale: 0` | `rust-base` |
+| `infra/docker/ci-test-infra/compose.yml` | Databases and Kafka the Rust CI legs start on the runner, ports published | `mongo`, `kafka` |
 | `devices/simulators/*/`, `devices/ap-collector/`, `frontend/` | Same base + dev pair | `client` |
 
 - **Why per service.** A service is added or removed without touching a central file, and its compose file moves with it.
@@ -298,7 +299,7 @@ Only the dev overrides publish database ports. Two services on one host port sto
 
 | Included file | Gives |
 |---|---|
-| `infra/rust-base/docker-compose.yml` | The Rust build image |
+| `infra/docker/rust/docker-compose.yml` | The Rust build image |
 | `backend/acceptance/docker-compose.infra.yml` | `redis`, `kafka` |
 | `backend/{telemetry,socket,dashboard}/docker-compose.yml` | The three real services |
 | `backend/acceptance/docker-compose.integration.yml` | Stubs for `digital-twin` and `claims-gateway` (nginx), the real Caddy `gateway`, and the `integration-tests` runner |

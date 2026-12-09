@@ -17,34 +17,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      chat: ${{ contains(fromJSON(steps.filter.outputs.changes), 'chat') }}
-      agent: ${{ contains(fromJSON(steps.filter.outputs.changes), 'agent') }}
       frontend: ${{ contains(fromJSON(steps.filter.outputs.changes), 'frontend') || contains(fromJSON(steps.filter.outputs.changes), 'frontend_ci_workflow') }}
-      dashboard: ${{ contains(fromJSON(steps.filter.outputs.changes), 'dashboard') }}
-      notification: ${{ contains(fromJSON(steps.filter.outputs.changes), 'notification') }}
-      telemetry: ${{ contains(fromJSON(steps.filter.outputs.changes), 'telemetry') }}
-      socket: ${{ contains(fromJSON(steps.filter.outputs.changes), 'socket') }}
-      twin: ${{ contains(fromJSON(steps.filter.outputs.changes), 'twin') }}
-      claims_gateway: ${{ contains(fromJSON(steps.filter.outputs.changes), 'claims-gateway') }}
-      tenancy: ${{ contains(fromJSON(steps.filter.outputs.changes), 'tenancy') }}
-      registry: ${{ contains(fromJSON(steps.filter.outputs.changes), 'registry') }}
-      provisioner: ${{ contains(fromJSON(steps.filter.outputs.changes), 'provisioner') }}
-      auth_policy: ${{ contains(fromJSON(steps.filter.outputs.changes), 'auth-policy') }}
-      auth_contracts: ${{ contains(fromJSON(steps.filter.outputs.changes), 'auth-contracts') }}
-      auth_middleware: ${{ contains(fromJSON(steps.filter.outputs.changes), 'auth-middleware') }}
-      claims_schema: ${{ contains(fromJSON(steps.filter.outputs.changes), 'claims-schema') }}
-      auth_policy_rust: ${{ contains(fromJSON(steps.filter.outputs.changes), 'auth-policy-rust') }}
-      telemetry_schema: ${{ contains(fromJSON(steps.filter.outputs.changes), 'telemetry-schema') }}
-      twin_schema: ${{ contains(fromJSON(steps.filter.outputs.changes), 'twin-schema') }}
-      notification_schema: ${{ contains(fromJSON(steps.filter.outputs.changes), 'notification-schema') }}
       k8s: ${{ contains(fromJSON(steps.filter.outputs.changes), 'k8s') }}
       ci: ${{ contains(fromJSON(steps.filter.outputs.changes), 'ci') }}
       infra: ${{ contains(fromJSON(steps.filter.outputs.changes), 'infra') }}
       simulators: ${{ contains(fromJSON(steps.filter.outputs.changes), 'simulators') || contains(fromJSON(steps.filter.outputs.changes), 'sensor-simulator') || contains(fromJSON(steps.filter.outputs.changes), 'aq-simulator') || contains(fromJSON(steps.filter.outputs.changes), 'ap-simulator') }}
       acceptance: ${{ contains(fromJSON(steps.filter.outputs.changes), 'acceptance') }}
-      ap_collector: ${{ contains(fromJSON(steps.filter.outputs.changes), 'ap-collector') }}
       deps: ${{ contains(fromJSON(steps.filter.outputs.changes), 'deps') }}
       docs: ${{ contains(fromJSON(steps.filter.outputs.changes), 'docs') }}
+      go_matrix: ${{ steps.split.outputs.go }}
+      rust_matrix: ${{ steps.split.outputs.rust }}
+      python_matrix: ${{ steps.split.outputs.python }}
       docker_matrix: ${{ steps.docker.outputs.matrix }}
       has_images: ${{ steps.docker.outputs.has_images }}
     steps:
@@ -86,6 +69,7 @@ jobs:
               # thing that catches a drifted metric key.
               - 'devices/ap-collector/**'
               - '.github/workflows/ci-acceptance.yml'
+              - '!**/*.md'
             docs:
               - 'documentation/**'
               - 'schemas/openapi/**'
@@ -102,6 +86,18 @@ jobs:
               - '**/requirements*.txt'
               - '**/Cargo.toml'
               - '**/Cargo.lock'
+
+      - name: Split changed services by language
+        id: split
+        env:
+          CHANGED: ${{ steps.filter.outputs.changes }}
+        run: |
+          for lang in go rust python; do
+            matrix=$(jq -c --arg l "$lang" --argjson changed "$CHANGED" \
+              '[.[] | select(.lang == $l and .ci != false and (.key as $k | $changed | any(. == $k))) | {key, dir}]' \
+              .github/services.json)
+            echo "$lang=$matrix" >> "$GITHUB_OUTPUT"
+          done
 
       - name: Compute changed Docker images
         id: docker
@@ -122,192 +118,46 @@ jobs:
     if: needs.changes.outputs.frontend == 'true'
     uses: ./.github/workflows/ci-frontend.yml
 
-  auth-contracts:
+  go:
     needs: changes
-    if: needs.changes.outputs.auth_contracts == 'true'
+    if: needs.changes.outputs.go_matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.go_matrix) }}
     uses: ./.github/workflows/tpl-go-ci.yml
     with:
-      service_key: auth-contracts
-      working_directory: backend/libs/auth-contracts
+      service_key: ${{ matrix.key }}
+      working_directory: ${{ matrix.dir }}
 
-  auth-middleware:
+  rust:
     needs: changes
-    if: needs.changes.outputs.auth_middleware == 'true'
-    uses: ./.github/workflows/tpl-go-ci.yml
-    with:
-      service_key: auth-middleware
-      working_directory: backend/libs/auth-middleware
-
-  auth-policy:
-    needs: changes
-    if: needs.changes.outputs.auth_policy == 'true'
-    uses: ./.github/workflows/tpl-go-ci.yml
-    with:
-      service_key: auth-policy
-      working_directory: backend/libs/auth-policy
-
-  claims-gateway:
-    needs: changes
-    if: needs.changes.outputs.claims_gateway == 'true'
-    uses: ./.github/workflows/tpl-go-ci.yml
-    with:
-      service_key: claims-gateway
-      working_directory: backend/claims-gateway
-
-  provisioner:
-    needs: changes
-    if: needs.changes.outputs.provisioner == 'true'
-    uses: ./.github/workflows/tpl-go-ci.yml
-    with:
-      service_key: provisioner
-      working_directory: backend/provisioner
-
-  registry:
-    needs: changes
-    if: needs.changes.outputs.registry == 'true'
-    uses: ./.github/workflows/tpl-go-ci.yml
-    with:
-      service_key: registry
-      working_directory: backend/registry
-
-  tenancy:
-    needs: changes
-    if: needs.changes.outputs.tenancy == 'true'
-    uses: ./.github/workflows/tpl-go-ci.yml
-    with:
-      service_key: tenancy
-      working_directory: backend/tenancy
-
-  claims-schema:
-    needs: changes
-    if: needs.changes.outputs.claims_schema == 'true'
+    if: needs.changes.outputs.rust_matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.rust_matrix) }}
     uses: ./.github/workflows/tpl-rust-ci.yml
     with:
-      service_key: claims-schema
-      working_directory: schemas/claims-schema
+      service_key: ${{ matrix.key }}
+      working_directory: ${{ matrix.dir }}
 
-  auth-policy-rust:
+  python:
     needs: changes
-    if: needs.changes.outputs.auth_policy_rust == 'true'
-    uses: ./.github/workflows/tpl-rust-ci.yml
-    with:
-      service_key: auth-policy-rust
-      working_directory: backend/libs/auth-policy-rust
-
-  telemetry-schema:
-    needs: changes
-    if: needs.changes.outputs.telemetry_schema == 'true'
-    uses: ./.github/workflows/tpl-rust-ci.yml
-    with:
-      service_key: telemetry-schema
-      working_directory: schemas/telemetry-schema
-
-  twin-schema:
-    needs: changes
-    if: needs.changes.outputs.twin_schema == 'true'
-    uses: ./.github/workflows/tpl-rust-ci.yml
-    with:
-      service_key: twin-schema
-      working_directory: schemas/twin-schema
-
-  notification-schema:
-    needs: changes
-    if: needs.changes.outputs.notification_schema == 'true'
-    uses: ./.github/workflows/tpl-rust-ci.yml
-    with:
-      service_key: notification-schema
-      working_directory: schemas/notification-schema
-
-  chat:
-    needs: changes
-    if: needs.changes.outputs.chat == 'true'
-    uses: ./.github/workflows/tpl-rust-ci.yml
-    with:
-      service_key: chat
-      working_directory: backend/chat
-
-  notification:
-    needs: changes
-    if: needs.changes.outputs.notification == 'true'
-    uses: ./.github/workflows/tpl-rust-ci.yml
-    with:
-      service_key: notification
-      working_directory: backend/notification
-
-  telemetry:
-    needs: changes
-    if: needs.changes.outputs.telemetry == 'true'
-    uses: ./.github/workflows/tpl-rust-ci.yml
-    with:
-      service_key: telemetry
-      working_directory: backend/telemetry
-
-  socket:
-    needs: changes
-    if: needs.changes.outputs.socket == 'true'
-    uses: ./.github/workflows/tpl-rust-ci.yml
-    with:
-      service_key: socket
-      working_directory: backend/socket
-
-  twin:
-    needs: changes
-    if: needs.changes.outputs.twin == 'true'
-    uses: ./.github/workflows/tpl-rust-ci.yml
-    with:
-      service_key: twin
-      working_directory: backend/digital-twin
-
-  dashboard:
-    needs: changes
-    if: needs.changes.outputs.dashboard == 'true'
-    uses: ./.github/workflows/tpl-rust-ci.yml
-    with:
-      service_key: dashboard
-      working_directory: backend/dashboard
-
-  ap-collector:
-    needs: changes
-    if: needs.changes.outputs.ap_collector == 'true'
+    if: needs.changes.outputs.python_matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.python_matrix) }}
     uses: ./.github/workflows/tpl-python-ci.yml
     with:
-      service_key: ap-collector
-      working_directory: devices/ap-collector
-
-  agent:
-    needs: changes
-    if: needs.changes.outputs.agent == 'true'
-    uses: ./.github/workflows/tpl-python-ci.yml
-    with:
-      service_key: agent
-      working_directory: backend/agent
+      service_key: ${{ matrix.key }}
+      working_directory: ${{ matrix.dir }}
 
   docker:
-    needs:
-      - changes
-      - ap-collector
-      - frontend
-      - auth-contracts
-      - auth-middleware
-      - auth-policy
-      - claims-gateway
-      - provisioner
-      - registry
-      - tenancy
-      - chat
-      - notification
-      - telemetry
-      - socket
-      - twin
-      - claims-schema
-      - auth-policy-rust
-      - telemetry-schema
-      - twin-schema
-      - notification-schema
-      - dashboard
-      - agent
-    # A skipped `needs` job skips this one too, and some leg is skipped on nearly every PR.
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && needs.changes.outputs.has_images == 'true' }}
+    # beside the test legs, not after them: ci-passed still needs both
+    needs: changes
+    if: needs.changes.outputs.has_images == 'true'
     permissions:
       contents: read
       packages: write
@@ -360,9 +210,14 @@ jobs:
     uses: ./.github/workflows/ci-simulators.yml
 
   acceptance:
-    needs: changes
-    if: needs.changes.outputs.acceptance == 'true'
+    needs: [changes, docker]
+    if: ${{ !cancelled() && needs.changes.outputs.acceptance == 'true' && needs.docker.result != 'failure' }}
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/ci-acceptance.yml
+    with:
+      images: ${{ needs.changes.outputs.docker_matrix }}
 
   dependency-review:
     needs: changes
@@ -380,27 +235,10 @@ jobs:
     timeout-minutes: 10
     needs:
       - changes
-      - ap-collector
       - frontend
-      - auth-contracts
-      - auth-middleware
-      - auth-policy
-      - claims-gateway
-      - provisioner
-      - registry
-      - tenancy
-      - chat
-      - notification
-      - telemetry
-      - socket
-      - twin
-      - claims-schema
-      - auth-policy-rust
-      - telemetry-schema
-      - twin-schema
-      - notification-schema
-      - dashboard
-      - agent
+      - go
+      - rust
+      - python
       - docker
       - k8s
       - workflows-lint

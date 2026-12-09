@@ -122,7 +122,13 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Resolves on SIGTERM, which docker and kubernetes send to stop the container, or on ctrl-c.
 async fn shutdown() {
-    let _ = tokio::signal::ctrl_c().await;
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("SIGTERM handler is installable");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = terminate.recv() => {}
+    }
     log::info!("shutting down");
 }

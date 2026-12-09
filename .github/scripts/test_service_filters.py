@@ -135,9 +135,12 @@ def test_a_declared_folder_that_does_not_exist_is_reported():
     ], problems
 
 
-def test_the_output_is_paths_filter_yaml_one_rule_per_service():
+def test_the_output_is_paths_filter_yaml_one_rule_per_service_without_markdown():
+    """Markdown is notes for people and agents: a change to it alone rebuilds no service."""
     yaml_text = service_filters.render({"tenancy": ["backend/tenancy", "backend/libs/auth-contracts"]})
-    assert yaml_text == 'tenancy:\n  - "backend/tenancy/**"\n  - "backend/libs/auth-contracts/**"\n'
+    assert yaml_text == (
+        'tenancy:\n  - "backend/tenancy/**"\n  - "backend/libs/auth-contracts/**"\n  - "!**/*.md"\n'
+    ), yaml_text
 
 
 if __name__ == "__main__":
@@ -147,5 +150,5 @@ if __name__ == "__main__":
     test_a_consistent_registry_has_no_problems()
     test_a_local_dependency_missing_from_depends_on_is_reported()
     test_a_declared_folder_that_does_not_exist_is_reported()
-    test_the_output_is_paths_filter_yaml_one_rule_per_service()
+    test_the_output_is_paths_filter_yaml_one_rule_per_service_without_markdown()
     print("ok")

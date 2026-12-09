@@ -1,0 +1,25 @@
+name: 'Start test infra'
+description: 'Start the containers a service lists in its needs_* fields of services.json and wait until they are healthy'
+
+inputs:
+  service_key:
+    description: 'Service key in .github/services.json'
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Start test infra
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        SERVICE_KEY: ${{ inputs.service_key }}
+      run: |
+        containers=$(jq -r --arg k "$SERVICE_KEY" '.[] | select(.key == $k)
+          | [if .needs_mongo then "mongo" else empty end, if .needs_redis then "redis" else empty end,
+             if .needs_postgres then "postgres" else empty end, if .needs_kafka then "kafka" else empty end]
+          | join(" ")' .github/services.json)
+        [ -z "$containers" ] && exit 0
+        compose="docker compose -f infra/docker/ci-test-infra/compose.yml"
+        # an unhealthy container fails --wait without saying why
+        $compose up -d --wait $containers || { $compose ps -a; $compose logs; exit 1; }

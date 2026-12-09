@@ -109,6 +109,7 @@ Runs when a PR changes any manifest or lockfile (filter `deps` in `ci-gate.yml`)
 | When | Every PR into `master`, Monday 03:00, by hand |
 | Languages | `javascript-typescript`, `python`, `rust` with `build-mode: none`; `go` with `autobuild` |
 | Queries | `security-extended` |
+| Rust cache | `actions/cache` on `~/.cargo` and the extractor's `cargo_target_dir`, keyed on every `Cargo.lock`. A cold Rust extraction spends about 11 min loading crates and build scripts; our own code takes 8 s |
 | Blocks a merge | Yes, through the ruleset: security alerts `high` or higher |
 
 ### Trivy: the image
@@ -117,7 +118,7 @@ Runs on every image a PR changes, and again before `cd-registry` publishes.
 
 - `vuln-type: os`: only operating-system packages. Language packages are already covered by the audits above.
 - `severity: HIGH,CRITICAL`, `ignore-unfixed: true`: only holes that have a fix fail the job.
-- `.github/.trivyignore` holds waived advisories, one per line with its reason and an `exp:` date. Today: `CVE-2026-84782` (`libssl3` in distroless), until 2026-12-21.
+- `.github/.trivyignore` holds waived advisories, one per line with its reason and an `exp:` date. Today: `CVE-2026-84782` (`libssl3` in distroless), until 2026-12-21; `CVE-2026-136270` (`libc6` in distroless), until 2026-12-23.
 - Python images run `apt-get upgrade` while building: a base image is often older than its own package mirror. Go and Rust run on distroless, which has no package manager and gets a fix only when Google rebuilds it.
 
 ---
