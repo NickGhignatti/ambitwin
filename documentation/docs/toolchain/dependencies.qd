@@ -109,6 +109,7 @@ Runs when a PR changes any manifest or lockfile (filter `deps` in `ci-gate.yml`)
 | When | Every PR into `master`, Monday 03:00, by hand |
 | Languages | `javascript-typescript`, `python`, `rust` with `build-mode: none`; `go` with `autobuild` |
 | Queries | `security-extended` |
+| Rust cache | `actions/cache` on `~/.cargo` and the extractor's `cargo_target_dir`, keyed on every `Cargo.lock`. A cold Rust extraction spends about 11 min loading crates and build scripts; our own code takes 8 s |
 | Blocks a merge | Yes, through the ruleset: security alerts `high` or higher |
 
 ### Trivy: the image

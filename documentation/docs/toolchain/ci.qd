@@ -313,6 +313,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 |---|---|
 | Skip unchanged parts | Path filters per service; `ci-passed` treats `skipped` as fine |
 | Rust | `Swatinem/rust-cache`, one key per service, prefix `v1-rust`. Before v2.9.2 its cleanup misread cargo's new build-dir layout (`target/debug/build/<crate>/<hash>/`) and dropped every crate with a `-` in its name, so each job recompiled 130 to 180 crates: clippy 80 to 110 s instead of 2 to 10 s. The old `v0-rust` entries hold those broken caches |
+| CodeQL Rust | `actions/cache` on `~/.cargo` and the extractor's target dir, keyed on every `Cargo.lock` |
 | Go | `actions/setup-go` cache keyed on `go.sum` |
 | Python | `setup-uv` cache keyed on `uv.lock` |
 | Node | `actions/setup-node` npm cache keyed on `package-lock.json` |
