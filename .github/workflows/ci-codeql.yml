@@ -12,8 +12,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  targets:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+
+      # one rust job per workspace: a single job loads every workspace's dependencies
+      - id: build
+        run: |
+          matrix=$(jq -c '
+            # build-mode none extracts from source without compiling; go dropped it, autobuild compiles each module
+            [{language: "javascript-typescript", build_mode: "none", root: ".", category: "javascript-typescript"},
+             {language: "python", build_mode: "none", root: ".", category: "python"},
+             {language: "go", build_mode: "autobuild", root: ".", category: "go"}]
+            + [.[] | select(.lang == "rust") | {language: "rust", build_mode: "none", root: .dir, category: "rust/\(.key)"}]
+          ' .github/services.json)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   analyze:
-    name: Analyze (${{ matrix.language }})
+    name: Analyze (${{ matrix.category }})
+    needs: targets
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -24,24 +49,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # build-mode: none extracts from source without compiling
-          - language: javascript-typescript
-            build-mode: none
-          - language: python
-            build-mode: none
-          - language: rust
-            build-mode: none
-          # Go dropped no-build extraction; autobuild compiles each module CodeQL finds.
-          - language: go
-            build-mode: autobuild
+        include: ${{ fromJSON(needs.targets.outputs.matrix) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           persist-credentials: false
 
-      # the rust extractor runs cargo on every workspace; a cold run spends minutes on deps
+      # the rust extractor runs cargo on the workspace; a cold run spends minutes on deps
       - name: Cache Rust extractor dependencies
         if: matrix.language == 'rust'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -50,14 +65,15 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ${{ runner.temp }}/codeql-rust-target
-          key: codeql-rust-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: codeql-rust-
+          key: codeql-${{ matrix.category }}-${{ hashFiles(format('{0}/Cargo.lock', matrix.root)) }}
+          restore-keys: codeql-${{ matrix.category }}-
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@dd903d2e4f5405488e5ef1422510ee31c8b32357
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
+          build-mode: ${{ matrix.build_mode }}
+          source-root: ${{ matrix.root }}
           queries: security-extended
 
       - name: Perform CodeQL Analysis
@@ -65,4 +81,4 @@ jobs:
           CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET_DIR: ${{ runner.temp }}/codeql-rust-target
         uses: github/codeql-action/analyze@dd903d2e4f5405488e5ef1422510ee31c8b32357
         with:
-          category: "/language:${{ matrix.language }}"
+          category: "/language:${{ matrix.category }}"
