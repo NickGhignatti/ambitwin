@@ -22,15 +22,16 @@ CMD ["cargo", "watch", "-x", "run"]
 
 FROM chef AS builder
 COPY --from=planner /app/backend/dashboard/recipe.json recipe.json
-RUN cargo chef cook --release --recipe-path recipe.json
+RUN cargo chef cook --release --target "$(uname -m)-unknown-linux-musl" --recipe-path recipe.json
 COPY backend/dashboard .
-RUN cargo build --release
+# static musl binary: distroless/static ships no libc
+RUN target="$(uname -m)-unknown-linux-musl" \
+    && cargo build --release --target "$target" \
+    && cp "target/$target/release/dashboard" /dashboard
 
-FROM gcr.io/distroless/cc-debian12:nonroot AS production
-# Distroless: no shell, no package manager, patched upstream - so the cd-registry Trivy
-# scan needs no apt-get upgrade step here. ca-certificates and libssl ship in the base
-# image; zlib does not.
-COPY --from=builder /app/backend/dashboard/target/release/dashboard /usr/local/bin/dashboard
+FROM gcr.io/distroless/static-debian12:nonroot AS production
+# distroless: no shell or package manager, patched upstream, so no apt-get upgrade step
+COPY --from=builder /dashboard /usr/local/bin/dashboard
 
 EXPOSE 3000
 CMD ["/usr/local/bin/dashboard"]

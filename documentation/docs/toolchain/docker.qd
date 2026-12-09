@@ -12,7 +12,8 @@
     | Layer cache | Docker reuses a step when its inputs did not change | A cook skipped because `recipe.json` is the same |
     | cargo-chef | A tool that splits "build the dependencies" from "build the service" | `prepare`, then `cook` |
     | Recipe | The dependency list cargo-chef writes, with no source code | `recipe.json` |
-    | Distroless | A base image with no shell and no package manager | `gcr.io/distroless/cc-debian12:nonroot` |
+    | Distroless | A base image with no shell and no package manager | `gcr.io/distroless/static-debian12:nonroot` |
+    | musl | A small C library that Rust can bake into the binary, so the image needs none | `x86_64-unknown-linux-musl` |
     | sccache | A compiler cache that keeps compiled crates between builds | `/sccache` cache mount |
     | Trivy | A scanner that fails the build on known holes in OS packages | Run in `ci-docker` and `cd-registry` |
 
@@ -24,7 +25,8 @@ Every deployable part ships as one image. Each service keeps its `Dockerfile` be
 
 | Part | Pattern | Dockerfile | Build context | Production base | Port |
 |---|---|---|---|---|---|
-| `telemetry`, `digital-twin`, `notification`, `socket`, `dashboard`, `chat` | Rust | `backend/<svc>/Dockerfile` | repo root | `gcr.io/distroless/cc-debian12:nonroot` | 3000 |
+| `telemetry`, `digital-twin`, `socket`, `dashboard`, `chat` | Rust | `backend/<svc>/Dockerfile` | repo root | `gcr.io/distroless/static-debian12:nonroot` | 3000 |
+| `notification` | Rust | `backend/notification/Dockerfile` | repo root | `gcr.io/distroless/cc-debian12:nonroot` | 3000 |
 | `claims-gateway`, `tenancy`, `registry`, `provisioner` | Go | `backend/<svc>/Dockerfile` | repo root | `gcr.io/distroless/static-debian12:nonroot` | 3000 (`provisioner`: none) |
 | `agent` | Python, two stages | `backend/agent/Dockerfile` | repo root | `python:3.14.8-slim` | 3000 |
 | `aq-simulator`, `ap-simulator`, `ap-collector` | Python, one stage | `<dir>/Dockerfile` | own folder | `python:3.14.8-slim` | 3000 |
@@ -70,13 +72,13 @@ All six Rust Dockerfiles have the same shape. `telemetry` is the example.
 
 .mermaid
     flowchart TD
-        RB["rust-base<br/>toolchain, mold, cargo-chef, cargo-watch, sccache"] --> CH["chef<br/>WORKDIR /app/backend/telemetry"]
+        RB["rust-base<br/>toolchain, musl target, mold, cargo-chef, cargo-watch, sccache"] --> CH["chef<br/>WORKDIR /app/backend/telemetry"]
         CH --> PL["planner<br/>cargo chef prepare"]
         CH --> DV["dev<br/>cook debug, then cargo build"]
         CH --> BU["builder<br/>cook release, then cargo build --release"]
         PL -- "recipe.json" --> DV
         PL -- "recipe.json" --> BU
-        BU -- "one binary, plus libz" --> PR["production<br/>distroless cc, nonroot"]
+        BU -- "one static binary" --> PR["production<br/>distroless static, nonroot"]
 
 | Stage | Used by | Result |
 |---|---|---|
@@ -102,12 +104,12 @@ All six Rust Dockerfiles have the same shape. `telemetry` is the example.
         P->>P: cargo chef prepare --recipe-path recipe.json
         B->>BU: COPY --from=planner recipe.json
         B->>BU: COPY the same three schemas again
-        BU->>BU: cargo chef cook --release, dependencies only
+        BU->>BU: cargo chef cook --release --target musl, dependencies only
         B->>BU: COPY backend/libs/auth-policy, auth-contracts
         B->>BU: COPY backend/telemetry .
-        BU->>BU: cargo build --release
-        B->>PR: FROM distroless/cc-debian12:nonroot
-        PR->>PR: COPY libz.so.1 and target/release/telemetry
+        BU->>BU: cargo build --release --target musl, copy to /telemetry
+        B->>PR: FROM distroless/static-debian12:nonroot
+        PR->>PR: COPY /telemetry
         PR->>PR: CMD /usr/local/bin/telemetry
 
 | Step | What happens | Cached when |
@@ -120,7 +122,7 @@ All six Rust Dockerfiles have the same shape. `telemetry` is the example.
 | 7 | Compile every dependency: tokio, axum, sqlx, rdkafka… | Steps 5–6 unchanged: a source edit keeps this layer |
 | 8 | Files read only by the service's own code, like `policy.cedar`, come after the cook | — |
 | 9–10 | Compile the service itself | Never, after a source change |
-| 11–13 | Copy only the binary and `libz.so.1`, which distroless lacks | — |
+| 11–13 | Copy only the binary: it is static, so the base needs no libc, OpenSSL or zlib | — |
 
 **Example.** A one-line change in `src/kernel/ingest.rs`:
 
@@ -128,6 +130,12 @@ All six Rust Dockerfiles have the same shape. `telemetry` is the example.
 - Only steps 9–10 run: one crate compiles instead of a few hundred.
 
 **Why the schemas are copied before each `cook`, not only before `prepare`.** Each stage starts from `chef`, with an empty `/app/schemas`. `prepare` needs the crates to read their `Cargo.toml`. `cook` needs them again to build them. A crate missing at cook time stops the build half way, with cargo failing to read `/app/schemas/<crate>/Cargo.toml`.
+
+**Why the release binary is static.** `builder` compiles for `<arch>-unknown-linux-musl`, so libc and every C dependency (librdkafka, zlib) live inside the binary. The base then carries no shared libraries, and no OS package CVE in them can block the Trivy scan.
+
+- `dev` and `test` stay on glibc: only the release image runs on `static`.
+- `notification` stays on `cc-debian12`: `web-push` links OpenSSL, and baking it into the binary would hide its CVEs from Trivy.
+- A musl CVE is fixed by a new `RUST_VERSION`, not by the base image: Trivy cannot see it.
 
 ### The debug stage and sccache
 
@@ -244,12 +252,22 @@ Real sizes of the local **dev** images, from `docker images`:
 | `ambitwin-telemetry` (dev) | 6.17 GB |
 | `ambitwin-digital-twin` (dev) | 6.07 GB |
 | `ambitwin-socket` (dev) | 3.47 GB |
-| `ambitwin-rust-base` | 2.28 GB |
+| `ambitwin-rust-base` | 2.61 GB |
 | Each Go service (dev) | 1.25 GB |
 | `ambitwin-agent` | 449 MB |
 | `ambitwin-ap-simulator` | 291 MB |
 
-A dev image holds the whole toolchain and a debug build. The production stage keeps only the binary on distroless, so it is a small fraction of that; no production size is recorded here.
+A dev image holds the whole toolchain and a debug build. The production stage keeps only the binary on distroless:
+
+| Production image | Size |
+|---|---|
+| `ambitwin-digital-twin` | 40 MB |
+| `ambitwin-telemetry` | 39.6 MB |
+| `ambitwin-dashboard` | 32.7 MB |
+| `ambitwin-chat` | 25 MB |
+| `ambitwin-socket` | 13.2 MB |
+
+The base under them, `static-debian12`, is 7 MB and shared, so a node pays it once.
 
 ---
 

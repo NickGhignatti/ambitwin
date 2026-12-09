@@ -36,15 +36,16 @@ COPY backend/libs/auth-policy-rust /app/backend/libs/auth-policy-rust
 COPY backend/libs/auth-policy /app/backend/libs/auth-policy
 COPY backend/libs/auth-contracts /app/backend/libs/auth-contracts
 COPY schemas/twin-schema /app/schemas/twin-schema
-RUN cargo chef cook --release --recipe-path recipe.json
+RUN cargo chef cook --release --target "$(uname -m)-unknown-linux-musl" --recipe-path recipe.json
 COPY backend/telemetry .
-RUN cargo build --release
+# static musl binary: distroless/static ships no libc
+RUN target="$(uname -m)-unknown-linux-musl" \
+    && cargo build --release --target "$target" \
+    && cp "target/$target/release/telemetry" /telemetry
 
-FROM gcr.io/distroless/cc-debian12:nonroot AS production
+FROM gcr.io/distroless/static-debian12:nonroot AS production
 # distroless: patched upstream, no shell or probe binary, so the healthcheck is `telemetry --health`
-# ca-certificates and libssl ship in the base image; zlib does not
-COPY --from=builder /usr/lib/x86_64-linux-gnu/libz.so.1 /usr/lib/x86_64-linux-gnu/libz.so.1
-COPY --from=builder /app/backend/telemetry/target/release/telemetry /usr/local/bin/telemetry
+COPY --from=builder /telemetry /usr/local/bin/telemetry
 
 EXPOSE 3000
 CMD ["/usr/local/bin/telemetry"]
