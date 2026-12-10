@@ -47,11 +47,8 @@ jobs:
       # Vulnerabilities fail; unmaintained/yanked crates are warnings and do not
       # (that would need `--deny warnings`). Mirrors the Node templates, where
       # `npm audit --audit-level=high` gates and the noisier scan does not.
-      #
-      # RUSTSEC-2026-0459 (libsqlite3-sys, bundled SQLite CVE): Cargo.lock lists it for
-      # sqlx's sqlite driver, which no service compiles. Drop once sqlx allows 0.39.
       - name: Audit Dependencies
-        run: cargo audit --ignore RUSTSEC-2026-0459
+        run: cargo audit
 
       # `--lib` errors outright on a bin-only crate (no lib.rs, e.g.
       # dashboard) instead of skipping, so pick the target kind that
