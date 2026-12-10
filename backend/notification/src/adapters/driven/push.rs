@@ -1,9 +1,10 @@
 use async_trait::async_trait;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use std::time::Duration;
-use web_push::{
-    ContentEncoding, PartialVapidSignatureBuilder, SubscriptionInfo, VapidSignatureBuilder,
-    WebPushMessage, WebPushMessageBuilder,
-};
+use web_push_native::jwt_simple::algorithms::ES256KeyPair;
+use web_push_native::p256::PublicKey;
+use web_push_native::{Auth, WebPushBuilder};
 
 use crate::domain::{Notification, WebPushSubscription};
 use crate::service::ports::{PushOutcome, PushSender};
@@ -12,7 +13,7 @@ const SUBJECT: &str = "mailto:admin@kubeet.dev";
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct WebPushSender {
-    signer: Option<PartialVapidSignatureBuilder>,
+    vapid_key: Option<ES256KeyPair>,
     client: reqwest::Client,
 }
 
@@ -22,18 +23,18 @@ impl WebPushSender {
     }
 
     fn with_timeout(public_key: &str, private_key: &str, timeout: Duration) -> Self {
-        let signer = (!public_key.is_empty() && !private_key.is_empty())
-            .then(|| VapidSignatureBuilder::from_base64_no_sub(private_key))
+        let vapid_key = (!public_key.is_empty() && !private_key.is_empty())
+            .then(|| ES256KeyPair::from_bytes(&decode(private_key)?))
             .transpose()
             .unwrap_or_else(|e| {
                 log::error!("VAPID private key is not a valid base64url EC key: {e}");
                 None
             });
-        if signer.is_none() {
+        if vapid_key.is_none() {
             log::error!("VAPID keys are not configured; push notifications are disabled");
         }
         WebPushSender {
-            signer,
+            vapid_key,
             client: reqwest::Client::builder()
                 .timeout(timeout)
                 .build()
@@ -45,44 +46,36 @@ impl WebPushSender {
         &self,
         subscription: &WebPushSubscription,
         body: &[u8],
-    ) -> anyhow::Result<WebPushMessage> {
-        let signer = self
-            .signer
-            .clone()
+    ) -> anyhow::Result<http::Request<Vec<u8>>> {
+        let vapid_key = self
+            .vapid_key
+            .as_ref()
             .ok_or_else(|| anyhow::anyhow!("VAPID keys are not configured"))?;
-        let info = SubscriptionInfo::new(
-            subscription.endpoint.clone(),
-            subscription.keys.p256dh.clone(),
-            subscription.keys.auth.clone(),
-        );
+        let browser_key = PublicKey::from_sec1_bytes(&decode(&subscription.keys.p256dh)?)?;
+        let auth: Auth = decode(&subscription.keys.auth)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("push auth secret is not 16 bytes"))?;
 
-        let mut signature = signer.add_sub_info(&info);
-        signature.add_claim("sub", SUBJECT);
-
-        let mut message = WebPushMessageBuilder::new(&info);
-        message.set_payload(ContentEncoding::Aes128Gcm, body);
-        message.set_vapid_signature(signature.build()?);
-        Ok(message.build()?)
+        Ok(
+            WebPushBuilder::new(subscription.endpoint.parse()?, browser_key, auth)
+                .with_vapid(vapid_key, SUBJECT)
+                .build(body)?,
+        )
     }
 
-    async fn post(&self, message: WebPushMessage) -> anyhow::Result<u16> {
-        let mut request = self
+    async fn post(&self, request: http::Request<Vec<u8>>) -> anyhow::Result<u16> {
+        Ok(self
             .client
-            .post(message.endpoint.to_string())
-            .header("TTL", message.ttl.to_string());
-
-        if let Some(payload) = message.payload {
-            request = request
-                .header("content-encoding", payload.content_encoding.to_str())
-                .header("content-type", "application/octet-stream");
-            for (name, value) in payload.crypto_headers {
-                request = request.header(name, value);
-            }
-            request = request.body(payload.content);
-        }
-
-        Ok(request.send().await?.status().as_u16())
+            .execute(request.try_into()?)
+            .await?
+            .status()
+            .as_u16())
     }
+}
+
+// browsers send base64url keys unpadded, older clients padded
+fn decode(text: &str) -> anyhow::Result<Vec<u8>> {
+    Ok(URL_SAFE_NO_PAD.decode(text.trim_end_matches('='))?)
 }
 
 #[async_trait]
@@ -117,22 +110,26 @@ impl PushSender for WebPushSender {
 mod tests {
     use super::*;
     use crate::domain::SubscriptionKeys;
-    use base64::Engine;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use web_push_native::p256::SecretKey;
     use wiremock::matchers::{header, method};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const PRIVATE_KEY: &str = "IQ9Ur0ykXoHS9gzfYX0aBjy9lvdrjx_PFUXmie9YRcY";
     const PUBLIC_KEY: &str =
-        "BMo1HqKF6skMZYykrte9duqYwBD08mDQKTunRkJdD3sTJ9E-yyN6sJlPWTpKNhp-y2KeS6oANHF-q3w37bClb7U";
+        "BMjQIp55pdbU8pfCBKyXcZjlmER_mXt5LqNrN1hrXbdBS5EnhIbMu3Au-RV53iIpztzNXkGI56BFB1udQ8Bq_H4";
+    // RFC 8291 section 5 browser keys, so a test can decrypt what the sender wrote
+    const BROWSER_PRIVATE_KEY: &str = "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94";
+    const BROWSER_PUBLIC_KEY: &str =
+        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+    const BROWSER_AUTH: &str = "BTBZMqHH6r4Tts7J_aSIgg";
 
     fn subscription(endpoint: String) -> WebPushSubscription {
         WebPushSubscription {
             account_name: "ada".to_string(),
             endpoint,
             keys: SubscriptionKeys {
-                p256dh: "BH1HTeKM7-NwaLGHEqxeu2IamQaVVLkcsFHPIHmsCnqxcBHPQBprF41bEMOr3O1hUQ2jU1opNEm1F_lZV_sxMP8".to_string(),
-                auth: "sBXU5_tIYz-5w7G2B25BEw".to_string(),
+                p256dh: BROWSER_PUBLIC_KEY.to_string(),
+                auth: BROWSER_AUTH.to_string(),
             },
         }
     }
@@ -202,29 +199,28 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
-    #[tokio::test]
-    async fn the_request_carries_a_vapid_authorization_header_for_the_configured_key() {
-        let sender = WebPushSender::new(PUBLIC_KEY, PRIVATE_KEY);
-        let advertised = URL_SAFE_NO_PAD.encode(sender.signer.clone().unwrap().get_public_key());
-
-        let message = sender
+    #[test]
+    fn the_browser_decrypts_the_payload_and_the_request_names_the_vapid_key() {
+        let request = WebPushSender::new(PUBLIC_KEY, PRIVATE_KEY)
             .encrypt(
                 &subscription("https://push.example/1".to_string()),
                 br#"{"title":"t"}"#,
             )
             .unwrap();
 
-        let payload = message.payload.unwrap();
-        let authorization = payload
-            .crypto_headers
-            .iter()
-            .find(|(name, _)| *name == "Authorization")
-            .map(|(_, value)| value.clone())
-            .unwrap();
-
+        let authorization = request.headers()["authorization"].to_str().unwrap();
         assert!(authorization.starts_with("vapid t="));
-        assert!(authorization.contains(&format!("k={advertised}")));
-        assert!(!payload.content.is_empty());
+        assert!(authorization.ends_with(&format!("k={PUBLIC_KEY}")));
+
+        let browser_secret =
+            SecretKey::from_slice(&URL_SAFE_NO_PAD.decode(BROWSER_PRIVATE_KEY).unwrap()).unwrap();
+        let auth = URL_SAFE_NO_PAD
+            .decode(BROWSER_AUTH)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let body = web_push_native::decrypt(request.into_body(), &browser_secret, &auth).unwrap();
+        assert_eq!(body, br#"{"title":"t"}"#);
     }
 
     #[tokio::test]

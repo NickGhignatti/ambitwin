@@ -25,8 +25,7 @@ Every deployable part ships as one image. Each service keeps its `Dockerfile` be
 
 | Part | Pattern | Dockerfile | Build context | Production base | Port |
 |---|---|---|---|---|---|
-| `telemetry`, `digital-twin`, `socket`, `dashboard`, `chat` | Rust | `backend/<svc>/Dockerfile` | repo root | `gcr.io/distroless/static-debian12:nonroot` | 3000 |
-| `notification` | Rust | `backend/notification/Dockerfile` | repo root | `gcr.io/distroless/cc-debian12:nonroot` | 3000 |
+| `telemetry`, `digital-twin`, `notification`, `socket`, `dashboard`, `chat` | Rust | `backend/<svc>/Dockerfile` | repo root | `gcr.io/distroless/static-debian12:nonroot` | 3000 |
 | `claims-gateway`, `tenancy`, `registry`, `provisioner` | Go | `backend/<svc>/Dockerfile` | repo root | `gcr.io/distroless/static-debian12:nonroot` | 3000 (`provisioner`: none) |
 | `agent` | Python, two stages | `backend/agent/Dockerfile` | repo root | `python:3.14.8-slim` | 3000 |
 | `aq-simulator`, `ap-simulator`, `ap-collector` | Python, one stage | `<dir>/Dockerfile` | own folder | `python:3.14.8-slim` | 3000 |
@@ -134,7 +133,7 @@ All six Rust Dockerfiles have the same shape. `telemetry` is the example.
 **Why the release binary is static.** `builder` compiles for `<arch>-unknown-linux-musl`, so libc and every C dependency (librdkafka, zlib) live inside the binary. The base then carries no shared libraries, and no OS package CVE in them can block the Trivy scan.
 
 - `dev` and `test` stay on glibc: only the release image runs on `static`.
-- `notification` stays on `cc-debian12`: `web-push` links OpenSSL, and baking it into the binary would hide its CVEs from Trivy.
+- No dependency may link OpenSSL: baked into the binary, its CVEs would hide from Trivy. `notification` encrypts Web Push with `web-push-native` (RustCrypto) for this reason.
 - A musl CVE is fixed by a new `RUST_VERSION`, not by the base image: Trivy cannot see it.
 
 ### The debug stage and sccache
@@ -264,6 +263,7 @@ A dev image holds the whole toolchain and a debug build. The production stage ke
 | `ambitwin-digital-twin` | 40 MB |
 | `ambitwin-telemetry` | 39.6 MB |
 | `ambitwin-dashboard` | 32.7 MB |
+| `ambitwin-notification` | 37.3 MB |
 | `ambitwin-chat` | 25 MB |
 | `ambitwin-socket` | 13.2 MB |
 
