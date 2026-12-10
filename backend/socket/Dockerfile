@@ -36,15 +36,16 @@ COPY schemas/claims-schema /app/schemas/claims-schema
 COPY schemas/telemetry-schema /app/schemas/telemetry-schema
 COPY schemas/notification-schema /app/schemas/notification-schema
 COPY schemas/twin-schema /app/schemas/twin-schema
-RUN cargo chef cook --release --recipe-path recipe.json
+RUN cargo chef cook --release --target "$(uname -m)-unknown-linux-musl" --recipe-path recipe.json
 COPY backend/socket .
-RUN cargo build --release
+# static musl binary: distroless/static ships no libc
+RUN target="$(uname -m)-unknown-linux-musl" \
+    && cargo build --release --target "$target" \
+    && cp "target/$target/release/socket" /socket
 
-FROM gcr.io/distroless/cc-debian12:nonroot AS production
+FROM gcr.io/distroless/static-debian12:nonroot AS production
 # no shell or package manager: `socket --health` probes itself
-# ca-certificates and libssl ship in the base image; zlib does not
-COPY --from=builder /usr/lib/x86_64-linux-gnu/libz.so.1 /usr/lib/x86_64-linux-gnu/libz.so.1
-COPY --from=builder /app/backend/socket/target/release/socket /usr/local/bin/socket
+COPY --from=builder /socket /usr/local/bin/socket
 
 EXPOSE 3000
 CMD ["/usr/local/bin/socket"]

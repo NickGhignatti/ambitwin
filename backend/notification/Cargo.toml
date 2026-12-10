@@ -11,6 +11,7 @@ base64 = "0.23"
 claims-schema = { path = "../../schemas/claims-schema" }
 env_logger = { version = "0.11.10", default-features = false, features = ["humantime"] }
 futures = "0.3.32"
+http = "1"
 log = "0.4.32"
 mongodb = "3"
 notification-schema = { path = "../../schemas/notification-schema" }
@@ -25,7 +26,7 @@ time = { version = "0.3", features = ["formatting", "macros"] }
 tokio = { version = "1.52.3", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
 url = "2"
 urlencoding = "2"
-web-push = { version = "0.11", default-features = false }
+web-push-native = "0.6"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

@@ -33,14 +33,16 @@ COPY --from=planner /app/backend/notification/recipe.json recipe.json
 COPY schemas/claims-schema /app/schemas/claims-schema
 COPY schemas/telemetry-schema /app/schemas/telemetry-schema
 COPY schemas/notification-schema /app/schemas/notification-schema
-RUN cargo chef cook --release --recipe-path recipe.json
+RUN cargo chef cook --release --target "$(uname -m)-unknown-linux-musl" --recipe-path recipe.json
 COPY backend/notification .
-RUN cargo build --release
+# static musl binary: distroless/static ships no libc
+RUN target="$(uname -m)-unknown-linux-musl" \
+    && cargo build --release --target "$target" \
+    && cp "target/$target/release/notification" /notification
 
-FROM gcr.io/distroless/cc-debian12:nonroot AS production
-# distroless ships ca-certificates and libssl, not zlib
-COPY --from=builder /usr/lib/x86_64-linux-gnu/libz.so.1 /usr/lib/x86_64-linux-gnu/libz.so.1
-COPY --from=builder /app/backend/notification/target/release/notification /usr/local/bin/notification
+FROM gcr.io/distroless/static-debian12:nonroot AS production
+# distroless: no shell or package manager, patched upstream, so no apt-get upgrade step
+COPY --from=builder /notification /usr/local/bin/notification
 
 EXPOSE 3000
 CMD ["/usr/local/bin/notification"]

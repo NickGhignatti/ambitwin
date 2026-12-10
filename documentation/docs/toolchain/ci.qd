@@ -189,7 +189,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 |---|---|
 | 3 | `start-test-infra` action, shared with `tpl-rust-coverage.yml`. Starts from `infra/docker/ci-test-infra/compose.yml`, ports published on the runner. `--wait` holds until each healthcheck passes; on failure the step prints the logs. Renovate bumps its tags like any compose file |
 | 4 | Version from the `rust = "…"` line of `.mise.toml`. `Swatinem/rust-cache` v2.9.3, key `v1-rust-rust-ci-telemetry-…` |
-| 7 | Ignores `RUSTSEC-2023-0071` and `RUSTSEC-2026-0387`: both reach `notification` through `web-push` and have no usable fix. Ignores `RUSTSEC-2026-0459` too: `libsqlite3-sys` is in `Cargo.lock` for sqlx's sqlite driver, which no service compiles |
+| 7 | `cargo audit` with no ignore list: any advisory in `Cargo.lock` fails the leg |
 | 8 | `--lib` fails on a crate with no `lib.rs`, so `dashboard` runs `--bins` |
 | 9 | Runs each `tests/*.rs` by name, so unit tests are not run twice. Env: `MONGO_URI=mongodb://localhost:27017`, `REDIS_URL`, `DATABASE_URL=postgres://postgres:telemetry@localhost:5432/telemetrydb`, `KAFKA_BROKERS=localhost:9092` |
 

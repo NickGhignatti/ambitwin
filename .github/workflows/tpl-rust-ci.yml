@@ -18,7 +18,7 @@ jobs:
         working-directory: ${{ inputs.working_directory }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -40,26 +40,15 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Install cargo-audit
-        uses: taiki-e/install-action@75a348306ce8f67c0b06fc62c32a8546140ba955
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-audit@0.22.2
 
       # Vulnerabilities fail; unmaintained/yanked crates are warnings and do not
       # (that would need `--deny warnings`). Mirrors the Node templates, where
       # `npm audit --audit-level=high` gates and the noisier scan does not.
-      #
-      # RUSTSEC-2023-0071 (rsa, Marvin timing sidechannel) has no fixed release.
-      # notification reaches it through web-push -> jwt-simple ->
-      # superboring. Drop this flag the moment rsa ships a fix.
-      #
-      # RUSTSEC-2026-0387 (crypto-bigint 0.5, timing variability): fixed only in
-      # 0.7, and web-push 0.11 -> jwt-simple 0.12 -> p256 0.13 pins 0.5. Only our
-      # own VAPID signing uses it. Drop the flag once a web-push release allows 0.7.
-      #
-      # RUSTSEC-2026-0459 (libsqlite3-sys, bundled SQLite CVE): Cargo.lock lists it for
-      # sqlx's sqlite driver, which no service compiles. Drop once sqlx allows 0.39.
       - name: Audit Dependencies
-        run: cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0387 --ignore RUSTSEC-2026-0459
+        run: cargo audit
 
       # `--lib` errors outright on a bin-only crate (no lib.rs, e.g.
       # dashboard) instead of skipping, so pick the target kind that

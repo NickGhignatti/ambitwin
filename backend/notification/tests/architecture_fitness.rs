@@ -36,7 +36,7 @@ fn domain_has_no_framework_dependencies() {
             "rdkafka",
             "redis",
             "reqwest",
-            "web_push",
+            "web_push_native",
             "crate::adapters",
             "crate::service",
         ],
