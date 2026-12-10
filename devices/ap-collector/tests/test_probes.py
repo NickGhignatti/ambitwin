@@ -21,7 +21,6 @@ ONE_PROBE = ["event: probe\n", PROBE_DATA, "\n"]
 def _ap(name: str = "ap-a", url: str = URL) -> AccessPoint:
     return AccessPoint(
         name=name,
-        zone="lobby",
         url=url,
         username="collector",
         password="collector",

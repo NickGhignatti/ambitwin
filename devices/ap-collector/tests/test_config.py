@@ -18,7 +18,6 @@ SITE = {"ubus": {"username": "collector", "password": "collector"}}
 
 GOOD_AP = {
     "name": "ap-a",
-    "zone": "zone-a",
     "url": "http://localhost:3003/ap-a/ubus",
     "username": "collector",
     "password": "collector",
@@ -51,7 +50,7 @@ def test_reader_defaults_to_hostapd_when_omitted():
     assert ap.reader == "hostapd"
 
 
-@pytest.mark.parametrize("field", ["name", "zone", "url", "username"])
+@pytest.mark.parametrize("field", ["name", "url", "username"])
 def test_empty_required_ap_field_raises(field):
     entry = dict(GOOD_AP, **{field: ""})
 
@@ -96,7 +95,7 @@ def test_building_with_no_aps_raises():
 
 
 def test_duplicate_ap_names_in_a_building_raise():
-    second = dict(GOOD_AP, zone="zone-b", url="http://localhost:3003/ap-b/ubus")
+    second = dict(GOOD_AP, url="http://localhost:3003/ap-b/ubus")
 
     with pytest.raises(ValueError, match=r"(?i)ap names"):
         Building.from_json({"name": "b1", "ap": [GOOD_AP, second]})

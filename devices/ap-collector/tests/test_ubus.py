@@ -76,7 +76,6 @@ def _method_of(request) -> str:
 def _ap(**overrides) -> AccessPoint:
     fields = {
         "name": "ap-a",
-        "zone": "zone-a",
         "url": URL,
         "username": "collector",
         "password": "collector",

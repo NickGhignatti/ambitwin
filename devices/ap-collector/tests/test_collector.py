@@ -177,7 +177,6 @@ def test_build_readings_counts_an_ap_that_heard_nobody_as_answered():
 def _ap(**overrides):
     fields = {
         "name": "ap-a",
-        "zone": "zone-a",
         "url": "http://x",
         "username": "u",
         "password": "p",
@@ -230,8 +229,8 @@ def test_tick_processes_every_building_independently():
 
 
 def test_build_sessions_creates_one_session_per_ap_grouped_by_building():
-    building1 = Building(name="b1", ap=[_ap(name="ap-a", zone="lobby")])
-    building2 = Building(name="b2", ap=[_ap(name="ap-x", zone="hall")])
+    building1 = Building(name="b1", ap=[_ap(name="ap-a")])
+    building2 = Building(name="b2", ap=[_ap(name="ap-x")])
     config = Config([building1, building2])
 
     sessions = build_sessions(config, timeout=3)
@@ -319,11 +318,10 @@ def test_run_does_not_sleep_negative_when_a_tick_overruns_the_interval():
     assert slept == [0.0]
 
 
-def _router(name: str, zone: str, url: str | None = None) -> AccessPoint:
+def _router(name: str, url: str | None = None) -> AccessPoint:
     return AccessPoint.from_json(
         {
             "name": name,
-            "zone": zone,
             "url": url or f"http://{name}.example/ubus",
             "username": "collector",
             "password": "collector",
@@ -335,8 +333,8 @@ def _router(name: str, zone: str, url: str | None = None) -> AccessPoint:
 def test_a_new_router_list_keeps_what_stayed_and_adds_and_drops_the_rest():
     config = Config(
         [
-            Building("b1", [_router("r1", "lobby"), _router("r2", "lab")]),
-            Building("b2", [_router("r9", "hall")]),
+            Building("b1", [_router("r1"), _router("r2")]),
+            Building("b2", [_router("r9")]),
         ]
     )
     sessions = build_sessions(config, timeout=3)
@@ -346,12 +344,12 @@ def test_a_new_router_list_keeps_what_stayed_and_adds_and_drops_the_rest():
         Building(
             "b1",
             [
-                _router("r1", "lobby"),
-                _router("r2", "lab", url="http://moved.example/ubus"),
-                _router("r3", "hall"),
+                _router("r1"),
+                _router("r2", url="http://moved.example/ubus"),
+                _router("r3"),
             ],
         ),
-        Building("b3", [_router("r7", "atrium")]),
+        Building("b3", [_router("r7")]),
     ]
     sync_state(config, sessions, timeout=3)
 

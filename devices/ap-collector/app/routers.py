@@ -113,7 +113,6 @@ def _access_point(router: dict[str, str], site: Site) -> AccessPoint | None:
     return AccessPoint.from_json(
         {
             "name": sensor_id,
-            "zone": router["roomId"],
             "url": url,
             "username": login.username,
             "password": login.password,
