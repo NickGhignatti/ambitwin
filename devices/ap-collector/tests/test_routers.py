@@ -41,10 +41,9 @@ def test_each_router_becomes_an_ap_in_its_room_read_as_its_driver_says():
         _answer("two buildings, one router without driver or endpoint"), SITE
     )
     ap = aula.ap[0]
-    assert (aula.name, ap.name, ap.zone, ap.url, ap.reader) == (
+    assert (aula.name, ap.name, ap.url, ap.reader) == (
         "bldg-3f2b4c5d",
         "e6f70819-2a3b-4c4d-8e5f-60718293a4b5",
-        "room-aula-magna",
         "http://10.0.4.12/ubus",
         "hostapd",
     )

@@ -186,7 +186,7 @@ Per tick:
 
 Telemetry keeps no state between ticks, so its router-room count can flip a phone between rooms
 each tick. Digital-twin's tracks carry each phone across ticks, which is what smooths the dots
-and `estimated_occupancy`. Entry counts (`zone_entries`, below) are still not built.
+and `estimated_occupancy`. Entry counts (`room_entries`, below) are still not built.
 
 ---
 
@@ -238,7 +238,7 @@ so a limit on them fires on the guess as much as on the building. Occupancy aler
 ### Optional — per-AP client counts
 
 Separate from occupancy, and useful for Wi-Fi capacity planning rather than for the twin:
-how many stations each AP is carrying. It needs no deduplication, unlike the zone path — a
+how many stations each AP is carrying. It needs no deduplication, unlike the room count — a
 station is associated to exactly one AP at a time, so the per-AP lists cannot double-count the
 way overlapping RSSI coverage can.
 
@@ -265,9 +265,9 @@ derive them; nothing emits them yet. One new plugin, following the same shape as
 pub fn metric() -> Metric {
     Metric {
         descriptor: MetricDescriptor {
-            key: "zone_entries",
-            label: "Zone Entries",
-            interface_name: "IZoneEntries",
+            key: "room_entries",
+            label: "Room Entries",
+            interface_name: "IRoomEntries",
             unit: Some("people"),
             value_kind: FieldKind::NonNegativeInt,
             limit: LimitSpec { min: None, max: Some(None) },
@@ -392,7 +392,7 @@ only here: `ratio_device_count` and `estimated_occupancy` are estimates and read
 
 The conversion rounds **up**. One device at a factor of 2.5 is 0.4 of a person, and rounding
 that to zero reports an occupied room as empty — the one fact the collector otherwise takes
-care to keep distinct from a genuinely empty zone. An empty zone still converts to 0.
+care to keep distinct from a genuinely empty room. An empty room still converts to 0.
 
 A rejected or unreachable tick POST is logged and dropped, not raised: the run loop calls
 the post path directly, so an escaping error ends the collector on a single telemetry restart.

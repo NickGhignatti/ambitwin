@@ -63,7 +63,6 @@ class AccessPoint:
     def __init__(
         self,
         name="",
-        zone="",
         url="",
         username="",
         password="",
@@ -71,7 +70,6 @@ class AccessPoint:
         reader="hostapd",
     ):
         self.name = name
-        self.zone = zone
         self.url = url
         self.username = username
         self.password = password
@@ -85,7 +83,7 @@ class AccessPoint:
         return ap
 
     def validate(self) -> None:
-        for field in ("name", "zone", "url", "username"):
+        for field in ("name", "url", "username"):
             value = getattr(self, field)
             if not isinstance(value, str) or not value:
                 raise ValueError(f"ap: {field} must be a non-empty string")
