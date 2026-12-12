@@ -38,7 +38,7 @@ The cluster setup mirrors Docker Compose: same images, same routes, same claims 
 | `istio-request-authentication.yml` | JWT check at the edge, and the policy saying which paths need it |
 | `istio-agent-authz.yml` | Only the edge and `chat` may call `agent` |
 
-Not in the cluster: Keycloak, the Langfuse stack, the simulators, `ap-collector`, the docs ingester.
+Not in the k3d cluster: Keycloak (the Oracle overlay adds it), the Langfuse stack, the simulators, `ap-collector`, the docs ingester.
 
 ### A Deployment, piece by piece
 
@@ -90,18 +90,10 @@ Services that need more than one dependency get one init container per dependenc
 
 ### `just k8s apply`: the order
 
-| # | File | Why here |
-|---|---|---|
-| 1 | `namespace.yml` | Everything lives in it |
-| 2 | `configmaps/` | Deployments read it at start |
-| 3 | `stateful/` | Databases first: the init containers wait for them |
-| 4 | `deployments/` | Creates `chat`'s ServiceAccount, which step 8 names |
-| 5 | `istio-peer-authentication.yml` | mTLS on |
-| 6 | `istio-gateway.yml` | Creates the edge workload the next two select |
-| 7 | `istio-request-authentication.yml` | |
-| 8 | `istio-agent-authz.yml` | |
-| 9 | ConfigMap `prometheus-rules` | Built from `infra/observability/prometheus.rules.yml`, so both stacks alert on one file |
-| 10 | `monitoring/` | Prometheus mounts `prometheus-config` and `prometheus-rules` as one folder |
+`kubectl apply -k infra/k8s` reads `infra/k8s/kustomization.yaml`, the list of every manifest. Kustomize sorts them: namespace first, then ConfigMaps, Secrets and Services, then workloads, then the Istio and Gateway resources. Then the recipe builds ConfigMap `prometheus-rules` from `infra/observability/prometheus.rules.yml`, so both stacks alert on one file.
+
+- A new manifest goes into `kustomization.yaml`, or `apply` skips it.
+- Init containers, not the order, keep a service from starting before its database.
 
 Every step is `kubectl apply`: running it again changes only what differs.
 
@@ -200,7 +192,7 @@ The three exact telemetry paths are written **twice**, by hand. `backend/accepta
 
 | Where | Tool | Checks |
 |---|---|---|
-| `just k8s validate` | `kubectl apply --dry-run=client` | Each file parses and is accepted, without touching the cluster |
+| `just k8s validate` | `kubectl apply --dry-run=client -k infra/k8s` | Each file parses and is accepted, without touching the cluster |
 | `ci-k8s` | `kubeconform` 0.6.7, `-strict`, Kubernetes 1.32.0 | Every manifest against its schema; Istio and Gateway API kinds through the datree CRD catalog |
 | `ci-k8s` | `pluto` 5.24.0 | No API version that Kubernetes removed |
 | `ci-k8s` | `kube-score` 1.20.0 | Good practice. Switched off: network policy, disruption budget, user and group id, read-only root, image tag, pull policy, identical probes |
@@ -221,6 +213,7 @@ The three exact telemetry paths are written **twice**, by hand. `backend/accepta
 | `just k8s stop`, `start` | Pauses and resumes the cluster; data kept |
 | `just k8s hosts` | Prints `127.0.0.1   ambitwin.local` for the hosts file |
 | `just k8s delete` | Deletes the namespace and every volume in it. No undo |
+| `just k8s oracle-setup`, `oracle-apply` | Run on the Oracle machine. See [Deployment](../architecture/deployment.qd) |
 
 ---
 

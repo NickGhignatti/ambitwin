@@ -1,0 +1,36 @@
+# Every manifest of the local k3d cluster. `just k8s apply` applies this list;
+# infra/oracle/ builds the production cluster on top of it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yml
+  - configmaps/common.yml
+  - stateful/agent-db.yml
+  - stateful/chat-db.yml
+  - stateful/dashboard-db.yml
+  - stateful/kafka.yml
+  - stateful/notification-db.yml
+  - stateful/redis.yml
+  - stateful/registry-db.yml
+  - stateful/telemetry-db.yml
+  - stateful/tenancy-db.yml
+  - stateful/twin-db.yml
+  - deployments/agent.yml
+  - deployments/chat.yml
+  - deployments/claims-gateway.yml
+  - deployments/dashboard.yml
+  - deployments/digital-twin.yml
+  - deployments/frontend.yml
+  - deployments/notification.yml
+  - deployments/provisioner.yml
+  - deployments/registry.yml
+  - deployments/socket.yml
+  - deployments/telemetry.yml
+  - deployments/tenancy.yml
+  - istio-peer-authentication.yml
+  - istio-gateway.yml
+  - istio-request-authentication.yml
+  - istio-agent-authz.yml
+  - istio-rate-limit.yml
+  - monitoring/grafana.yml
+  - monitoring/prometheus.yml

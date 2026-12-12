@@ -169,7 +169,7 @@ How each builder finds it:
 | Where | How `FROM rust-base` resolves |
 |---|---|
 | Compose | `build.additional_contexts: rust-base: service:rust-base`. `infra/docker/rust/docker-compose.yml` declares it with `scale: 0`, so it is built but never run |
-| `cd-registry` | `build-contexts: rust-base=docker-image://ghcr.io/<owner>/ambitwin-rust-base:<rust>-<hash>`. The hash is the first 12 characters of the Dockerfile's SHA-256, so an unchanged base is never rebuilt |
+| `cd-registry`, `ci-docker` | `build-contexts: rust-base=docker-image://ghcr.io/<owner>/ambitwin-rust-base:<rust>-<hash>-<arch>`. The hash is the first 12 characters of the Dockerfile's SHA-256, so an unchanged base is never rebuilt. One tag per CPU, built on a runner of that CPU |
 | Integration runners | Include `infra/docker/rust/docker-compose.yml` and export `RUST_VERSION` themselves |
 
 ---

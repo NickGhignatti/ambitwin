@@ -50,6 +50,8 @@ vapid_private_key=$(need VAPID_PRIVATE_KEY)
 registry_db_password=$(need REGISTRY_DB_PASSWORD)
 tenancy_db_password=$(need TENANCY_DB_PASSWORD)
 internal_signing_secret=$(need INTERNAL_SIGNING_SECRET)
+keycloak_admin_password=$(need KEYCLOAK_ADMIN_PASSWORD)
+keycloak_db_password=$(need KEYCLOAK_DB_PASSWORD)
 
 google_api_key=$(env_get GOOGLE_API_KEY)
 deepseek_api_key=$(env_get DEEPSEEK_API_KEY)
@@ -128,6 +130,19 @@ apply generic grafana-secret \
 apply generic claims-gateway-secret \
     --from-literal=INTERNAL_SIGNING_SECRET="$internal_signing_secret" \
     --from-literal=REGISTRATION_CLIENT_SECRET="$gateway_client_secret"
+
+# read only by infra/oracle: the local cluster uses the Keycloak of the compose stack
+apply generic keycloak-secret \
+    --from-literal=KC_DB_USERNAME=keycloak \
+    --from-literal=KC_DB_PASSWORD="$keycloak_db_password" \
+    --from-literal=KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+    --from-literal=KC_BOOTSTRAP_ADMIN_PASSWORD="$keycloak_admin_password" \
+    --from-literal=CV_GATEWAY_CLIENT_SECRET="$gateway_client_secret"
+
+apply generic keycloak-db-secret \
+    --from-literal=POSTGRES_USER=keycloak \
+    --from-literal=POSTGRES_PASSWORD="$keycloak_db_password" \
+    --from-literal=POSTGRES_DB=keycloak
 
 apply generic claims-gateway-key \
     --from-file=gateway-key.pem="$ROOT/secrets/gateway-dev-key.pem"

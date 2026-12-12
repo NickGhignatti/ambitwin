@@ -41,7 +41,7 @@ deps.
 - `Justfile` + `just/*.just` — command surface, wraps `mise exec -- moon`.
 - `.github/services.json` — single manifest CI reads for lang, image, dockerfile, service deps.
 - `infra/` — deploy and ops config: `docker/rust/` (build-only image every Rust service `FROM`s; `RUST_VERSION`
-  comes from `.mise.toml`), `k8s/`, `keycloak/`, `observability/` (Prometheus, Grafana), `Caddyfile`.
+  comes from `.mise.toml`), `k8s/` (base, `kubectl apply -k`), `oracle/` (production overlay: Keycloak, TLS, no agent/chat), `keycloak/`, `observability/` (Prometheus, Grafana), `Caddyfile`.
   `docker-compose.yml` stays at the root: compose reads `.env` from there. Project name is fixed to `ambitwin` by `compose-run.py`; changing it orphans every volume.
 
 | Package | Stack | Role |

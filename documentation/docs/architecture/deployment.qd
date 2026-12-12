@@ -10,6 +10,9 @@
     | PVC | A disk claimed by a pod | `twin-data-twin-db-0` |
     | Init container | Runs first, must finish before the service starts | `wait-for-db` |
     | k3d | Kubernetes in Docker, for local use | `just k8s create` |
+    | k3s | The same Kubernetes, installed straight on a machine | The Oracle Cloud server |
+    | Kustomize | Builds one set of manifests from a base plus changes | `kubectl apply -k infra/oracle` |
+    | cert-manager | Gets and renews TLS certificates in the cluster | Let's Encrypt for `ambitwin.kubeet.dev` |
 
 How the cluster is built. Commands and setup: [Kubernetes & Istio](../toolchain/kubernetes.qd).
 
@@ -19,6 +22,7 @@ How the cluster is built. Commands and setup: [Kubernetes & Istio](../toolchain/
 
 ```bash
 infra/k8s/
+├── kustomization.yaml                # the list of every file below, for kubectl apply -k
 ├── namespace.yml                     # ambitwin, enrolled in ambient mode
 ├── istio-gateway.yml                 # the gateway and one route per service
 ├── istio-peer-authentication.yml     # STRICT mTLS
@@ -112,6 +116,101 @@ Only the gateway counts requests. No service limits on its own.
 
 - **The gateway sees the real IP** because its Service has `externalTrafficPolicy: Local`. Without it every client lands in one bucket.
 - **Compose has no limit.** Stock Caddy has no rate limit, and a laptop has one client.
+
+---
+
+## Production: one Oracle Cloud machine
+
+`ambitwin.kubeet.dev` runs on one Oracle Cloud Always Free machine: Ampere A1, ARM64, 4 OCPU, 24 GB. k3s, the same base manifests, and `infra/oracle/` on top.
+
+.mermaid
+    flowchart TB
+        U["Browser"] -->|"HTTPS 443"| FW
+        D["Devices, collectors"] -->|"HTTPS 443, HMAC"| FW
+        LE["Let's Encrypt"] -->|"HTTP 80, challenge only"| FW
+        FW["Oracle firewall: only 80 and 443 open"] --> GW
+        subgraph VM["Oracle A1 machine: k3s, one node"]
+            GW["Istio gateway (Envoy): TLS, JWT check, rate limit, routes"]
+            subgraph NS["namespace ambitwin, ambient mTLS between every pod"]
+                KC["keycloak"] --- KCDB[("keycloak-db")]
+                CG["claims-gateway"]
+                FE["frontend"]
+                subgraph CP["Control plane"]
+                    TN["tenancy"] --- TNDB[("tenancy-db")]
+                    RG["registry"] --- RGDB[("registry-db")]
+                    PV["provisioner"]
+                end
+                subgraph APP["Services"]
+                    TW["digital-twin"] --- TWDB[("twin-db")]
+                    TE["telemetry"] --- TEDB[("telemetry-db")]
+                    DB["dashboard"] --- DBDB[("dashboard-db")]
+                    NO["notification"] --- NODB[("notification-db")]
+                    SO["socket"]
+                end
+                K[("kafka")]
+                R[("redis")]
+                MON["prometheus, grafana: no route"]
+            end
+            CM["cert-manager"]
+            ISTIO["istiod, ztunnel, istio-cni"]
+        end
+        GW -->|"auth.ambitwin.kubeet.dev"| KC
+        GW -->|"/"| FE
+        GW -->|"/gateway"| CG
+        GW -->|"/tenancy"| TN
+        GW -->|"/twin"| TW
+        GW -->|"/telemetry"| TE
+        GW -->|"/dashboard"| DB
+        GW -->|"/notification"| NO
+        GW -->|"/socket.io"| SO
+        CG -->|"internal OIDC"| KC
+        CM -.->|"writes ambitwin-tls"| GW
+
+### Ways in
+
+| Door | Port | Goes to | Guard |
+|---|---|---|---|
+| `https://ambitwin.kubeet.dev` | 443 | The routes above | JWT at the gateway, as on k3d |
+| `https://auth.ambitwin.kubeet.dev` | 443 | `keycloak` | Keycloak's own login. `/admin` refused at the gateway |
+| `http://` either name | 80 | `301` to HTTPS | Only Let's Encrypt's challenge answers on 80 |
+| SSH | 22 | The machine | Key only. `kubectl port-forward` for Grafana, Prometheus, Keycloak admin |
+
+Nothing else listens: no NodePort, no database port, no k8s API from outside.
+
+### What `infra/oracle/` changes
+
+| File | Does |
+|---|---|
+| `kustomization.yaml` | Base `infra/k8s`, minus `agent`, `chat`, their databases and routes, minus `grafana-route`. Public URLs in `common-config`. `claims-gateway` finds Keycloak at `http://keycloak:8080`. Adds the `https` listener |
+| `keycloak.yml` | `keycloak` in production mode (`start`) and `keycloak-db` |
+| `edge.yml` | `ClusterIssuer` and `Certificate` for both names, the HTTP to HTTPS redirect, the `auth.ambitwin.kubeet.dev` route, the `/admin` deny |
+| `cert-manager.yml` | cert-manager through k3s' Helm controller, Gateway API support on |
+
+- **No `agent`, no `chat`:** no LLM key on this machine, and `chat` waits for `agent` before it starts.
+- **Keycloak has two addresses.** Browsers use `https://auth.ambitwin.kubeet.dev` (the token issuer). `claims-gateway` uses `http://keycloak:8080` (`KC_HOSTNAME_BACKCHANNEL_DYNAMIC`), so it never leaves the cluster.
+- **The redirect names its hosts.** A named host wins over the catch-all routes, so the public names redirect, while the JWKS fetch by service name stays on plain `:80`.
+
+### First deploy
+
+| # | Where | Do |
+|---|---|---|
+| 1 | Oracle console | One A1 machine, Ubuntu 24.04. Reserve its public IP. Open 80 and 443 in the security list |
+| 2 | Machine | Open 80 and 443 in `iptables`: Oracle's Ubuntu image rejects them by default |
+| 3 | DNS | `A` records `ambitwin.kubeet.dev` and `auth.ambitwin.kubeet.dev` to the IP |
+| 4 | GitHub | Repository variable `VITE_KEYCLOAK_URL=https://auth.ambitwin.kubeet.dev`: the frontend image reads it at build time |
+| 5 | Machine | Clone, `just setup install`, `just stack env`, then add `CV_GATEWAY_CLIENT_SECRET=$(openssl rand -hex 32)` to `.env` |
+| 6 | Machine | `just k8s oracle-setup`: k3s without Traefik, Gateway API, Istio ambient (`global.platform=k3s`), cert-manager |
+| 7 | Machine | `just k8s oracle-apply`: secrets, realm ConfigMap, `kubectl apply -k infra/oracle`, alert rules |
+
+Step 7 runs again after any change: it only applies what differs.
+
+### Gaps
+
+- **Images are `:latest` with `IfNotPresent`.** A new image needs `just k8s restart <svc>`, and nothing deploys on its own.
+- **No backup.** Every database is one pod on one disk.
+- **The chat button stays in the frontend** and fails, since `/chat` has no route.
+- **Keycloak's account console fails** at `auth.ambitwin.kubeet.dev`: it sends a Keycloak bearer token, which the gateway's JWT check refuses. The app's own profile pages work.
+- **`cv-gateway` allows any redirect URI** (`"*"` in the realm). It is a test client with a secret, but it should not take browser sign-ins in production.
 
 ---
 
