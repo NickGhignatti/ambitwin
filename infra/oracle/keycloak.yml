@@ -31,12 +31,32 @@ spec:
               cpu: "50m"
               memory: "32Mi"
               ephemeral-storage: "50Mi"
+        # an empty emptyDir hides the image's build; start needs it to rebuild over
+        - name: copy-keycloak-build
+          image: quay.io/keycloak/keycloak:26.8.2
+          command: ["cp", "-a", "/opt/keycloak/lib/quarkus/.", "/build/"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: build
+              mountPath: /build
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+              ephemeral-storage: "10Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+              ephemeral-storage: "50Mi"
       containers:
         - name: keycloak
           image: quay.io/keycloak/keycloak:26.8.2
           args: ["start", "--features=organization", "--import-realm"]
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
           env:
             - name: KC_DB
               value: postgres
@@ -70,10 +90,17 @@ spec:
                 name: keycloak-secret
           ports:
             - containerPort: 8080
+          # `start` rebuilds Keycloak into lib/quarkus at boot; data holds its cache and tmp
           volumeMounts:
             - name: realm
               mountPath: /opt/keycloak/data/import
               readOnly: true
+            - name: data
+              mountPath: /opt/keycloak/data
+            - name: build
+              mountPath: /opt/keycloak/lib/quarkus
+            - name: tmp
+              mountPath: /tmp
           readinessProbe:
             httpGet:
               path: /health/ready
@@ -101,6 +128,12 @@ spec:
         - name: realm
           configMap:
             name: keycloak-realm
+        - name: data
+          emptyDir: {}
+        - name: build
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
 
 ---
 apiVersion: v1
