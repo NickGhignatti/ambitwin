@@ -185,9 +185,10 @@ jobs:
             --jq '[.[] | select(.merged_at)][0].head.sha // empty')
           echo "pr_sha=$PR_SHA" >> "$GITHUB_OUTPUT"
 
+      # the PR builds frontend without its build args, so it is never promoted
       - name: Check for PR-cached image
         id: cache
-        if: steps.pr.outputs.pr_sha != ''
+        if: steps.pr.outputs.pr_sha != '' && matrix.entry.image != 'ambitwin-frontend'
         env:
           PR_SHA: ${{ steps.pr.outputs.pr_sha }}
         run: |
@@ -201,7 +202,14 @@ jobs:
         if: matrix.entry.image == 'ambitwin-frontend' && steps.cache.outputs.cached != 'true'
         env:
           VAPID_PUBLIC_KEY: ${{ secrets.VITE_VAPID_PUBLIC_KEY }}
-        run: echo "BUILD_ARGS=VITE_VAPID_PUBLIC_KEY=$VAPID_PUBLIC_KEY" >> "$GITHUB_ENV"
+          KEYCLOAK_URL: ${{ vars.VITE_KEYCLOAK_URL }}
+        run: |
+          {
+            echo "BUILD_ARGS<<EOF"
+            echo "VITE_VAPID_PUBLIC_KEY=$VAPID_PUBLIC_KEY"
+            echo "VITE_KEYCLOAK_URL=$KEYCLOAK_URL"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
 
       # Into the local daemon only (push: false + load: true): publishing happens
       # after the Trivy gate passes, so a vulnerable image never reaches GHCR.

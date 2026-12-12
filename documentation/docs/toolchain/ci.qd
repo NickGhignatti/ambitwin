@@ -292,7 +292,7 @@ Every image is published for two CPUs: `amd64` (laptops, CI) and `arm64` (the Or
 | 8 | A squash merge makes a new commit, so the PR's head SHA is looked up through the API. PR images are `amd64` only, so `arm64` skips this |
 | 10 | Same Trivy settings as on the PR; the result also goes to the Security tab, one category per image and CPU |
 | 11 | A carbon copy: `SHA-amd64` and `pr-HEADSHA` end up on one registry version, the very image scanned on the PR |
-| 12 | A manual run, a missing PR image, or any `arm64` leg. `frontend` gets `VITE_VAPID_PUBLIC_KEY` as a build arg. `arm64` keeps its own `buildcache-arm64` |
+| 12 | A manual run, a missing PR image, any `arm64` leg, or `frontend`. `frontend` is never promoted: the PR builds it without `VITE_VAPID_PUBLIC_KEY` (secret) and `VITE_KEYCLOAK_URL` (repository variable), which Vite bakes in at build time. `arm64` keeps its own `buildcache-arm64` |
 | 16 | One tag, two CPUs: `docker pull` picks the one that matches the machine. A failed leg fails this join, so `latest` stays on the previous pair |
 | 17 | Fails the job if `latest` points at a manifest that is gone |
 

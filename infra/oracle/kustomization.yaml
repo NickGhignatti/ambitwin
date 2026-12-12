@@ -1,0 +1,146 @@
+# The production cluster on one Oracle Cloud machine (k3s), at ambitwin.kubeet.dev
+# and auth.kubeet.dev. Built by `just k8s oracle-apply` on that machine.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../k8s
+  - keycloak.yml
+  - edge.yml
+
+patches:
+  # no LLM key yet: no agent, and chat cannot start without it
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: agent
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: agent
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: agent-db
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: agent-db
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: chat
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: chat
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: chat
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: chat-db
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: chat-db
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: HTTPRoute
+      metadata:
+        name: agent-route
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: HTTPRoute
+      metadata:
+        name: chat-route
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: security.istio.io/v1
+      kind: AuthorizationPolicy
+      metadata:
+        name: agent-callers
+        namespace: ambitwin
+      $patch: delete
+  # grafana holds every metric behind one password; reach it with kubectl port-forward
+  - patch: |-
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: HTTPRoute
+      metadata:
+        name: grafana-route
+        namespace: ambitwin
+      $patch: delete
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: common-config
+        namespace: ambitwin
+      data:
+        GATEWAY_URL: "https://ambitwin.kubeet.dev"
+        PUBLIC_URL: "https://ambitwin.kubeet.dev"
+        FRONTEND_URL: "https://ambitwin.kubeet.dev"
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: claims-gateway
+        namespace: ambitwin
+      spec:
+        template:
+          spec:
+            containers:
+              - name: claims-gateway
+                env:
+                  - name: OIDC_DISCOVERY_URL
+                    value: "http://keycloak:8080/realms/ambitwin"
+                  - name: OIDC_ISSUER
+                    value: "https://auth.kubeet.dev/realms/ambitwin"
+  - target:
+      kind: Gateway
+      name: ambitwin-gateway
+    patch: |-
+      - op: add
+        path: /spec/listeners/-
+        value:
+          name: https
+          port: 443
+          protocol: HTTPS
+          tls:
+            mode: Terminate
+            certificateRefs:
+              - name: ambitwin-tls
+          allowedRoutes:
+            namespaces:
+              from: Same

@@ -39,31 +39,13 @@ secrets:
 
 [doc("Validate all manifests without touching the cluster (dry run).")]
 validate:
-    kubectl apply --dry-run=client -f infra/k8s/namespace.yml
-    kubectl apply --dry-run=client -f infra/k8s/configmaps/
-    kubectl apply --dry-run=client -f infra/k8s/stateful/
-    kubectl apply --dry-run=client -f infra/k8s/deployments/
-    kubectl apply --dry-run=client -f infra/k8s/istio-peer-authentication.yml
-    kubectl apply --dry-run=client -f infra/k8s/istio-gateway.yml
-    kubectl apply --dry-run=client -f infra/k8s/istio-request-authentication.yml
-    kubectl apply --dry-run=client -f infra/k8s/istio-agent-authz.yml
-    kubectl apply --dry-run=client -f infra/k8s/istio-rate-limit.yml
+    kubectl apply --dry-run=client -k infra/k8s
     kubectl create configmap prometheus-rules -n ambitwin --from-file=infra/observability/prometheus.rules.yml --dry-run=client -o yaml | kubectl apply --dry-run=client -f -
-    kubectl apply --dry-run=client -f infra/k8s/monitoring/
 
 [doc("Apply all manifests in dependency order — idempotent, safe to re-run.")]
 apply:
-    kubectl apply -f infra/k8s/namespace.yml
-    kubectl apply -f infra/k8s/configmaps/
-    kubectl apply -f infra/k8s/stateful/
-    kubectl apply -f infra/k8s/deployments/
-    kubectl apply -f infra/k8s/istio-peer-authentication.yml
-    kubectl apply -f infra/k8s/istio-gateway.yml
-    kubectl apply -f infra/k8s/istio-request-authentication.yml
-    kubectl apply -f infra/k8s/istio-agent-authz.yml
-    kubectl apply -f infra/k8s/istio-rate-limit.yml
+    kubectl apply -k infra/k8s
     kubectl create configmap prometheus-rules -n ambitwin --from-file=infra/observability/prometheus.rules.yml --dry-run=client -o yaml | kubectl apply -f -
-    kubectl apply -f infra/k8s/monitoring/
 
 [doc("Full first-time cluster setup: create → gateway-api → istio-install → namespace → secrets → manifests.")]
 setup: create gateway-api istio-install
@@ -131,3 +113,23 @@ rollout service:
 [doc("Permanently delete the namespace and ALL data inside it.")]
 delete:
     kubectl delete namespace ambitwin
+
+k3s_version := "v1.37.3+k3s1"
+
+[doc("On the Oracle machine: install k3s, Gateway API, Istio ambient and cert-manager (run once).")]
+oracle-setup:
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION={{k3s_version}} INSTALL_K3S_EXEC="server --disable=traefik" K3S_KUBECONFIG_MODE=644 sh -
+    just k8s gateway-api
+    mise exec -- istioctl install --set profile=ambient --set values.global.platform=k3s -y
+    kubectl apply -f infra/oracle/cert-manager.yml
+    until kubectl get deployment cert-manager -n cert-manager >/dev/null 2>&1; do sleep 5; done
+    kubectl rollout status deployment/cert-manager -n cert-manager --timeout=300s
+
+[doc("On the Oracle machine: secrets, realm and every manifest — idempotent, safe to re-run.")]
+oracle-apply:
+    @sh -c 'v=$(sed -n "s/^CV_GATEWAY_CLIENT_SECRET=//p" .env); [ -n "$v" ] && [ "$v" != dev-only-not-for-production ]' || { echo "set CV_GATEWAY_CLIENT_SECRET in .env: openssl rand -hex 32" >&2; exit 1; }
+    kubectl apply -f infra/k8s/namespace.yml
+    just k8s secrets
+    kubectl create configmap keycloak-realm -n ambitwin --from-file=infra/keycloak/realm-export.json --dry-run=client -o yaml | kubectl apply -f -
+    kubectl apply -k infra/oracle
+    kubectl create configmap prometheus-rules -n ambitwin --from-file=infra/observability/prometheus.rules.yml --dry-run=client -o yaml | kubectl apply -f -

@@ -1,0 +1,89 @@
+# The only way in from the internet: the Istio gateway on ports 80 and 443.
+# Port 80 answers Let's Encrypt and redirects everything else to HTTPS.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-account
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - name: ambitwin-gateway
+                namespace: ambitwin
+                kind: Gateway
+
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ambitwin-tls
+  namespace: ambitwin
+spec:
+  secretName: ambitwin-tls
+  issuerRef:
+    name: letsencrypt
+    kind: ClusterIssuer
+  dnsNames:
+    - ambitwin.kubeet.dev
+    - auth.kubeet.dev
+
+---
+# a named host beats the catch-all routes, so the public names always redirect;
+# the in-cluster JWKS fetch uses the service name and stays on plain HTTP
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: https-redirect
+  namespace: ambitwin
+spec:
+  parentRefs:
+    - name: ambitwin-gateway
+      sectionName: http
+  hostnames:
+    - ambitwin.kubeet.dev
+    - auth.kubeet.dev
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: keycloak-route
+  namespace: ambitwin
+spec:
+  parentRefs:
+    - name: ambitwin-gateway
+      sectionName: https
+  hostnames:
+    - auth.kubeet.dev
+  rules:
+    - backendRefs:
+        - name: keycloak
+          port: 8080
+
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: deny-keycloak-admin
+  namespace: ambitwin
+spec:
+  selector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: ambitwin-gateway
+  action: DENY
+  rules:
+    - to:
+        - operation:
+            hosts: ["auth.kubeet.dev", "auth.kubeet.dev:*"]
+            paths: ["/admin", "/admin/*"]
