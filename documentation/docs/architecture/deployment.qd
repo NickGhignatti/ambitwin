@@ -154,7 +154,7 @@ Only the gateway counts requests. No service limits on its own.
             CM["cert-manager"]
             ISTIO["istiod, ztunnel, istio-cni"]
         end
-        GW -->|"auth.kubeet.dev"| KC
+        GW -->|"auth.ambitwin.kubeet.dev"| KC
         GW -->|"/"| FE
         GW -->|"/gateway"| CG
         GW -->|"/tenancy"| TN
@@ -171,7 +171,7 @@ Only the gateway counts requests. No service limits on its own.
 | Door | Port | Goes to | Guard |
 |---|---|---|---|
 | `https://ambitwin.kubeet.dev` | 443 | The routes above | JWT at the gateway, as on k3d |
-| `https://auth.kubeet.dev` | 443 | `keycloak` | Keycloak's own login. `/admin` refused at the gateway |
+| `https://auth.ambitwin.kubeet.dev` | 443 | `keycloak` | Keycloak's own login. `/admin` refused at the gateway |
 | `http://` either name | 80 | `301` to HTTPS | Only Let's Encrypt's challenge answers on 80 |
 | SSH | 22 | The machine | Key only. `kubectl port-forward` for Grafana, Prometheus, Keycloak admin |
 
@@ -183,11 +183,11 @@ Nothing else listens: no NodePort, no database port, no k8s API from outside.
 |---|---|
 | `kustomization.yaml` | Base `infra/k8s`, minus `agent`, `chat`, their databases and routes, minus `grafana-route`. Public URLs in `common-config`. `claims-gateway` finds Keycloak at `http://keycloak:8080`. Adds the `https` listener |
 | `keycloak.yml` | `keycloak` in production mode (`start`) and `keycloak-db` |
-| `edge.yml` | `ClusterIssuer` and `Certificate` for both names, the HTTP to HTTPS redirect, the `auth.kubeet.dev` route, the `/admin` deny |
+| `edge.yml` | `ClusterIssuer` and `Certificate` for both names, the HTTP to HTTPS redirect, the `auth.ambitwin.kubeet.dev` route, the `/admin` deny |
 | `cert-manager.yml` | cert-manager through k3s' Helm controller, Gateway API support on |
 
 - **No `agent`, no `chat`:** no LLM key on this machine, and `chat` waits for `agent` before it starts.
-- **Keycloak has two addresses.** Browsers use `https://auth.kubeet.dev` (the token issuer). `claims-gateway` uses `http://keycloak:8080` (`KC_HOSTNAME_BACKCHANNEL_DYNAMIC`), so it never leaves the cluster.
+- **Keycloak has two addresses.** Browsers use `https://auth.ambitwin.kubeet.dev` (the token issuer). `claims-gateway` uses `http://keycloak:8080` (`KC_HOSTNAME_BACKCHANNEL_DYNAMIC`), so it never leaves the cluster.
 - **The redirect names its hosts.** A named host wins over the catch-all routes, so the public names redirect, while the JWKS fetch by service name stays on plain `:80`.
 
 ### First deploy
@@ -196,8 +196,8 @@ Nothing else listens: no NodePort, no database port, no k8s API from outside.
 |---|---|---|
 | 1 | Oracle console | One A1 machine, Ubuntu 24.04. Reserve its public IP. Open 80 and 443 in the security list |
 | 2 | Machine | Open 80 and 443 in `iptables`: Oracle's Ubuntu image rejects them by default |
-| 3 | DNS | `A` records `ambitwin.kubeet.dev` and `auth.kubeet.dev` to the IP |
-| 4 | GitHub | Repository variable `VITE_KEYCLOAK_URL=https://auth.kubeet.dev`: the frontend image reads it at build time |
+| 3 | DNS | `A` records `ambitwin.kubeet.dev` and `auth.ambitwin.kubeet.dev` to the IP |
+| 4 | GitHub | Repository variable `VITE_KEYCLOAK_URL=https://auth.ambitwin.kubeet.dev`: the frontend image reads it at build time |
 | 5 | Machine | Clone, `just setup install`, `just stack env`, then add `CV_GATEWAY_CLIENT_SECRET=$(openssl rand -hex 32)` to `.env` |
 | 6 | Machine | `just k8s oracle-setup`: k3s without Traefik, Gateway API, Istio ambient (`global.platform=k3s`), cert-manager |
 | 7 | Machine | `just k8s oracle-apply`: secrets, realm ConfigMap, `kubectl apply -k infra/oracle`, alert rules |
@@ -209,7 +209,7 @@ Step 7 runs again after any change: it only applies what differs.
 - **Images are `:latest` with `IfNotPresent`.** A new image needs `just k8s restart <svc>`, and nothing deploys on its own.
 - **No backup.** Every database is one pod on one disk.
 - **The chat button stays in the frontend** and fails, since `/chat` has no route.
-- **Keycloak's account console fails** at `auth.kubeet.dev`: it sends a Keycloak bearer token, which the gateway's JWT check refuses. The app's own profile pages work.
+- **Keycloak's account console fails** at `auth.ambitwin.kubeet.dev`: it sends a Keycloak bearer token, which the gateway's JWT check refuses. The app's own profile pages work.
 - **`cv-gateway` allows any redirect URI** (`"*"` in the realm). It is a test client with a secret, but it should not take browser sign-ins in production.
 
 ---

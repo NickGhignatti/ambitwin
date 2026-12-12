@@ -1,5 +1,5 @@
 # Keycloak runs in production mode (`start`) behind the Istio gateway at
-# auth.kubeet.dev. TLS ends at the gateway, so Keycloak speaks plain HTTP inside.
+# auth.ambitwin.kubeet.dev. TLS ends at the gateway, so Keycloak speaks plain HTTP inside.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -63,7 +63,7 @@ spec:
             - name: KC_DB_URL
               value: jdbc:postgresql://keycloak-db:5432/keycloak
             - name: KC_HOSTNAME
-              value: https://auth.kubeet.dev
+              value: https://auth.ambitwin.kubeet.dev
             # services inside the cluster (claims-gateway) reach Keycloak at http://keycloak:8080
             - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
               value: "true"

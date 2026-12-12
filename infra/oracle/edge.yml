@@ -30,7 +30,7 @@ spec:
     kind: ClusterIssuer
   dnsNames:
     - ambitwin.kubeet.dev
-    - auth.kubeet.dev
+    - auth.ambitwin.kubeet.dev
 
 ---
 # a named host beats the catch-all routes, so the public names always redirect;
@@ -46,7 +46,7 @@ spec:
       sectionName: http
   hostnames:
     - ambitwin.kubeet.dev
-    - auth.kubeet.dev
+    - auth.ambitwin.kubeet.dev
   rules:
     - filters:
         - type: RequestRedirect
@@ -65,7 +65,7 @@ spec:
     - name: ambitwin-gateway
       sectionName: https
   hostnames:
-    - auth.kubeet.dev
+    - auth.ambitwin.kubeet.dev
   rules:
     - backendRefs:
         - name: keycloak
@@ -85,5 +85,5 @@ spec:
   rules:
     - to:
         - operation:
-            hosts: ["auth.kubeet.dev", "auth.kubeet.dev:*"]
+            hosts: ["auth.ambitwin.kubeet.dev", "auth.ambitwin.kubeet.dev:*"]
             paths: ["/admin", "/admin/*"]

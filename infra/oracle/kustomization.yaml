@@ -1,5 +1,5 @@
 # The production cluster on one Oracle Cloud machine (k3s), at ambitwin.kubeet.dev
-# and auth.kubeet.dev. Built by `just k8s oracle-apply` on that machine.
+# and auth.ambitwin.kubeet.dev. Built by `just k8s oracle-apply` on that machine.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -126,7 +126,7 @@ patches:
                   - name: OIDC_DISCOVERY_URL
                     value: "http://keycloak:8080/realms/ambitwin"
                   - name: OIDC_ISSUER
-                    value: "https://auth.kubeet.dev/realms/ambitwin"
+                    value: "https://auth.ambitwin.kubeet.dev/realms/ambitwin"
   - target:
       kind: Gateway
       name: ambitwin-gateway
