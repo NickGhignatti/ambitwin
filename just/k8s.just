@@ -131,5 +131,5 @@ oracle-apply:
     kubectl apply -f infra/k8s/namespace.yml
     just k8s secrets
     kubectl create configmap keycloak-realm -n ambitwin --from-file=infra/keycloak/realm-export.json --dry-run=client -o yaml | kubectl apply -f -
-    kubectl apply -k infra/oracle
+    kubectl kustomize infra/oracle | mise exec -- python3 scripts/ops/pin-images.py | kubectl apply -f -
     kubectl create configmap prometheus-rules -n ambitwin --from-file=infra/observability/prometheus.rules.yml --dry-run=client -o yaml | kubectl apply -f -

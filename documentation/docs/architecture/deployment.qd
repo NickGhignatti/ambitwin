@@ -200,13 +200,21 @@ Nothing else listens: no NodePort, no database port, no k8s API from outside.
 | 4 | GitHub | Repository variable `VITE_KEYCLOAK_URL=https://auth.ambitwin.kubeet.dev`: the frontend image reads it at build time |
 | 5 | Machine | Clone, `just setup install`, `just stack env`, then add `CV_GATEWAY_CLIENT_SECRET=$(openssl rand -hex 32)` to `.env` |
 | 6 | Machine | `just k8s oracle-setup`: k3s without Traefik, Gateway API, Istio ambient (`global.platform=k3s`), cert-manager |
-| 7 | Machine | `just k8s oracle-apply`: secrets, realm ConfigMap, `kubectl apply -k infra/oracle`, alert rules |
+| 7 | Machine | `just k8s oracle-apply`: secrets, realm ConfigMap, `infra/oracle` with every image pinned to a digest, alert rules |
 
 Step 7 runs again after any change: it only applies what differs.
 
+### Image pins
+
+- `oracle-apply` turns each `ghcr.io/...:latest` into `...@sha256:...` (`scripts/ops/pin-images.py`).
+- Why: a node keeps the `:latest` it already pulled, so a new image would never start.
+- Re-running step 7 rolls only the services whose digest changed.
+- The local k3d cluster stays on `:latest`: it runs images built on the laptop.
+
 ### Gaps
 
-- **Images are `:latest` with `IfNotPresent`.** A new image needs `just k8s restart <svc>`, and nothing deploys on its own.
+- **Nothing deploys on its own.** A new image starts only when step 7 runs again.
+- **No rollback to an older image.** Step 7 takes what `latest` points at, and the weekly GHCR cleanup deletes old versions.
 - **No backup.** Every database is one pod on one disk.
 - **The chat button stays in the frontend** and fails, since `/chat` has no route.
 - **Keycloak's account console fails** at `auth.ambitwin.kubeet.dev`: it sends a Keycloak bearer token, which the gateway's JWT check refuses. The app's own profile pages work.
@@ -218,7 +226,7 @@ Step 7 runs again after any change: it only applies what differs.
 
 - **One replica everywhere.** No autoscaler, no `PodDisruptionBudget`. Losing a pod is an outage.
 - **Databases are single instances** with no backup defined here.
-- **`:latest` tags** mean a rollout may not pick up new code.
+- **`:latest` tags** on the local cluster mean a rollout may not pick up new code.
 - **The request limit is per gateway pod.** Two gateway replicas allow 600 per minute.
 
 ---
