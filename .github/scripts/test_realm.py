@@ -25,6 +25,10 @@ def test_gateway_client_takes_no_browser_sign_in():
     assert gateway["directAccessGrantsEnabled"] is True, "the app login form uses it"
 
 
+def test_accounts_are_not_created_on_keycloak_pages():
+    assert realm["registrationAllowed"] is False
+
+
 if __name__ == "__main__":
     for name, check in list(globals().items()):
         if name.startswith("test_"):

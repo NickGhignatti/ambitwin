@@ -14,7 +14,7 @@ defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: []; 'switch-to-login': [] }>()
 
 const { t } = useI18n()
-const { beginRegister, registerWithPassword } = useKeycloakAuth()
+const { beginLogin, registerWithPassword } = useKeycloakAuth()
 
 const name = ref('')
 const email = ref('')
@@ -22,7 +22,8 @@ const password = ref('')
 const isSubmitting = ref(false)
 const errorKey = ref<string | null>(null)
 
-const continueWithGoogle = () => beginRegister(window.location.pathname, 'google')
+// a first Google sign-in creates the account, and Keycloak's sign-up page is closed
+const continueWithGoogle = () => beginLogin(window.location.pathname, 'google')
 
 // claims-gateway creates the Keycloak user and logs it in within the same request.
 async function submit() {

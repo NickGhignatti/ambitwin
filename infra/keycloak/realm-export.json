@@ -3,7 +3,7 @@
   "enabled": true,
   "organizationsEnabled": true,
   "sslRequired": "none",
-  "registrationAllowed": true,
+  "registrationAllowed": false,
   "registrationEmailAsUsername": true,
   "verifyEmail": false,
   "bruteForceProtected": true,
