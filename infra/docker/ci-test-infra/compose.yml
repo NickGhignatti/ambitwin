@@ -9,7 +9,7 @@ services:
       retries: 120
 
   redis:
-    image: redis:8.12.1-alpine
+    image: redis:8.12.2-alpine
     ports: ["6379:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
