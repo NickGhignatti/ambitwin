@@ -241,6 +241,7 @@ Step 7 runs again after any change: it only applies what differs.
 | Guard | Set in | Stops |
 |---|---|---|
 | An account locks for a while after 30 wrong passwords | realm, `bruteForceProtected` | Guessing one account's password |
+| `cv-gateway` takes no browser sign-in, so it has no redirect address | realm, `standardFlowEnabled: false` | A login link that sends people to a foreign site |
 
 - A lock is temporary. It also means a stranger can lock someone out for a few minutes.
 
@@ -251,7 +252,6 @@ Step 7 runs again after any change: it only applies what differs.
 - **No backup.** Every database is one pod on one disk.
 - **The chat button stays in the frontend** and fails, since `/chat` has no route.
 - **Keycloak's account console fails** at `auth.ambitwin.kubeet.dev`: it sends a Keycloak bearer token, which the gateway's JWT check refuses. The app's own profile pages work.
-- **`cv-gateway` allows any redirect URI** (`"*"` in the realm). It is a test client with a secret, but it should not take browser sign-ins in production.
 
 ---
 

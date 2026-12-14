@@ -18,6 +18,13 @@ def test_password_guessing_locks_the_account():
     assert realm["bruteForceProtected"] is True
 
 
+def test_gateway_client_takes_no_browser_sign_in():
+    gateway = clients["cv-gateway"]
+    assert gateway["standardFlowEnabled"] is False
+    assert "redirectUris" not in gateway and "webOrigins" not in gateway
+    assert gateway["directAccessGrantsEnabled"] is True, "the app login form uses it"
+
+
 if __name__ == "__main__":
     for name, check in list(globals().items()):
         if name.startswith("test_"):

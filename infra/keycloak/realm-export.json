@@ -74,11 +74,9 @@
       "publicClient": false,
       "secret": "${CV_GATEWAY_CLIENT_SECRET:dev-only-not-for-production}",
       "protocol": "openid-connect",
-      "standardFlowEnabled": true,
+      "standardFlowEnabled": false,
       "directAccessGrantsEnabled": true,
       "serviceAccountsEnabled": true,
-      "redirectUris": ["*"],
-      "webOrigins": ["*"],
       "defaultClientScopes": ["profile", "email", "roles", "organization", "kc-admin-api"],
       "protocolMappers": [
         {
