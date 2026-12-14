@@ -121,7 +121,7 @@ Only the gateway counts requests. No service limits on its own.
 
 ## Production: one Oracle Cloud machine
 
-`ambitwin.kubeet.dev` runs on one Oracle Cloud Always Free machine: Ampere A1, ARM64, 4 OCPU, 24 GB. k3s, the same base manifests, and `infra/oracle/` on top.
+`ambitwin.kubeet.dev` runs on one Oracle Cloud Always Free machine: Ampere A1, ARM64, 2 OCPU, 12 GB. k3s, the same base manifests, and `infra/oracle/` on top.
 
 .mermaid
     flowchart TB
@@ -181,7 +181,7 @@ Nothing else listens: no NodePort, no database port, no k8s API from outside.
 
 | File | Does |
 |---|---|
-| `kustomization.yaml` | Base `infra/k8s`, minus `agent`, `chat`, their databases and routes, minus `grafana-route`. Public URLs in `common-config`. `claims-gateway` finds Keycloak at `http://keycloak:8080`. Adds the `https` listener |
+| `kustomization.yaml` | Base `infra/k8s`, minus `agent`, `chat`, their databases and routes, minus `grafana-route`. Public URLs in `common-config`. `claims-gateway` finds Keycloak at `http://keycloak:8080`. Adds the `https` listener. Smaller CPU requests |
 | `keycloak.yml` | `keycloak` in production mode (`start`) and `keycloak-db` |
 | `edge.yml` | `ClusterIssuer` and `Certificate` for both names, the HTTP to HTTPS redirect, the `auth.ambitwin.kubeet.dev` route, the `/admin` deny |
 | `cert-manager.yml` | cert-manager through k3s' Helm controller, Gateway API support on |
@@ -190,16 +190,31 @@ Nothing else listens: no NodePort, no database port, no k8s API from outside.
 - **Keycloak has two addresses.** Browsers use `https://auth.ambitwin.kubeet.dev` (the token issuer). `claims-gateway` uses `http://keycloak:8080` (`KC_HOSTNAME_BACKCHANNEL_DYNAMIC`), so it never leaves the cluster.
 - **The redirect names its hosts.** A named host wins over the catch-all routes, so the public names redirect, while the JWKS fetch by service name stays on plain `:80`.
 
+### CPU budget
+
+A pod starts only if its CPU **request** fits in what the machine has left. Limits reserve nothing.
+
+| Who | Requests |
+|---|---|
+| Services, `keycloak`, `grafana`, `prometheus` | 475m: 25m each, `prometheus` 50m, `keycloak` 150m |
+| Databases, `kafka`, `redis` | 600m: 50m each, `telemetry-db` 100m, `kafka` 150m |
+| Istio and k3s | about 550m |
+| Free, for the second pod of a rolling update | about 375m of 2000m |
+
+- Only requests shrink. Limits stay, so a pod still bursts when the machine is idle.
+- When every pod is busy at once, each gets a share in proportion to its request: slower answers.
+- A new service gets 25m here unless a later patch says otherwise.
+
 ### First deploy
 
 | # | Where | Do |
 |---|---|---|
-| 1 | Oracle console | One A1 machine, Ubuntu 24.04. Reserve its public IP. Open 80 and 443 in the security list |
+| 1 | Oracle console | One A1 machine (2 OCPU, 12 GB), Ubuntu 24.04. Reserve its public IP. Open 80 and 443 in the security list |
 | 2 | Machine | Open 80 and 443 in `iptables`: Oracle's Ubuntu image rejects them by default |
 | 3 | DNS | `A` records `ambitwin.kubeet.dev` and `auth.ambitwin.kubeet.dev` to the IP |
 | 4 | GitHub | Repository variable `VITE_KEYCLOAK_URL=https://auth.ambitwin.kubeet.dev`: the frontend image reads it at build time |
 | 5 | Machine | Clone, `just setup install`, `just stack env`, then add `CV_GATEWAY_CLIENT_SECRET=$(openssl rand -hex 32)` to `.env` |
-| 6 | Machine | `just k8s oracle-setup`: k3s without Traefik, Gateway API, Istio ambient (`global.platform=k3s`), cert-manager |
+| 6 | Machine | `just k8s oracle-setup`: k3s without Traefik, Gateway API, Istio ambient (`global.platform=k3s`, smaller CPU requests), cert-manager |
 | 7 | Machine | `just k8s oracle-apply`: secrets, then `infra/oracle` with every image pinned to a digest |
 
 Step 7 runs again after any change: it only applies what differs.

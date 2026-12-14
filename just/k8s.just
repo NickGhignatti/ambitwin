@@ -118,7 +118,10 @@ k3s_version := "v1.37.3+k3s1"
 oracle-setup:
     curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION={{k3s_version}} INSTALL_K3S_EXEC="server --disable=traefik" K3S_KUBECONFIG_MODE=644 sh -
     just k8s gateway-api
-    mise exec -- istioctl install --set profile=ambient --set values.global.platform=k3s -y
+    mise exec -- istioctl install --set profile=ambient --set values.global.platform=k3s \
+        --set values.pilot.resources.requests.cpu=100m \
+        --set values.ztunnel.resources.requests.cpu=100m \
+        --set values.cni.resources.requests.cpu=50m -y
     kubectl apply -f infra/oracle/cert-manager.yml
     until kubectl get deployment cert-manager -n cert-manager >/dev/null 2>&1; do sleep 5; done
     kubectl rollout status deployment/cert-manager -n cert-manager --timeout=300s
