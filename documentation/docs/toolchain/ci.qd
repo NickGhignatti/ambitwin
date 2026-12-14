@@ -231,7 +231,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
         participant T as Trivy
         participant R as GHCR
         G->>B: matrix holds a rust image
-        B->>R: ambitwin-rust-base RUSTPIN-HASH exists? push it if not
+        B->>R: ambitwin-rust-base RUSTPIN-HASH-amd64 exists? push it if not
         G->>W: matrix entry ambitwin-telemetry, backend/telemetry/Dockerfile, context .
         W->>W: buildx build with rust-base, load locally, cache from ghcr ambitwin-telemetry:buildcache
         W->>T: scan OS packages, HIGH and CRITICAL with a fix
@@ -242,6 +242,7 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
         end
 
 - Every image builds from its own `Dockerfile`, with the same context `cd-registry` uses: `cd_context` and `dockerfile` from `services.json`, else the service folder and its `Dockerfile`.
+- PR images are `amd64` only, built with the `amd64` rust-base. `cd-registry` adds `arm64` after the merge.
 - The `rust-base` job runs only when a Rust image is in the matrix. The build job runs when it succeeded or was skipped.
 - Every image except Go and Rust builds with `no-cache`, so the `apk upgrade` / `apt upgrade` in its Dockerfile runs every time instead of reusing an old layer. Go and Rust ship distroless, with no upgrade step.
 
@@ -249,47 +250,54 @@ Each language has one reusable workflow. The gate calls it with `service_key` an
 
 ## A merge, through to published images
 
+Every image is published for two CPUs: `amd64` (laptops, CI) and `arm64` (the Oracle Cloud machine). A PR builds `amd64` only, so the PR stays fast; `arm64` is built once, after the merge.
+
 .mermaid
     sequenceDiagram
         autonumber
         participant M as master
         participant C as cd-registry changes
         participant B as rust-base
-        participant P as build-and-push
+        participant P as build
+        participant J as publish
         participant R as GHCR
         M->>C: push after the squash merge
         C->>C: filter-services on the pushed commit
         C->>C: build the matrix from services.json
-        C->>B: any image selected
-        B->>R: ambitwin-rust-base RUSTPIN-HASH exists?
+        C->>B: any image selected, one leg per CPU
+        B->>R: ambitwin-rust-base RUSTPIN-HASH-ARCH exists?
         alt missing
-            B->>R: build infra/docker/rust and push it
+            B->>R: build infra/docker/rust on that CPU and push it
         end
-        C->>P: one job per image
-        P->>P: gh api commits/SHA/pulls gives the PR head SHA
+        C->>P: one job per image and CPU
+        P->>P: amd64 only: gh api commits/SHA/pulls gives the PR head SHA
         P->>R: does ambitwin-telemetry:pr-HEADSHA exist?
-        alt found
+        alt amd64 and found
             P->>P: Trivy scan of the pr image, SARIF to the Security tab
-            P->>R: imagetools create --prefer-index=false, latest and SHA tags, no rebuild
-            P->>R: every manifest under latest still resolves?
-        else not found
-            P->>P: build from backend/telemetry/Dockerfile with rust-base
+            P->>R: imagetools create --prefer-index=false, tag SHA-amd64, no rebuild
+        else arm64, or not found
+            P->>P: build from backend/telemetry/Dockerfile with rust-base for that CPU
             P->>P: Trivy scan
-            P->>R: push latest and SHA
+            P->>R: push SHA-ARCH
         end
+        C->>J: one job per image
+        J->>R: imagetools create latest and SHA from SHA-amd64 and SHA-arm64
+        J->>R: every manifest under latest still resolves?
 
 | Step | Detail |
 |---|---|
 | 3 | `workflow_dispatch` with `service: all` or a list such as `twin,frontend`. A change to `services.json` or `cd-registry.yml` selects every image |
-| 5 | Tag = `rust` pin from `.mise.toml` + first 12 characters of the sha256 of `infra/docker/rust/Dockerfile`. An unchanged base is never rebuilt |
-| 8 | A squash merge makes a new commit, so the PR's head SHA is looked up through the API |
-| 10 | Same Trivy settings as on the PR; the result also goes to the Security tab |
-| 11 | A carbon copy: `latest`, the SHA and `pr-HEADSHA` end up on one registry version, the very image scanned on the PR |
-| 12 | Fails the job if `latest` points at a manifest that is gone |
-| 15 | Happens on a manual run, or when the PR image is missing. `frontend` gets `VITE_VAPID_PUBLIC_KEY` as a build arg |
+| 4 | `arm64` legs run on `ubuntu-24.04-arm`, a native runner. A Rust release build under QEMU emulation runs many times slower |
+| 5 | Tag = `rust` pin from `.mise.toml` + first 12 characters of the sha256 of `infra/docker/rust/Dockerfile` + the CPU. An unchanged base is never rebuilt |
+| 8 | A squash merge makes a new commit, so the PR's head SHA is looked up through the API. PR images are `amd64` only, so `arm64` skips this |
+| 10 | Same Trivy settings as on the PR; the result also goes to the Security tab, one category per image and CPU |
+| 11 | A carbon copy: `SHA-amd64` and `pr-HEADSHA` end up on one registry version, the very image scanned on the PR |
+| 12 | A manual run, a missing PR image, any `arm64` leg, or `frontend`. `frontend` is never promoted: the PR builds it without `VITE_VAPID_PUBLIC_KEY` (secret) and `VITE_KEYCLOAK_URL` (repository variable), which Vite bakes in at build time. `arm64` keeps its own `buildcache-arm64` |
+| 16 | One tag, two CPUs: `docker pull` picks the one that matches the machine. A failed leg fails this join, so `latest` stays on the previous pair |
+| 17 | Fails the job if `latest` points at a manifest that is gone |
 
 .box {Never delete the pr version after promoting it} type:{warning}
-    A promotion that wrote a new index would borrow the `pr-HEADSHA` version's manifests. Deleting that version then left `latest` pointing at nothing: `docker pull` fails with `manifests/sha256:… not found`. That is why the copy is exact and no step deletes the pr tag. `maint-cleanup.yml` uses `dataaxiom/ghcr-cleanup-action`, which keeps every manifest a kept tag still needs.
+    The joined `latest` borrows the `SHA-amd64` manifest, which is the `pr-HEADSHA` version. Deleting that version leaves `latest` pointing at nothing: `docker pull` fails with `manifests/sha256:… not found`. No step deletes a pr tag. `maint-cleanup.yml` uses `dataaxiom/ghcr-cleanup-action`, which keeps every manifest a kept tag still needs.
 
 ---
 

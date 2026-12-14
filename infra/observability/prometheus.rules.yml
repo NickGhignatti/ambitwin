@@ -1,4 +1,4 @@
-# One source for both stacks: compose mounts this file, `just k8s apply` turns it into ConfigMap prometheus-rules.
+# One source for both stacks: compose mounts this file, kustomize turns it into ConfigMap prometheus-rules.
 # Queries skip job/app label filters: each metric name is emitted by exactly one service, so the same expressions work under docker-compose or k8s scraping.
 groups:
   - name: ambitwin-alerts

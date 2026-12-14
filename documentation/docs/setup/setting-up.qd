@@ -122,11 +122,11 @@ just stack dev
         participant G as claims-gateway
         participant T as tenancy
         D->>F: open the page, sign in
-        F->>K: hosted login page
-        D->>K: register a new account
-        K-->>F: back, with a Keycloak token
-        F->>G: exchange it for the internal pass
-        G-->>F: cookie, no domain yet
+        D->>F: sign up in the app's form
+        F->>G: POST /gateway/register
+        G->>K: create the account, sign in with its password
+        K-->>G: Keycloak token
+        G-->>F: internal pass as a cookie, no domain yet
         D->>F: Domains page, create a domain
         F->>T: POST /tenancy/domains
         T-->>F: domain created, creator is its business_admin

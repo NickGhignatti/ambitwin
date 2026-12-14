@@ -41,7 +41,7 @@ deps.
 - `Justfile` + `just/*.just` — command surface, wraps `mise exec -- moon`.
 - `.github/services.json` — single manifest CI reads for lang, image, dockerfile, service deps.
 - `infra/` — deploy and ops config: `docker/rust/` (build-only image every Rust service `FROM`s; `RUST_VERSION`
-  comes from `.mise.toml`), `k8s/`, `keycloak/`, `observability/` (Prometheus, Grafana), `Caddyfile`.
+  comes from `.mise.toml`), `k8s/` (base, `kubectl apply -k`), `oracle/` (production overlay: Keycloak, TLS, no agent/chat), `keycloak/`, `observability/` (Prometheus, Grafana), `Caddyfile`.
   `docker-compose.yml` stays at the root: compose reads `.env` from there. Project name is fixed to `ambitwin` by `compose-run.py`; changing it orphans every volume.
 
 | Package | Stack | Role |
@@ -174,7 +174,7 @@ real port/adapter split only on the outbound side.
 `/socket.io`, `/agent` (ungated), `/` → frontend. `/telemetry/ingest`, `/telemetry/collector` and
 `/telemetry/observations` are ungated at the edge and HMAC-verified in-service — exact paths, so a sub-path would 401.
 `registry` and `provisioner` have no external route; both edges refuse `/tenancy/internal*` with 403, before auth.
-Request limit (300/60 s per client IP on `/twin`, `/chat`, `/notification`) lives only on the Istio gateway (`infra/k8s/istio-rate-limit.yml`); compose has none, and no service limits on its own.
+Request limit (per client IP: 300/60 s on `/twin`, `/chat`, `/notification`; 20/60 s on `/gateway/login` + `/register`) lives only on the Istio gateway (`infra/k8s/istio-rate-limit.yml`); compose has none, and no service limits on its own.
 
 ## Golden rules
 

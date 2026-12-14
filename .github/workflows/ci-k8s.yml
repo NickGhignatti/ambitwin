@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -31,9 +31,13 @@ jobs:
           chmod +x kube-score
           sudo mv kube-score /usr/local/bin/
 
+      # the overlay patches the base, so only its rendered output shows what reaches the machine
+      - name: Render the Oracle overlay
+        run: kubectl kustomize infra/oracle > "$RUNNER_TEMP/oracle.yml"
+
       - name: Validate manifests
         run: |
-          find infra/k8s/ -type f -name '*.yml' -print0 | xargs -0 kubeconform \
+          find infra/k8s/ "$RUNNER_TEMP/oracle.yml" -type f -name '*.yml' -print0 | xargs -0 kubeconform \
             -strict \
             -summary \
             -kubernetes-version 1.32.0 \
@@ -45,7 +49,7 @@ jobs:
 
       - name: Score manifests
         run: |
-          find infra/k8s/ -type f -name '*.yml' -print0 | xargs -0 kube-score score \
+          find infra/k8s/ "$RUNNER_TEMP/oracle.yml" -type f -name '*.yml' -print0 | xargs -0 kube-score score \
             --ignore-test pod-networkpolicy \
             --ignore-test pod-disruption-budget \
             --ignore-test container-security-context-user-group-id \

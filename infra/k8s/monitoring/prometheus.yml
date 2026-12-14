@@ -46,7 +46,7 @@ data:
       evaluation_interval: 15s
 
     rule_files:
-      - prometheus.rules.yml   # from ConfigMap prometheus-rules, which `just k8s apply` builds from infra/observability/prometheus.rules.yml
+      - prometheus.rules.yml   # from ConfigMap prometheus-rules, which kustomize builds from infra/observability/prometheus.rules.yml
 
     scrape_configs:
       - job_name: prometheus

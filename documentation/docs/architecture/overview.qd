@@ -126,7 +126,7 @@ Never deployed, always built into a service.
 | Edge | Caddy | Istio gateway |
 | Checks the token | `forward_auth` to `claims-gateway` | `RequestAuthentication` at the gateway |
 | Between services | Plain, on Docker networks | mTLS, by `ztunnel` |
-| Keycloak | Included | Not in these manifests |
+| Keycloak | Included | Only in `infra/oracle/`; k3d uses the Compose one |
 
 Same paths, same gates. Differences are listed in [Trust & Service Mesh](service-mesh.qd).
 

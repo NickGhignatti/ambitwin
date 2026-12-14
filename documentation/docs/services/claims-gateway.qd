@@ -740,6 +740,7 @@ func (g *Gateway) Register(ctx context.Context, email, password, name string) (s
 - `keycloakError`: keep the errors listed, turn any other Keycloak failure into `ErrKeycloakUnavailable` (`503`). Every Keycloak call in `service` goes through it.
 - `Login`: ask Keycloak for an ID token with the username and password. Wrong password is its own error (`401`). Any other failure is "Keycloak unavailable" (`503`). Then run the normal `Exchange` on that token.
 - `Register`: create the user first. A taken email is `409`. Then `Login` with the same email and password.
+- `cv-gateway` needs the client scope `kc-admin-api`: without it Keycloak's admin API answers `401`, so sign-up and profile changes fail. A realm imported earlier does not gain it: assign it in the admin console, or delete the `keycloak_postgres_data` volume.
 
 The two Keycloak calls, in `keycloakadmin/client.go`:
 

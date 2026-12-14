@@ -55,7 +55,7 @@ A workload already inside the cluster can call a service directly and send a for
 | `/gateway` | `client` has no token before signing in | Keycloak |
 | `/telemetry/ingest`, `/collector`, `/observations` | Devices have no person | HMAC with the building's key, in `telemetry` |
 | `/agent` | The eval runner has its own token | The edge removes any `x-gateway-claims`, and the policy above |
-| `/grafana` | It has its own login | Only that password |
+| `/grafana` | It has its own login | Only that password. No route on the Oracle machine |
 | `/` | The app itself | Nothing needed |
 
 **Why `/agent` strips the header:** the door is open, so nobody checked that header. `agent` would believe a forged one.
@@ -116,8 +116,8 @@ The manifests give a working cluster. These inputs cannot live in the repository
 
 | Needed | Today |
 |---|---|
-| HTTPS | The gateway listens on plain `:80` |
-| Keycloak | Not in these manifests |
+| HTTPS | Plain `:80` here. `infra/oracle/` adds `:443` with cert-manager |
+| Keycloak | Not in these manifests. `infra/oracle/` adds it |
 | Image access | `:latest` with `IfNotPresent`. Use fixed tags |
 | Real secrets | `infra/k8s/k8s-secrets.sh` makes dev ones |
 | Model key | `agent` starts without `OPENROUTER_API_KEY`, then fails each request |
