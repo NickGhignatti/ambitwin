@@ -14,6 +14,10 @@ def test_gateway_may_call_the_admin_api():
     assert "kc-admin-api" in clients["cv-gateway"]["defaultClientScopes"]
 
 
+def test_password_guessing_locks_the_account():
+    assert realm["bruteForceProtected"] is True
+
+
 if __name__ == "__main__":
     for name, check in list(globals().items()):
         if name.startswith("test_"):

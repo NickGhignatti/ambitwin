@@ -6,6 +6,7 @@
   "registrationAllowed": true,
   "registrationEmailAsUsername": true,
   "verifyEmail": false,
+  "bruteForceProtected": true,
   "loginWithEmailAllowed": true,
   "roles": {
     "realm": [

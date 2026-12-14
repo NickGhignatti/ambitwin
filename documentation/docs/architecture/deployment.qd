@@ -236,6 +236,14 @@ Step 7 runs again after any change: it only applies what differs.
 - Each name ends in a hash of the file, so a change restarts the pod that reads it.
 - A realm change restarts `keycloak` but is **not** applied: `--import-realm` skips a realm that exists. Change it in the admin console too.
 
+### Sign-in guards
+
+| Guard | Set in | Stops |
+|---|---|---|
+| An account locks for a while after 30 wrong passwords | realm, `bruteForceProtected` | Guessing one account's password |
+
+- A lock is temporary. It also means a stranger can lock someone out for a few minutes.
+
 ### Gaps
 
 - **Nothing deploys on its own.** A new image starts only when step 7 runs again.
