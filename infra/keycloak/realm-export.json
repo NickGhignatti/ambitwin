@@ -78,7 +78,7 @@
       "serviceAccountsEnabled": true,
       "redirectUris": ["*"],
       "webOrigins": ["*"],
-      "defaultClientScopes": ["profile", "email", "roles", "organization"],
+      "defaultClientScopes": ["profile", "email", "roles", "organization", "kc-admin-api"],
       "protocolMappers": [
         {
           "name": "realm-roles-to-claim",

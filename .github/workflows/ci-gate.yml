@@ -54,6 +54,7 @@ jobs:
               - 'scripts/**'
               - '.github/scripts/**'
               - 'infra/**/*.sh'
+              - 'infra/keycloak/**'
               - 'Justfile'
               - '.github/workflows/ci-infra.yml'
             simulators:
