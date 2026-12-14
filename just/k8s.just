@@ -40,12 +40,10 @@ secrets:
 [doc("Validate all manifests without touching the cluster (dry run).")]
 validate:
     kubectl apply --dry-run=client -k infra/k8s
-    kubectl create configmap prometheus-rules -n ambitwin --from-file=infra/observability/prometheus.rules.yml --dry-run=client -o yaml | kubectl apply --dry-run=client -f -
 
 [doc("Apply all manifests in dependency order — idempotent, safe to re-run.")]
 apply:
     kubectl apply -k infra/k8s
-    kubectl create configmap prometheus-rules -n ambitwin --from-file=infra/observability/prometheus.rules.yml --dry-run=client -o yaml | kubectl apply -f -
 
 [doc("Full first-time cluster setup: create → gateway-api → istio-install → namespace → secrets → manifests.")]
 setup: create gateway-api istio-install
@@ -130,6 +128,4 @@ oracle-apply:
     @sh -c 'v=$(sed -n "s/^CV_GATEWAY_CLIENT_SECRET=//p" .env); [ -n "$v" ] && [ "$v" != dev-only-not-for-production ]' || { echo "set CV_GATEWAY_CLIENT_SECRET in .env: openssl rand -hex 32" >&2; exit 1; }
     kubectl apply -f infra/k8s/namespace.yml
     just k8s secrets
-    kubectl create configmap keycloak-realm -n ambitwin --from-file=infra/keycloak/realm-export.json --dry-run=client -o yaml | kubectl apply -f -
     kubectl kustomize infra/oracle | mise exec -- python3 scripts/ops/pin-images.py | kubectl apply -f -
-    kubectl create configmap prometheus-rules -n ambitwin --from-file=infra/observability/prometheus.rules.yml --dry-run=client -o yaml | kubectl apply -f -

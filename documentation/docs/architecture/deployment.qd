@@ -200,7 +200,7 @@ Nothing else listens: no NodePort, no database port, no k8s API from outside.
 | 4 | GitHub | Repository variable `VITE_KEYCLOAK_URL=https://auth.ambitwin.kubeet.dev`: the frontend image reads it at build time |
 | 5 | Machine | Clone, `just setup install`, `just stack env`, then add `CV_GATEWAY_CLIENT_SECRET=$(openssl rand -hex 32)` to `.env` |
 | 6 | Machine | `just k8s oracle-setup`: k3s without Traefik, Gateway API, Istio ambient (`global.platform=k3s`), cert-manager |
-| 7 | Machine | `just k8s oracle-apply`: secrets, realm ConfigMap, `infra/oracle` with every image pinned to a digest, alert rules |
+| 7 | Machine | `just k8s oracle-apply`: secrets, then `infra/oracle` with every image pinned to a digest |
 
 Step 7 runs again after any change: it only applies what differs.
 
@@ -210,6 +210,16 @@ Step 7 runs again after any change: it only applies what differs.
 - Why: a node keeps the `:latest` it already pulled, so a new image would never start.
 - Re-running step 7 rolls only the services whose digest changed.
 - The local k3d cluster stays on `:latest`: it runs images built on the laptop.
+
+### Config from files
+
+| ConfigMap | Built from | Used by |
+|---|---|---|
+| `keycloak-realm` | `infra/keycloak/realm-export.json` | `keycloak` |
+| `prometheus-rules` | `infra/observability/prometheus.rules.yml` | `prometheus` |
+
+- Each name ends in a hash of the file, so a change restarts the pod that reads it.
+- A realm change restarts `keycloak` but is **not** applied: `--import-realm` skips a realm that exists. Change it in the admin console too.
 
 ### Gaps
 

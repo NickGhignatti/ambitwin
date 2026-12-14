@@ -45,6 +45,8 @@ jobs:
             k8s:
               - 'infra/k8s/**'
               - 'infra/oracle/**'
+              - 'infra/observability/**'
+              - 'infra/keycloak/**'
               - '.github/workflows/ci-k8s.yml'
             ci:
               - '.github/**'

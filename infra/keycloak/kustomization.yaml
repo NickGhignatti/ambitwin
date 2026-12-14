@@ -1,0 +1,8 @@
+# the hash in the generated name restarts keycloak when the file changes
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: keycloak-realm
+    namespace: ambitwin
+    files:
+      - realm-export.json

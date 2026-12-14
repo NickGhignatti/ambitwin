@@ -1,0 +1,8 @@
+# the hash in the generated name restarts prometheus when a rule changes
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: prometheus-rules
+    namespace: ambitwin
+    files:
+      - prometheus.rules.yml

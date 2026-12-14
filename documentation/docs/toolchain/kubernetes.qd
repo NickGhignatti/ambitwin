@@ -31,7 +31,7 @@ The cluster setup mirrors Docker Compose: same images, same routes, same claims 
 | `configmaps/common.yml` | `common-config`: `PORT`, `REDIS_URL`, `KAFKA_BROKERS`, service URLs, `PUBLIC_URL=http://ambitwin.local` |
 | `stateful/` | 10 StatefulSets: `twin-db`, `notification-db`, `dashboard-db`, `chat-db` (MongoDB), `telemetry-db` (TimescaleDB), `agent-db` (pgvector), `registry-db`, `tenancy-db` (Postgres), `redis`, `kafka` |
 | `deployments/` | 12 Deployments and their Services: the 11 backend services and `frontend` |
-| `monitoring/` | `prometheus` (with its ServiceAccount, ClusterRole and scrape config), `grafana`. The alert rules are not here: `just k8s apply` builds ConfigMap `prometheus-rules` from `infra/observability/prometheus.rules.yml`, the file compose mounts too |
+| `monitoring/` | `prometheus` (with its ServiceAccount, ClusterRole and scrape config), `grafana`. The alert rules are not here: `infra/observability/kustomization.yaml` builds ConfigMap `prometheus-rules` from `prometheus.rules.yml`, the file compose mounts too |
 | `k8s-secrets.sh` | Writes the secrets from `.env`, see below |
 | `istio-peer-authentication.yml` | `STRICT` mTLS for the whole namespace |
 | `istio-gateway.yml` | The `Gateway` and one `HTTPRoute` per path |
@@ -90,7 +90,7 @@ Services that need more than one dependency get one init container per dependenc
 
 ### `just k8s apply`: the order
 
-`kubectl apply -k infra/k8s` reads `infra/k8s/kustomization.yaml`, the list of every manifest. Kustomize sorts them: namespace first, then ConfigMaps, Secrets and Services, then workloads, then the Istio and Gateway resources. Then the recipe builds ConfigMap `prometheus-rules` from `infra/observability/prometheus.rules.yml`, so both stacks alert on one file.
+`kubectl apply -k infra/k8s` reads `infra/k8s/kustomization.yaml`, the list of every manifest. Kustomize sorts them: namespace first, then ConfigMaps, Secrets and Services, then workloads, then the Istio and Gateway resources. ConfigMap `prometheus-rules` is generated from `infra/observability/prometheus.rules.yml`, so both stacks alert on one file. Its name carries a hash of the file: a changed rule restarts `prometheus`.
 
 - A new manifest goes into `kustomization.yaml`, or `apply` skips it.
 - Init containers, not the order, keep a service from starting before its database.
