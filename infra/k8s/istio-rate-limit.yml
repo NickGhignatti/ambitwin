@@ -38,6 +38,16 @@ spec:
                             safe_regex:
                               { regex: "^/(twin|chat|notification)(/.*)?$" }
                   - remote_address: {}
+              # far tighter: each try here is a password guess or a new account
+              - actions:
+                  - header_value_match:
+                      descriptor_value: sign_in
+                      headers:
+                        - name: ":path"
+                          string_match:
+                            safe_regex:
+                              { regex: "^/gateway/(login|register)/?([?].*)?$" }
+                  - remote_address: {}
             descriptors:
               - entries:
                   - key: header_match
@@ -46,6 +56,14 @@ spec:
                 token_bucket:
                   max_tokens: 300
                   tokens_per_fill: 300
+                  fill_interval: 60s
+              - entries:
+                  - key: header_match
+                    value: sign_in
+                  - key: remote_address
+                token_bucket:
+                  max_tokens: 20
+                  tokens_per_fill: 20
                   fill_interval: 60s
             # keep track up to 10k unique descriptors (client IPs)
             max_dynamic_descriptors: 10000

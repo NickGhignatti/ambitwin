@@ -109,8 +109,10 @@ Only the gateway counts requests. No service limits on its own.
 
 | What | Value |
 |---|---|
-| Routes | `/twin`, `/chat`, `/notification`. Every other route has no limit |
+| Routes | `/twin`, `/chat`, `/notification` |
 | Limit | 300 requests per 60 s, per client IP, shared by the three routes |
+| Sign-in and sign-up | `/gateway/login` and `/gateway/register`: 20 per 60 s, per client IP, shared by the two. Each try is a password guess or a new account |
+| Everything else | No limit |
 | Over the limit | `429`, before the JWT check |
 | How | Envoy local rate limit on `ambitwin-gateway`, one bucket per IP |
 
@@ -242,6 +244,7 @@ Step 7 runs again after any change: it only applies what differs.
 |---|---|---|
 | An account locks for a while after 30 wrong passwords | realm, `bruteForceProtected` | Guessing one account's password |
 | `cv-gateway` takes no browser sign-in, so it has no redirect address | realm, `standardFlowEnabled: false` | A login link that sends people to a foreign site |
+| 20 sign-ins or sign-ups per minute per address | gateway, `istio-rate-limit.yml` | One password tried on many accounts, mass sign-up |
 
 - A lock is temporary. It also means a stranger can lock someone out for a few minutes.
 

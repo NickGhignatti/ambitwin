@@ -55,6 +55,7 @@ jobs:
               - '.github/scripts/**'
               - 'infra/**/*.sh'
               - 'infra/keycloak/**'
+              - 'infra/k8s/istio-rate-limit.yml'
               - 'Justfile'
               - '.github/workflows/ci-infra.yml'
             simulators:
