@@ -2,9 +2,9 @@
 node = "24"
 python = "3.14.8"
 rust = "1.100.1"
-go = "1.27.4"
-"github:moonrepo/moon" = "2.6.8"
-uv = "0.13.13"
+go = "1.27.5"
+"github:moonrepo/moon" = "2.6.9"
+uv = "0.13.15"
 istioctl = "1.32.1"
 
 # Quarkdown is not a mise tool: its release asset is a 92MB zip containing a
