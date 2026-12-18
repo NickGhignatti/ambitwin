@@ -69,7 +69,7 @@ services:
 
   redis-langfuse:
     cpus: "3"
-    image: redis:8.12.1-alpine
+    image: redis:8.12.2-alpine
     container_name: ambitwin-langfuse-redis
     restart: always
     # Langfuse's BullMQ client sends String(REDIS_AUTH), i.e. "undefined", when unset, so the
@@ -83,7 +83,7 @@ services:
 
   langfuse-web:
     cpus: "3"
-    image: docker.io/langfuse/langfuse:4.94.0
+    image: docker.io/langfuse/langfuse:4.98.0
     container_name: ambitwin-langfuse
     restart: always
     depends_on: &langfuse-depends-on
@@ -138,7 +138,7 @@ services:
 
   langfuse-worker:
     cpus: "3"
-    image: docker.io/langfuse/langfuse-worker:4.94.0
+    image: docker.io/langfuse/langfuse-worker:4.98.0
     container_name: ambitwin-langfuse-worker
     restart: always
     depends_on: *langfuse-depends-on
@@ -167,7 +167,7 @@ services:
 
   clickhouse:
     cpus: "3"
-    image: docker.io/clickhouse/clickhouse-server:26.11.12
+    image: docker.io/clickhouse/clickhouse-server:26.11.20
     container_name: ambitwin-clickhouse
     restart: always
     user: "101:101"
@@ -187,7 +187,7 @@ services:
 
   minio:
     cpus: "3"
-    image: cgr.dev/chainguard/minio@sha256:b76ffa2ab2e8ce1e2616995370c6c512c8acca40643f3c4240be6b1a67ae504c
+    image: cgr.dev/chainguard/minio@sha256:f6ecf956e424c4c2e1fc441a1066a49bf6fc941712572799185bc9670a595990
     container_name: ambitwin-minio
     restart: always
     entrypoint: sh
