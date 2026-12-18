@@ -1,4 +1,4 @@
-FROM golang:1.27.4-bookworm AS tools
+FROM golang:1.27.5-bookworm AS tools
 ARG TARGETARCH
 ARG AIR_VERSION=1.67.1
 RUN set -eux; \
@@ -14,7 +14,7 @@ RUN set -eux; \
     rm -f /tmp/air.tar.gz; \
     air -v
 
-FROM golang:1.27.4-bookworm AS base
+FROM golang:1.27.5-bookworm AS base
 WORKDIR /app
 COPY backend/libs/auth-contracts ./backend/libs/auth-contracts
 COPY backend/registry ./backend/registry
