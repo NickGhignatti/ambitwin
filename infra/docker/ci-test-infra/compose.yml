@@ -17,7 +17,7 @@ services:
       retries: 60
 
   postgres:
-    image: timescale/timescaledb:2.32.1-pg17
+    image: timescale/timescaledb:2.32.3-pg17
     # policy jobs start in each fresh test db mid-migration and deadlock with it; tests refresh by hand
     command: ["postgres", "-c", "max_connections=400", "-c", "timescaledb.max_background_workers=0"]
     environment:
