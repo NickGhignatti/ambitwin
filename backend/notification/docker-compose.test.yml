@@ -3,10 +3,10 @@ include:
 
 services:
   redis:
-    image: redis:8.12.1-alpine
+    image: redis:8.12.2-alpine
 
   notification-db:
-    image: mongo:8.3.17
+    image: mongo:8.3.18
 
   notification-kafka:
     image: apache/kafka:4.4.0
