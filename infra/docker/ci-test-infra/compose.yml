@@ -1,7 +1,7 @@
 # containers the rust test legs start on the runner; ports are published so tests on the host reach them
 services:
   mongo:
-    image: mongo:8.3.17
+    image: mongo:8.3.18
     ports: ["27017:27017"]
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ping: 1})"]
