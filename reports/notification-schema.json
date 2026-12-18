@@ -1,0 +1,1 @@
+{"service":"notification-schema","tool":"cargo-llvm-cov","commit":"ccda946c0bfd3684cf49b8d1e98fece8d6579f5e","files":[{"path":"schemas/notification-schema/src/lib.rs","lines_covered":7,"lines_total":7,"branches_covered":0,"branches_total":0,"uncovered":[]}]}

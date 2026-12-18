@@ -1,0 +1,1 @@
+{"service":"auth-middleware","tool":"go test -cover, via gocover-cobertura","commit":"675f74cdabb79210c48ca570f9eec4e869c55432","files":[{"path":"backend/libs/auth-middleware/middleware.go","lines_covered":56,"lines_total":56,"branches_covered":0,"branches_total":0,"uncovered":[]}]}

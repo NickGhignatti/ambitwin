@@ -1,0 +1,1 @@
+{"service":"twin-schema","tool":"cargo-llvm-cov","commit":"ccda946c0bfd3684cf49b8d1e98fece8d6579f5e","files":[{"path":"schemas/twin-schema/src/lib.rs","lines_covered":200,"lines_total":201,"branches_covered":0,"branches_total":0,"uncovered":[[184,184]]}]}

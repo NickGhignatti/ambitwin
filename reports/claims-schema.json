@@ -1,0 +1,1 @@
+{"service":"claims-schema","tool":"cargo-llvm-cov","commit":"ccda946c0bfd3684cf49b8d1e98fece8d6579f5e","files":[{"path":"schemas/claims-schema/src/lib.rs","lines_covered":130,"lines_total":130,"branches_covered":0,"branches_total":0,"uncovered":[]}]}
